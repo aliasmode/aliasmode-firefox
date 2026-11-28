@@ -26,9 +26,11 @@ identity here carries both sizes, and a 300x150 iframe must report 300x150.
 The popup's size is read several times across the startup hold, so a late
 resize to the identity's size is caught too.
 
-Every OS's identity is checked: the launcher used to draw one at random, and a
-macOS identity, whose available area starts below the 25 px menu bar, moved
-every position a page read 25 px down (window-screen-position.patch, removed).
+Every OS's identity is checked: the launcher used to draw one at random. A
+macOS identity off a Mac reads every window below the 25 px menu bar
+(zz-window-menu-bar.patch), so on this headless screen, whose top has no menu
+bar, the identity's position and the popup's requested one, which place the
+real windows, read 25 px lower.
 
     python browser/tests/playwright/patches/popup-window-size.py
 """
@@ -98,6 +100,8 @@ def main() -> int:
     failures = []
     for os_name in ("windows", "macos", "linux"):
         main_size, main_pos, frame_size, readings, positions = asyncio.run(probe(resolve_binary(), os_name))
+        menu_bar = 25 if os_name == "macos" and sys.platform != "darwin" else 0
+        claimed, placed = [CLAIMED[0], CLAIMED[1] + menu_bar], [PLACED[0], PLACED[1] + menu_bar]
         print(f"{os_name}: main window inner and outer {main_size} at {main_pos}, iframe inner {frame_size}, "
               f"popup inner {readings} at {positions}")
         if main_size[:2] != [CONFIG["window.innerWidth"], CONFIG["window.innerHeight"]]:
@@ -108,10 +112,10 @@ def main() -> int:
             failures.append(f"{os_name}: a {FRAME} iframe reports {frame_size}")
         if any(reading != REQUESTED for reading in readings):
             failures.append(f"{os_name}: the popup's content area is not the {REQUESTED} its features asked for")
-        if main_pos != CLAIMED:
-            failures.append(f"{os_name}: the main window is not at the identity's position {CLAIMED}")
-        if any(position != PLACED for position in positions):
-            failures.append(f"{os_name}: the popup does not report the position {PLACED} its features asked for")
+        if main_pos != claimed:
+            failures.append(f"{os_name}: the main window is not at the identity's position {claimed}")
+        if any(position != placed for position in positions):
+            failures.append(f"{os_name}: the popup does not report the position {placed} its features asked for")
     for failure in failures:
         print(f"FAIL: {failure}")
     if failures:

@@ -1,0 +1,160 @@
+AliasMode: a macOS identity's windows sit below the menu bar on every host.
+
+A macOS identity's available area starts below the 25 px menu bar
+(screen.availTop 25, as Firefox's baseline protection reports it), and no
+window of a real Mac sits higher. On Windows or Linux a window can, so such an
+identity read screenY 0 under an availTop of 25. For a macOS identity on
+another OS, every vertical position a page reads (screenY, mozInnerScreenY, a
+real pointer event's screenY) is now lower by the distance from the real
+available area's top down to the claimed one, and moveTo/moveBy/screenY take
+positions on that screen. Positions are the real ones for every other identity
+and on a Mac, as in stock. Chrome code keeps real positions.
+
+diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
+--- a/dom/base/nsGlobalWindowOuter.cpp
++++ b/dom/base/nsGlobalWindowOuter.cpp
+@@ -3752,12 +3752,45 @@ float nsGlobalWindowOuter::GetMozInnerScreenYOuter(CallerType aCallerType) {
+   }
+ 
+   nsRect r = GetInnerScreenRect();
+-  return nsPresContext::AppUnitsToFloatCSSPixels(r.y);
++  float y = nsPresContext::AppUnitsToFloatCSSPixels(r.y);
++  if (aCallerType != CallerType::System) {
++    y += MenuBarOffset();
++  }
++  return y;
+ }
+ 
+ int32_t nsGlobalWindowOuter::GetScreenYOuter(CallerType aCallerType,
+                                              ErrorResult& aError) {
+-  return GetScreenXY(aCallerType, aError).y;
++  int32_t y = GetScreenXY(aCallerType, aError).y;
++  if (aCallerType != CallerType::System) {
++    y += MenuBarOffset();
++  }
++  return y;
++}
++
++// AliasMode: a macOS identity's available area starts below the menu bar
++// (screen.availTop 25, as baseline protection reports it), and no window of a
++// real Mac sits higher. A window on another OS can, so for such an identity a
++// page reads every vertical position (screenY, mozInnerScreenY, a pointer
++// event's screenY) that much lower, and moveTo/moveBy take positions on that
++// screen. Elsewhere, and on a Mac, positions are the real ones, as in stock.
++// Chrome code keeps real positions.
++int32_t nsGlobalWindowOuter::MenuBarOffset() {
++#ifdef XP_MACOSX
++  return 0;
++#else
++  RefPtr<nsScreen> screen = GetScreen();
++  if (!screen || !screen->ClaimsMacOS()) {
++    return 0;
++  }
++  nsDeviceContext* context = nsLayoutUtils::GetDeviceContextForScreenInfo(this);
++  if (!context) {
++    return 0;
++  }
++  const int32_t realTop =
++      CSSIntRect::FromAppUnitsRounded(context->GetClientRect()).y;
++  return std::max(0, screen->AvailTop() - realTop);
++#endif
+ }
+ 
+ // NOTE: Arguments to this function should have values scaled to
+@@ -3856,6 +3889,9 @@ void nsGlobalWindowOuter::CheckSecurityLeftAndTop(int32_t* aLeft, int32_t* aTop,
+         if (screenTop + screenHeight < *aTop + winRect.height)
+           *aTop = screenTop + screenHeight - winRect.height;
+         if (screenTop > *aTop) *aTop = screenTop;
++        // AliasMode: that position is on the screen a page sees
++        // (MenuBarOffset); the real window goes where it reads it back.
++        *aTop -= MenuBarOffset();
+       }
+     } else {
+       if (aLeft) *aLeft = 0;
+@@ -5416,6 +5452,11 @@ void nsGlobalWindowOuter::MoveByOuter(int32_t aXDif, int32_t aYDif,
+ 
+   cssPos.x += aXDif;
+   cssPos.y += aYDif;
++  if (aCallerType != CallerType::System) {
++    // AliasMode: CheckSecurityLeftAndTop takes a position on the screen a
++    // page sees (MenuBarOffset).
++    cssPos += CSSIntPoint(0, MenuBarOffset());
++  }
+ 
+   CheckSecurityLeftAndTop(&cssPos.x.value, &cssPos.y.value, aCallerType);
+ 
+diff --git a/dom/base/nsGlobalWindowOuter.h b/dom/base/nsGlobalWindowOuter.h
+--- a/dom/base/nsGlobalWindowOuter.h
++++ b/dom/base/nsGlobalWindowOuter.h
+@@ -579,6 +579,9 @@ class nsGlobalWindowOuter final : public mozilla::dom::EventTarget,
+   mozilla::dom::Selection* GetSelectionOuter();
+   already_AddRefed<mozilla::dom::Selection> GetSelection() override;
+   nsScreen* GetScreen();
++  // AliasMode: how much lower than the real window a page sees it, in CSS
++  // pixels: below the menu bar of a macOS identity on another OS.
++  int32_t MenuBarOffset();
+   void MoveToOuter(int32_t aXPos, int32_t aYPos,
+                    mozilla::dom::CallerType aCallerType,
+                    mozilla::ErrorResult& aError);
+diff --git a/dom/base/nsScreen.cpp b/dom/base/nsScreen.cpp
+--- a/dom/base/nsScreen.cpp
++++ b/dom/base/nsScreen.cpp
+@@ -123,6 +123,10 @@ const nsScreen::CamouSpoof& nsScreen::CamouSpoofed() {
+   return mCamouSpoof;
+ }
+ 
++bool nsScreen::ClaimsMacOS() {
++  return CamouSpoofed().mOS == MaskConfig::SpoofedOS::MacOS;
++}
++
+ CSSIntRect nsScreen::GetRect() {
+   // Camoufox: stock's work first, then the spoof (timing parity; see
+   // nsScreen::PixelDepth).
+diff --git a/dom/base/nsScreen.h b/dom/base/nsScreen.h
+--- a/dom/base/nsScreen.h
++++ b/dom/base/nsScreen.h
+@@ -43,6 +43,8 @@ class nsScreen : public mozilla::DOMEventTargetHelper {
+   int32_t Height() { return GetRect().Height(); }
+ 
+   int32_t AvailTop() { return GetAvailRect().y; }
++  // AliasMode: whether the page is told it runs on macOS.
++  bool ClaimsMacOS();
+   int32_t AvailLeft() { return GetAvailRect().x; }
+   int32_t AvailWidth() { return GetAvailRect().Width(); }
+   int32_t AvailHeight() { return GetAvailRect().Height(); }
+diff --git a/dom/events/MouseEvent.cpp b/dom/events/MouseEvent.cpp
+--- a/dom/events/MouseEvent.cpp
++++ b/dom/events/MouseEvent.cpp
+@@ -11,7 +11,9 @@
+ #include "mozilla/StaticPrefs_dom.h"
+ #include "mozilla/ViewportUtils.h"
+ #include "nsContentUtils.h"
++#include "nsGlobalWindowOuter.h"
+ #include "nsIFrame.h"
++#include "nsIGlobalObject.h"
+ #include "nsIScreenManager.h"
+ #include "nsLayoutUtils.h"
+ 
+@@ -324,9 +326,21 @@ CSSDoublePoint MouseEvent::ScreenPoint(CallerType aCallerType) const {
+     return mUseFractionalCoords ? clientPoint : RoundedToInt(clientPoint);
+   }
+ 
+-  const CSSDoublePoint screenPoint =
++  CSSDoublePoint screenPoint =
+       Event::GetScreenCoords(mPresContext, mEvent, mWidgetOrScreenRelativePoint)
+           .extract();
++  // AliasMode: a real pointer is where the page reads its window
++  // (nsGlobalWindowOuter::MenuBarOffset). An event the page built itself keeps
++  // the position it was given.
++  if (aCallerType != CallerType::System && IsTrusted()) {
++    nsIGlobalObject* global = GetParentObject();
++    nsPIDOMWindowInner* inner = global ? global->GetAsInnerWindow() : nullptr;
++    if (nsGlobalWindowOuter* outer =
++            inner ? nsGlobalWindowOuter::Cast(inner->GetOuterWindow())
++                  : nullptr) {
++      screenPoint += CSSDoublePoint(0, outer->MenuBarOffset());
++    }
++  }
+   return mUseFractionalCoords ? screenPoint : RoundedToInt(screenPoint);
+ }
+ 

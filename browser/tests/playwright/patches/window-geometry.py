@@ -30,6 +30,12 @@ page's own world, a page must see:
             used to be moved by the offset between the two areas
             (window-screen-position.patch, removed), so a window at the
             desktop's corner read -70,-32.
+  macos     a macOS identity, whose available area starts below the 25 px menu
+            bar, with its window at the top of a real screen that has no
+            menu bar: the page reads the window below the menu bar, as on a
+            Mac, at availTop, and mozInnerScreenY and a click's screenY as
+            much lower (zz-window-menu-bar.patch); chrome code reads the real
+            position. It used to read screenY 0 under an availTop of 25.
 
 The headless screen is the real one: MOZ_HEADLESS_WIDTH x MOZ_HEADLESS_HEIGHT,
 1366x768 unless set. The last case runs on a private Xvfb display whose
@@ -64,6 +70,12 @@ ELSEWHERE = {**CONFIG, "screen.width": 1280, "screen.height": 800, "screen.avail
              "screen.availWidth": 1280, "screen.availHeight": 752,
              "window.outerWidth": 900, "window.outerHeight": 600}
 WORKAREA = (70, 32, 1330, 868)
+# What the app sends for a macOS identity (fitDesktopPersona): the available
+# area below the menu bar and above the Dock.
+MACOS = {**CONFIG, "navigator.platform": "MacIntel", "screen.width": 1440, "screen.height": 900,
+         "screen.availTop": 25, "screen.availWidth": 1440, "screen.availHeight": 824,
+         "window.outerWidth": 1000, "window.outerHeight": 700}
+MACOS_SCREEN = {"MOZ_HEADLESS_WIDTH": "1600", "MOZ_HEADLESS_HEIGHT": "1000"}
 SMALL_SCREEN = {"MOZ_HEADLESS_WIDTH": "1100", "MOZ_HEADLESS_HEIGHT": "650"}
 PAGE = "data:text/html,<title>probe</title><body style='margin:0'>probe</body>"
 
@@ -184,6 +196,43 @@ def elsewhere(binary, failures):
                         f"!= mozInnerScreen {click['mozInner']}")
 
 
+def macos(binary, failures):
+    """A macOS identity's window at the top of a real screen with no menu bar."""
+    profile = tempfile.mkdtemp(prefix="window-geometry-macos-")
+    with launch(binary, profile, MACOS_SCREEN, config=MACOS) as context:
+        page = context.pages[0] if context.pages else context.new_page()
+        page.goto(PAGE)
+        m = marionette(profile)
+        try:
+            m.js(CHROME_WINDOW + " w.moveTo(40, 0); return true;")
+            deadline = time.time() + 10
+            while (real := m.js(CHROME_WINDOW + " return [w.screenX, w.screenY];")) != [40, 0]:
+                if time.time() > deadline:
+                    failures.append(f"macos: the window never reached 40,0 (at {real})")
+                    return
+                time.sleep(0.2)
+            top = page.evaluate(GEOMETRY)
+            page.evaluate(LISTEN)
+            page.mouse.click(100, 100)
+            time.sleep(0.5)
+            click = page.evaluate("mw:window.__click")
+        finally:
+            m.close()
+    print(f"macos: at {real} the page read {top}, click {click}")
+    if top["avail"][1] != 25:
+        failures.append(f"macos: the page reads the available area {top['avail']}, not below the menu bar")
+    if top["screen"] != [40, top["avail"][1]]:
+        failures.append(f"macos: a window at the top of the screen reads {top['screen']}, "
+                        f"not below the menu bar at availTop {top['avail'][1]}")
+    if not (0 <= top["mozInner"][1] - top["screen"][1] <= top["outer"][1] - top["inner"][1]):
+        failures.append(f"macos: mozInnerScreen {top['mozInner']} is not inside the window frame at {top['screen']}")
+    if not click:
+        failures.append("macos: the click never reached the page")
+    elif any(abs(click["screen"][i] - click["client"][i] - round(click["mozInner"][i])) > 1 for i in (0, 1)):
+        failures.append(f"macos: click screen {click['screen']} - client {click['client']} "
+                        f"!= mozInnerScreen {click['mozInner']}")
+
+
 def main() -> int:
     binary = resolve_binary()
     failures = []
@@ -263,6 +312,7 @@ def main() -> int:
                         f"at {held['outer']}, not maximized at 1100x650")
 
     elsewhere(binary, failures)
+    macos(binary, failures)
 
     print(f"label:  window title {chrome_title!r}, page title {first['title']!r}")
     if not chrome_title.startswith("Profile 7 — "):
