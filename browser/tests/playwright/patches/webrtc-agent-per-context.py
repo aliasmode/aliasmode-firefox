@@ -29,9 +29,10 @@ proxy (CONNECT), and this machine's address is in no candidate or SDP.
 
 A renegotiation gathers as stock 159 does: after the answer, a new offer that
 adds a transport gathers that transport only, one that adds a bundled
-m-section gathers nothing, and a new offer before the answer, whose transports
-are all new, gathers them all; each ends with end-of-candidates per m-section
-and a final one, under the first gather's mDNS name. The ICE agent behind the
+m-section gathers nothing, a new offer before the answer, whose transports are
+all new, gathers them all, and an ICE restart gathers every transport again;
+each ends with end-of-candidates per m-section and a final one, under the
+first gather's mDNS name. The ICE agent behind the
 proxy used to gather once, so a renegotiation that replaced or added a
 transport left it with no candidates, and a new offer before the answer left
 iceGatheringState at "new" for good.
@@ -90,8 +91,8 @@ GATHER = """mw:async ([servers, media, bundlePolicy]) => {
 
 
 # A first offer, then after it gathered (and with answer, after a second
-# connection answered it) a new offer with more media. Every event of each
-# gather, the second one's after "reneg".
+# connection answered it) a new offer with more media, or with "restart" an ICE
+# restart. Every event of each gather, the second one's after "reneg".
 RENEGOTIATE = """mw:async ([servers, first, more, bundlePolicy, answer, wait]) => {
   const pc = new RTCPeerConnection({iceServers: servers, bundlePolicy});
   const events = [];
@@ -104,8 +105,8 @@ RENEGOTIATE = """mw:async ([servers, first, more, bundlePolicy, answer, wait]) =
     events.push(e.candidate ? [e.candidate.sdpMid, e.candidate.candidate] : null);
     if (!e.candidate && ended) ended();
   };
-  const add = kinds => kinds.forEach(kind => kind === 'data' ? pc.createDataChannel(kind + events.length)
-                                                             : pc.addTransceiver(kind));
+  const add = kinds => kinds === 'restart' ? pc.restartIce()
+    : kinds.forEach(kind => kind === 'data' ? pc.createDataChannel(kind + events.length) : pc.addTransceiver(kind));
   add(first);
   let done = gathered();
   await pc.setLocalDescription(await pc.createOffer());
@@ -192,13 +193,14 @@ def check(label, r, machine, sections=None):
     return [f"{label}: {f}" for f in failures]
 
 
-def check_renegotiation(label, r, machine, answer):
+def check_renegotiation(label, r, machine, answer, restart):
     """The second gather of RENEGOTIATE: the transports the new offer adds
-    after an answer, all of them before one, as stock gathers them."""
+    after an answer, all of them before one or after an ICE restart, as stock
+    gathers them."""
     split = r["events"].index("reneg")
     first, second = r["events"][:split], r["events"][split + 1:]
     sections = gathering_sections(r["sdp"])
-    if answer:
+    if answer and not restart:
         before = gathering_sections(r["firstSdp"])
         sections = {mid: c for mid, c in sections.items() if mid not in before}
     failures = []
@@ -253,6 +255,7 @@ async def main() -> int:
         ("new offer before the answer", stun, ["data"], ["audio"], "balanced", False, 30000),
         ("new offer before the answer, max-bundle", stun, ["data"], ["audio"], "max-bundle", False, 30000),
         ("renegotiation with TURN over TCP", turn, ["data"], ["audio"], "balanced", True, 30000),
+        ("ICE restart", stun, ["audio", "video"], "restart", "balanced", True, 30000),
     ]
     proxy = await asyncio.start_server(serve_proxy, "127.0.0.1", 0)
     port = proxy.sockets[0].getsockname()[1]
@@ -273,8 +276,8 @@ async def main() -> int:
     failures = []
     for label, r in results.items():
         if "firstSdp" in r:
-            answer = next(a for name, *_, a, _ in renegotiations if name == label)
-            failures += check_renegotiation(label, r, machine, answer)
+            more, answer = next((m, a) for name, _, _, m, _, a, _ in renegotiations if name == label)
+            failures += check_renegotiation(label, r, machine, answer, more == "restart")
         else:
             failures += check(label, r, machine)
     shapes = {label: sorted({tuple(re.split(r"\s+", e[1])[i] for i in (1, 2, 7))
