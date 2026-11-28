@@ -27,6 +27,15 @@ for both components. No candidate comes after its m-section's
 end-of-candidates or after the final one, the TURN server is asked through the
 proxy (CONNECT), and this machine's address is in no candidate or SDP.
 
+A renegotiation gathers as stock 159 does: after the answer, a new offer that
+adds a transport gathers that transport only, one that adds a bundled
+m-section gathers nothing, and a new offer before the answer, whose transports
+are all new, gathers them all; each ends with end-of-candidates per m-section
+and a final one, under the first gather's mDNS name. The ICE agent behind the
+proxy used to gather once, so a renegotiation that replaced or added a
+transport left it with no candidates, and a new offer before the answer left
+iceGatheringState at "new" for good.
+
     python browser/tests/playwright/patches/webrtc-agent-per-context.py
 """
 
@@ -80,6 +89,48 @@ GATHER = """mw:async ([servers, media, bundlePolicy]) => {
 }"""
 
 
+# A first offer, then after it gathered (and with answer, after a second
+# connection answered it) a new offer with more media. Every event of each
+# gather, the second one's after "reneg".
+RENEGOTIATE = """mw:async ([servers, first, more, bundlePolicy, answer, wait]) => {
+  const pc = new RTCPeerConnection({iceServers: servers, bundlePolicy});
+  const events = [];
+  let ended = null;
+  const gathered = () => new Promise(resolve => {
+    const timer = setTimeout(() => resolve(false), 30000);
+    ended = () => { clearTimeout(timer); resolve(true); };
+  });
+  pc.onicecandidate = e => {
+    events.push(e.candidate ? [e.candidate.sdpMid, e.candidate.candidate] : null);
+    if (!e.candidate && ended) ended();
+  };
+  const add = kinds => kinds.forEach(kind => kind === 'data' ? pc.createDataChannel(kind + events.length)
+                                                             : pc.addTransceiver(kind));
+  add(first);
+  let done = gathered();
+  await pc.setLocalDescription(await pc.createOffer());
+  const firstDone = await done;
+  const firstSdp = pc.localDescription.sdp;
+  if (answer) {
+    const peer = new RTCPeerConnection({bundlePolicy});
+    await peer.setRemoteDescription(pc.localDescription);
+    await peer.setLocalDescription(await peer.createAnswer());
+    await pc.setRemoteDescription(peer.localDescription);
+    peer.close();
+  }
+  events.push('reneg');
+  add(more);
+  done = gathered();
+  await pc.setLocalDescription(await pc.createOffer());
+  // A renegotiation with nothing to gather ends nothing, so it gets a short wait.
+  const secondDone = await Promise.race([done, new Promise(resolve => setTimeout(() => resolve(null), wait))]);
+  await new Promise(resolve => setTimeout(resolve, 500));
+  const state = pc.iceGatheringState, sdp = pc.localDescription.sdp;
+  pc.close();
+  return {firstDone, secondDone, state, events, firstSdp, sdp};
+}"""
+
+
 def gathering_sections(sdp):
     """mid -> components, for the m-sections of an offer that gather."""
     sections = {}
@@ -91,7 +142,7 @@ def gathering_sections(sdp):
     return sections
 
 
-def check(label, r, machine):
+def check(label, r, machine, sections=None):
     failures = []
     if not r["done"]:
         failures.append("gathering never ends")
@@ -119,24 +170,52 @@ def check(label, r, machine):
         elif protocol == "udp":
             host_ports[(mid, component)] = port
     want = {(mid, str(c), kind, protocol)
-            for mid, components in gathering_sections(r["sdp"]).items()
+            for mid, components in (gathering_sections(r["sdp"]) if sections is None else sections).items()
             for c in range(1, components + 1)
             for kind, protocol in (("host", "udp"), ("host", "tcp"), ("srflx", "udp"))}
     if shape != want:
         failures.append(f"candidates {sorted(shape)}, not nICEr's {sorted(want)}")
     if srflx_ports != host_ports:
         failures.append(f"srflx ports {srflx_ports} are not the host UDP ports {host_ports}")
-    stats_srflx = sorted(str(port) for _, kind, _, port in r["stats"] if kind == "srflx")
-    if stats_srflx != sorted(srflx_ports.values()):
-        failures.append(f"getStats() lists the srflx candidates {stats_srflx}, not the page's {sorted(srflx_ports.values())}")
-    if any(transport not in r["transports"] for transport, *_ in r["stats"]):
-        failures.append(f"getStats() lists candidates {r['stats']} of no transport in {r['transports']}")
+    if "stats" in r:
+        stats_srflx = sorted(str(port) for _, kind, _, port in r["stats"] if kind == "srflx")
+        if stats_srflx != sorted(srflx_ports.values()):
+            failures.append(f"getStats() lists the srflx candidates {stats_srflx}, not the page's {sorted(srflx_ports.values())}")
+        if any(transport not in r["transports"] for transport, *_ in r["stats"]):
+            failures.append(f"getStats() lists candidates {r['stats']} of no transport in {r['transports']}")
     if STUN in r["errors"]:
         failures.append(f"an error for the STUN server: {r['errors']}")
     seen = "\n".join(e[1] for e in r["events"] if e) + "\n" + r["sdp"]
     if machine in seen:
         failures.append(f"this machine's address {machine} is in a candidate or the SDP")
     print(f"  {label}: {[e for e in r['events']]}")
+    return [f"{label}: {f}" for f in failures]
+
+
+def check_renegotiation(label, r, machine, answer):
+    """The second gather of RENEGOTIATE: the transports the new offer adds
+    after an answer, all of them before one, as stock gathers them."""
+    split = r["events"].index("reneg")
+    first, second = r["events"][:split], r["events"][split + 1:]
+    sections = gathering_sections(r["sdp"])
+    if answer:
+        before = gathering_sections(r["firstSdp"])
+        sections = {mid: c for mid, c in sections.items() if mid not in before}
+    failures = []
+    if not r["firstDone"]:
+        failures.append("the first gather never ends")
+    if not sections:
+        if second or r["state"] != "complete":
+            failures.append(f"nothing to gather, yet events {second} and state {r['state']!r}")
+    else:
+        failures += check("renegotiation", {"done": r["secondDone"], "events": second, "sdp": r["sdp"],
+                                            "errors": []}, machine, sections)
+        if r["state"] != "complete":
+            failures.append(f"iceGatheringState is {r['state']!r} after the renegotiation, not 'complete'")
+        names = {e[1].split()[4] for e in first + second if e and e[1] and " typ host" in e[1]}
+        if len(names) != 1:
+            failures.append(f"the host candidates are under several mDNS names {sorted(names)}")
+    print(f"  {label}: second gather {second}, state {r['state']}")
     return [f"{label}: {f}" for f in failures]
 
 
@@ -168,6 +247,13 @@ async def main() -> int:
         ("audio and video, max-compat", stun, ["audio", "video"], "max-compat"),
         ("audio and video, STUN and TURN over TCP", turn, ["audio", "video"], "balanced"),
     ]
+    renegotiations = [
+        ("renegotiation adding audio after the answer", stun, ["data"], ["audio"], "balanced", True, 30000),
+        ("renegotiation adding bundled audio after the answer", stun, ["data"], ["audio"], "max-bundle", True, 3000),
+        ("new offer before the answer", stun, ["data"], ["audio"], "balanced", False, 30000),
+        ("new offer before the answer, max-bundle", stun, ["data"], ["audio"], "max-bundle", False, 30000),
+        ("renegotiation with TURN over TCP", turn, ["data"], ["audio"], "balanced", True, 30000),
+    ]
     proxy = await asyncio.start_server(serve_proxy, "127.0.0.1", 0)
     port = proxy.sockets[0].getsockname()[1]
     results = {}
@@ -179,12 +265,18 @@ async def main() -> int:
         await page.goto("http://parity.test/")
         for label, servers, media, policy in cases:
             results[label] = await page.evaluate(GATHER, [servers, media, policy])
+        for label, servers, first, more, policy, answer, wait in renegotiations:
+            results[label] = await page.evaluate(RENEGOTIATE, [servers, first, more, policy, answer, wait])
     proxy.close()
 
     machine = own_address()
     failures = []
     for label, r in results.items():
-        failures += check(label, r, machine)
+        if "firstSdp" in r:
+            answer = next(a for name, *_, a, _ in renegotiations if name == label)
+            failures += check_renegotiation(label, r, machine, answer)
+        else:
+            failures += check(label, r, machine)
     shapes = {label: sorted({tuple(re.split(r"\s+", e[1])[i] for i in (1, 2, 7))
                              for e in r["events"] if e and e[1] and " typ relay" not in e[1]})
               for label, r in results.items() if label.startswith("data")}
