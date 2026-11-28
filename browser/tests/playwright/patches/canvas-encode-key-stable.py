@@ -11,16 +11,20 @@ every open. With a seed the key now comes from the seed, so:
   - another seed encodes it to other bytes (no cross-profile link);
   - the deBG chunk is still there, as in stock Firefox.
 
-The canvas holds a gradient, a rectangle and a circle, and no text: with the
-font bundle CI stages, text drawn on a fresh launch comes out in one of two
-renderings now and then, in upstream Camoufox too (measured 2 of 40 launches),
-and that is no part of the key.
+Every launch has the same identity, as a profile has, and the two seeds
+differ in the seed only. The launcher draws a new identity on every call, font
+list included, so text drawn on launches that each drew their own came out in
+one of a few renderings now and then (measured 2 of 40 launches with the font
+bundle CI stages, 4 of 40 without it); with one identity it is the same in 40
+of 40, with and without the bundle.
 
     python tests/patches/canvas-encode-key-stable.py
 """
 
 import base64
+import copy
 import http.server
+import json
 import os
 import struct
 import sys
@@ -29,9 +33,7 @@ import threading
 DRAW = """() => {
   const c = document.createElement('canvas'); c.width = 240; c.height = 60;
   const x = c.getContext('2d');
-  const g = x.createLinearGradient(0, 0, 240, 0);
-  g.addColorStop(0, '#c33'); g.addColorStop(1, '#33c');
-  x.fillStyle = g; x.fillRect(4, 8, 150, 40);
+  x.font = '14px Arial'; x.fillStyle = '#069'; x.fillText('Cwm fjordbank glyphs vext quiz', 2, 30);
   x.beginPath(); x.arc(200, 30, 15, 0, Math.PI * 2); x.strokeStyle = '#a0f'; x.stroke();
   return c.toDataURL();
 }"""
@@ -47,18 +49,37 @@ def chunks(data_url: str) -> dict:
     return found
 
 
-def encode(port: int, seed: int) -> str:
-    from camoufox.sync_api import Camoufox
-    # One identity for every launch, as a profile has: the launcher otherwise
-    # draws an OS at random.
+def identity(seed: int) -> dict:
+    """Launch options with one identity drawn once, as a profile keeps it."""
+    from camoufox.utils import launch_options
     kwargs = dict(headless=True, os="linux", config={"aliasmode:canvasSeed": seed},
                   i_know_what_im_doing=True)
     if os.environ.get("CAMOUFOX_EXECUTABLE_PATH"):
         kwargs["executable_path"] = os.environ["CAMOUFOX_EXECUTABLE_PATH"]
-    with Camoufox(**kwargs) as browser:
-        page = browser.new_page()
-        page.goto(f"http://127.0.0.1:{port}/")
-        return page.evaluate(DRAW)
+    return launch_options(**kwargs)
+
+
+def with_seed(options: dict, seed: int) -> dict:
+    """The same identity with another canvas seed."""
+    options = copy.deepcopy(options)
+    env = options["env"]
+    keys = sorted((k for k in env if k.startswith("CAMOU_CONFIG_")), key=lambda k: int(k.rsplit("_", 1)[1]))
+    config = json.loads("".join(env.pop(k) for k in keys))
+    config["aliasmode:canvasSeed"] = seed
+    env["CAMOU_CONFIG_1"] = json.dumps(config)
+    return options
+
+
+def encode(port: int, options: dict) -> str:
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        browser = p.firefox.launch(**options)
+        try:
+            page = browser.new_page()
+            page.goto(f"http://127.0.0.1:{port}/")
+            return page.evaluate(DRAW)
+        finally:
+            browser.close()
 
 
 def main() -> int:
@@ -76,7 +97,9 @@ def main() -> int:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     port = server.server_address[1]
     try:
-        first, second, other = encode(port, 1234567), encode(port, 1234567), encode(port, 7654321)
+        options = identity(1234567)
+        first, second = encode(port, options), encode(port, options)
+        other = encode(port, with_seed(options, 7654321))
     finally:
         server.shutdown()
     debg = [chunks(url).get("deBG") for url in (first, second, other)]
