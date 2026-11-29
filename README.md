@@ -57,6 +57,8 @@ See [`patches/`](patches) for every change we make to Firefox.
 
 **Standalone.** Download a build from [Releases](https://github.com/aliasmode/aliasmode-firefox/releases).
 
+The current release is AliasMode Firefox 159 (Firefox 159.0), runtime `aliasmode-runtime-159.0-beta.43-r1`, built on top of Camoufox v159.0-beta.43, for Windows x86_64, macOS arm64 and x86_64, and Linux x86_64. Its source is on the [`engine/159-port`](https://github.com/aliasmode/aliasmode-firefox/tree/engine/159-port) branch.
+
 ## Build from source
 
 The build runs on Linux. Windows and macOS builds are cross-compiled from Linux.
