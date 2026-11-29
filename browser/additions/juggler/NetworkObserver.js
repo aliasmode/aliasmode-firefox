@@ -822,8 +822,17 @@ function getSecurityDetails(httpChannel) {
   securityInfo.QueryInterface(Ci.nsITransportSecurityInfo);
   if (!securityInfo.serverCert)
     return null;
+  // AliasMode: the channel to a TURN server over TLS behind a proxy has a
+  // certificate but no TLS version (NS_ERROR_NOT_AVAILABLE). A throw here drops
+  // the response event, and Playwright crashes on the requestFinished after it.
+  let protocolVersion;
+  try {
+    protocolVersion = securityInfo.protocolVersion;
+  } catch (e) {
+    // Reported as '<unknown>'.
+  }
   return {
-    protocol: protocolVersionNames[securityInfo.protocolVersion] || '<unknown>',
+    protocol: protocolVersionNames[protocolVersion] || '<unknown>',
     subjectName: securityInfo.serverCert.commonName,
     issuer: securityInfo.serverCert.issuerCommonName,
     // Convert to seconds.
