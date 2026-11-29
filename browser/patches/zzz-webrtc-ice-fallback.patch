@@ -965,7 +965,7 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
    bool obfuscate_host_addresses = Preferences::GetBool(
        "media.peerconnection.ice.obfuscate_host_addresses", false);
  
-@@ -5351,6 +6117,57 @@ void PeerConnectionImpl::EnsureIceGathering(bool aDefaultRouteOnly,
+@@ -5351,6 +6117,61 @@ void PeerConnectionImpl::EnsureIceGathering(bool aDefaultRouteOnly,
      return;
    }
  
@@ -988,6 +988,11 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
 +      if (known && known->mUfrag == transport.mLocalUfrag) {
 +        return;
 +      }
++      // nICEr keeps a restarted stream's components, also the RTCP one that
++      // rtcp-mux made unused.
++      const size_t components =
++          known ? known->mComponents
++                : std::clamp<size_t>(transport.mComponents, 1, 2);
 +      if (known) {
 +        known->mRetired = true;
 +        const std::string& id = transport.mTransportId;
@@ -999,8 +1004,7 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
 +            mFakeIceStats.end());
 +      }
 +      mFakeIceTransports.push_back(
-+          {transport.mTransportId, transport.mLocalUfrag,
-+           std::clamp<size_t>(transport.mComponents, 1, 2)});
++          {transport.mTransportId, transport.mLocalUfrag, components});
 +    });
 +    if (mFakeIceTransports.size() > gathered) {
 +      if (!mFakeIce && !mFakeIceOverlay) {
