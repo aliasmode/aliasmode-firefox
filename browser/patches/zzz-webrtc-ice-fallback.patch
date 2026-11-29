@@ -7,12 +7,14 @@ gives the others, and checks that fail. None of it sends a packet. Behind a
 SOCKS5 proxy with UDP the real agent works through the proxy's UDP relay
 (webrtc-socks5-udp.patch) and this never starts. A renegotiation gathers the
 transports it adds, a new offer before the answer gathers all of its new
-ones, and an ICE restart gathers its transports again, as stock does. The choice follows the
-context's proxy only, so every connection of a context shows the same network:
-with a TURN server over TCP or TLS, which the real agent reaches through the
-proxy, the real agent gathers for its relay candidate and checks, and this
-gives the host candidates, the srflx and the errors, also when
-media.peerconnection.ice.no_host hides the real agent's host candidates.
+ones, an ICE restart gathers its transports again, and a rollback or a BUNDLE
+answer drops the transports it removes with their candidates, as stock does.
+The choice follows the context's proxy only, so every connection of a
+context shows the same network: with a TURN server over TCP or TLS, which the
+real agent reaches through the proxy, the real agent gathers for its relay
+candidate and checks, and this gives the host candidates, the srflx and the
+errors, also when media.peerconnection.ice.no_host hides the real agent's host
+candidates.
 aliasmode:webrtcFakeIce false turns it off.
 
 diff --git a/dom/base/WebRTCIPManager.cpp b/dom/base/WebRTCIPManager.cpp
@@ -172,7 +174,7 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
      return candidate;
    }
  
-@@ -3838,6 +3869,664 @@ void PeerConnectionImpl::MaybeFabricateHostCandidates() {
+@@ -3838,6 +3869,684 @@ void PeerConnectionImpl::MaybeFabricateHostCandidates() {
                                ObString(ufrag.c_str()), rv);
  }
  
@@ -527,6 +529,9 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
 +  };
 +  std::vector<Request> requests;
 +  for (size_t t = aFrom; t < mFakeIceTransports.size(); ++t) {
++    if (mFakeIceTransports[t].mRetired) {
++      continue;
++    }
 +    for (uint32_t c = 1; c <= mFakeIceTransports[t].mComponents; ++c) {
 +      for (size_t s = 0; s < servers.size(); ++s) {
 +        requests.push_back({t, c, s});
@@ -612,8 +617,10 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
 +  // In the overlay the real agent's own report of this comes later, and then
 +  // changes nothing.
 +  for (size_t t = aFrom; t < mFakeIceTransports.size(); ++t) {
-+    DriveFakeGathering(mFakeIceTransports[t].mId,
-+                       dom::RTCIceGathererState::Gathering);
++    if (!mFakeIceTransports[t].mRetired) {
++      DriveFakeGathering(mFakeIceTransports[t].mId,
++                         dom::RTCIceGathererState::Gathering);
++    }
 +  }
 +
 +  // What a transport's gathering ends with: end-of-candidates and complete,
@@ -631,6 +638,9 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
 +
 +  for (size_t t = aFrom; t < mFakeIceTransports.size(); ++t) {
 +    auto& transport = mFakeIceTransports[t];
++    if (transport.mRetired) {
++      continue;
++    }
 +    const nsString ufrag16 = NS_ConvertUTF8toUTF16(transport.mUfrag.c_str());
 +    uint32_t endAt = 0;
 +    for (uint32_t c = 1; c <= transport.mComponents; ++c) {
@@ -758,6 +768,18 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
 +  return nullptr;
 +}
 +
++// A retired transport's pending steps do nothing, and its candidates leave
++// getStats(), as when nICEr removes the stream.
++void PeerConnectionImpl::RetireFakeIceTransport(FakeIceTransport& aTransport) {
++  aTransport.mRetired = true;
++  mFakeIceStats.erase(
++      std::remove_if(mFakeIceStats.begin(), mFakeIceStats.end(),
++                     [&](const auto& aStat) {
++                       return aStat.mTransportId == aTransport.mId;
++                     }),
++      mFakeIceStats.end());
++}
++
 +UniquePtr<dom::RTCStatsCollection> PeerConnectionImpl::FakeIceCandidateStats(
 +    const std::set<std::string>& aTransportIds,
 +    DOMHighResTimeStamp aNow) const {
@@ -837,7 +859,7 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
  // Implements the steps to "change the selected candidate pair and state".
  // https://w3c.github.io/webrtc-pc/#dfn-change-the-selected-candidate-pair-and-state
  void PeerConnectionImpl::IceConnectionStateChange(
-@@ -3854,6 +4543,12 @@ void PeerConnectionImpl::IceConnectionStateChange(
+@@ -3854,6 +4563,12 @@ void PeerConnectionImpl::IceConnectionStateChange(
      return;
    }
  
@@ -850,7 +872,7 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
    CSFLogDebug(LOGTAG, "IceConnectionStateChange: %s %d (%p)",
                aTransportId.c_str(), static_cast<int>(domState), this);
  
-@@ -4094,6 +4789,16 @@ void PeerConnectionImpl::OnCandidateFound(const std::string& aTransportId,
+@@ -4094,6 +4809,16 @@ void PeerConnectionImpl::OnCandidateFound(const std::string& aTransportId,
    MOZ_ASSERT(NS_IsMainThread(), "Wrong thread");
    RefPtr<PeerConnectionImpl> kungFuDeathGrip(this);
  
@@ -867,7 +889,7 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
    if (mStunAddrsRequest && !aCandidateInfo.mMDNSAddress.empty()) {
      MOZ_ASSERT(!aCandidateInfo.mActualAddress.empty());
  
-@@ -4140,6 +4845,16 @@ void PeerConnectionImpl::OnCandidateError(
+@@ -4140,6 +4865,16 @@ void PeerConnectionImpl::OnCandidateError(
      return;
    }
  
@@ -884,7 +906,7 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
    STAMP_TIMECARD(mTimeCard, "Sending icecandidateerror event");
    uint16_t errorCode = aErrorInfo.mErrorCode ? aErrorInfo.mErrorCode : 701;
    JSErrorResult rv;
-@@ -4159,6 +4874,17 @@ void PeerConnectionImpl::IceGatheringStateChange(
+@@ -4159,6 +4894,17 @@ void PeerConnectionImpl::IceGatheringStateChange(
      return;
    }
  
@@ -902,7 +924,7 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
    CSFLogDebug(LOGTAG, "IceGatheringStateChange: %s %d (%p)",
                aTransportId.c_str(), static_cast<int>(state), this);
  
-@@ -4546,7 +5272,38 @@ RefPtr<dom::RTCStatsReportPromise> PeerConnectionImpl::GetStats(
+@@ -4546,7 +5292,38 @@ RefPtr<dom::RTCStatsReportPromise> PeerConnectionImpl::GetStats(
        std::move(codecStats), std::move(transceiverStatsPromises)));
  
    for (const auto& transportId : transportIds) {
@@ -942,7 +964,21 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
    }
  
    if (mDataConnection) {
-@@ -5112,6 +5869,11 @@ void PeerConnectionImpl::StartIceChecks(const JsepSession& aSession) {
+@@ -4992,6 +5769,13 @@ nsresult PeerConnectionImpl::UpdateTransports(const JsepSession& aSession,
+   // (see https://www.rfc-editor.org/info/rfc9429/#section-4.1.10-3)
+   if (!aProvisional) {
+     mTransportHandler->RemoveTransportsExcept(finalTransports);
++    // AliasMode: and the ICE agent behind the proxy drops the same ones, as
++    // after a rollback or a BUNDLE answer.
++    for (auto& transport : mFakeIceTransports) {
++      if (!transport.mRetired && !finalTransports.count(transport.mId)) {
++        RetireFakeIceTransport(transport);
++      }
++    }
+   }
+ 
+   for (const auto& transceiverImpl : mTransceivers) {
+@@ -5112,6 +5896,11 @@ void PeerConnectionImpl::StartIceChecks(const JsepSession& aSession) {
      }
    }
  
@@ -954,7 +990,7 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
    nsCOMPtr<nsIRunnable> runnable(
        WrapRunnable(mTransportHandler, &MediaTransportHandler::StartIceChecks,
                     aSession.IsIceControlling(), attributes));
-@@ -5164,6 +5926,10 @@ void PeerConnectionImpl::AddIceCandidate(const std::string& aCandidate,
+@@ -5164,6 +5953,10 @@ void PeerConnectionImpl::AddIceCandidate(const std::string& aCandidate,
    MOZ_ASSERT(NS_IsMainThread());
    MOZ_ASSERT(!aTransportId.empty());
  
@@ -965,7 +1001,7 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
    bool obfuscate_host_addresses = Preferences::GetBool(
        "media.peerconnection.ice.obfuscate_host_addresses", false);
  
-@@ -5351,6 +6117,61 @@ void PeerConnectionImpl::EnsureIceGathering(bool aDefaultRouteOnly,
+@@ -5351,6 +6144,54 @@ void PeerConnectionImpl::EnsureIceGathering(bool aDefaultRouteOnly,
      return;
    }
  
@@ -994,14 +1030,7 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
 +          known ? known->mComponents
 +                : std::clamp<size_t>(transport.mComponents, 1, 2);
 +      if (known) {
-+        known->mRetired = true;
-+        const std::string& id = transport.mTransportId;
-+        mFakeIceStats.erase(
-+            std::remove_if(mFakeIceStats.begin(), mFakeIceStats.end(),
-+                           [&](const auto& aStat) {
-+                             return aStat.mTransportId == id;
-+                           }),
-+            mFakeIceStats.end());
++        RetireFakeIceTransport(*known);
 +      }
 +      mFakeIceTransports.push_back(
 +          {transport.mTransportId, transport.mLocalUfrag, components});
@@ -1030,7 +1059,7 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
 diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.h b/dom/media/webrtc/jsapi/PeerConnectionImpl.h
 --- a/dom/media/webrtc/jsapi/PeerConnectionImpl.h
 +++ b/dom/media/webrtc/jsapi/PeerConnectionImpl.h
-@@ -641,6 +641,28 @@ class PeerConnectionImpl final
+@@ -641,6 +641,29 @@ class PeerConnectionImpl final
    // surface the pair a real gather reports. Never a srflx, which only a STUN
    // answer can produce.
    void MaybeFabricateHostCandidates();
@@ -1053,13 +1082,14 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.h b/dom/media/webrtc/jsap
 +  void EndFakeIceOverlay(size_t aTransport);
 +  struct FakeIceTransport;
 +  FakeIceTransport* FindFakeIceTransport(const std::string& aTransportId);
++  void RetireFakeIceTransport(FakeIceTransport& aTransport);
 +  UniquePtr<dom::RTCStatsCollection> FakeIceCandidateStats(
 +      const std::set<std::string>& aTransportIds,
 +      DOMHighResTimeStamp aNow) const;
    void SendLocalIceCandidateToContent(uint16_t level, const std::string& mid,
                                        const std::string& candidate,
                                        const std::string& ufrag);
-@@ -747,6 +769,51 @@ class PeerConnectionImpl final
+@@ -747,6 +770,51 @@ class PeerConnectionImpl final
    // the proxy's relay as a page's own STUN server saw it, or a TURN server's
    // allocation: never this host's, and never the identity's address.
    std::set<std::string> mProxiedAddresses;

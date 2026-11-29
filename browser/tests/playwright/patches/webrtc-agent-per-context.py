@@ -30,12 +30,17 @@ proxy (CONNECT), and this machine's address is in no candidate or SDP.
 A renegotiation gathers as stock 159 does: after the answer, a new offer that
 adds a transport gathers that transport only, one that adds a bundled
 m-section gathers nothing, a new offer before the answer, whose transports are
-all new, gathers them all, and an ICE restart gathers every transport again;
-each ends with end-of-candidates per m-section and a final one, under the
-first gather's mDNS name. The ICE agent behind the
-proxy used to gather once, so a renegotiation that replaced or added a
-transport left it with no candidates, and a new offer before the answer left
-iceGatheringState at "new" for good.
+all new, gathers them all, an ICE restart gathers every transport again, and
+after a rollback a new offer gathers all of its transports; each ends with
+end-of-candidates per m-section and a final one, under the first gather's mDNS
+name. getStats() then lists the candidates of the transports stock keeps
+only: a rollback and a BUNDLE answer drop the transports they remove, an ICE
+restart the candidates it replaces, each under a transport getStats() lists.
+The ICE agent behind the proxy used to gather once, so a renegotiation that
+replaced or added a transport left it with no candidates, and a new offer
+before the answer left iceGatheringState at "new" for good. And it kept the
+candidates of a rolled-back or bundled transport in getStats(), with a srflx
+that arrived after the rollback.
 
     python browser/tests/playwright/patches/webrtc-agent-per-context.py
 """
@@ -92,8 +97,10 @@ GATHER = """mw:async ([servers, media, bundlePolicy]) => {
 
 # A first offer, then after it gathered (and with answer, after a second
 # connection answered it) a new offer with more media, or with "restart" an ICE
-# restart. Every event of each gather, the second one's after "reneg".
-RENEGOTIATE = """mw:async ([servers, first, more, bundlePolicy, answer, wait]) => {
+# restart. With rollback the first offer is rolled back first: once it gathered
+# ("gathered"), or that many ms after it was set. Every event of each gather,
+# the second one's after "reneg", and getStats() at the end.
+RENEGOTIATE = """mw:async ([servers, first, more, bundlePolicy, answer, wait, rollback]) => {
   const pc = new RTCPeerConnection({iceServers: servers, bundlePolicy});
   const events = [];
   let ended = null;
@@ -110,8 +117,10 @@ RENEGOTIATE = """mw:async ([servers, first, more, bundlePolicy, answer, wait]) =
   add(first);
   let done = gathered();
   await pc.setLocalDescription(await pc.createOffer());
-  const firstDone = await done;
+  const early = typeof rollback === 'number';
+  const firstDone = early ? await new Promise(resolve => setTimeout(() => resolve(null), rollback)) : await done;
   const firstSdp = pc.localDescription.sdp;
+  if (rollback !== null) await pc.setLocalDescription({type: 'rollback'});
   if (answer) {
     const peer = new RTCPeerConnection({bundlePolicy});
     await peer.setRemoteDescription(pc.localDescription);
@@ -127,8 +136,13 @@ RENEGOTIATE = """mw:async ([servers, first, more, bundlePolicy, answer, wait]) =
   const secondDone = await Promise.race([done, new Promise(resolve => setTimeout(() => resolve(null), wait))]);
   await new Promise(resolve => setTimeout(resolve, 500));
   const state = pc.iceGatheringState, sdp = pc.localDescription.sdp;
+  const transports = [], stats = [];
+  (await pc.getStats()).forEach(s => {
+    if (s.type === 'transport') transports.push(s.id);
+    if (s.type === 'local-candidate') stats.push([s.transportId, s.candidateType, s.protocol, s.port]);
+  });
   pc.close();
-  return {firstDone, secondDone, state, events, firstSdp, sdp};
+  return {firstDone, secondDone, state, events, firstSdp, sdp, transports, stats};
 }"""
 
 
@@ -193,10 +207,10 @@ def check(label, r, machine, sections=None):
     return [f"{label}: {f}" for f in failures]
 
 
-def check_renegotiation(label, r, machine, answer, restart):
+def check_renegotiation(label, r, machine, answer, restart, rollback):
     """The second gather of RENEGOTIATE: the transports the new offer adds
-    after an answer, all of them before one or after an ICE restart, as stock
-    gathers them."""
+    after an answer, all of them before one, after an ICE restart or after a
+    rollback, as stock gathers them, and getStats() as stock keeps them."""
     split = r["events"].index("reneg")
     first, second = r["events"][:split], r["events"][split + 1:]
     sections = gathering_sections(r["sdp"])
@@ -204,7 +218,7 @@ def check_renegotiation(label, r, machine, answer, restart):
         before = gathering_sections(r["firstSdp"])
         sections = {mid: c for mid, c in sections.items() if mid not in before}
     failures = []
-    if not r["firstDone"]:
+    if not r["firstDone"] and not isinstance(rollback, int):
         failures.append("the first gather never ends")
     if not sections:
         if second or r["state"] != "complete":
@@ -217,6 +231,15 @@ def check_renegotiation(label, r, machine, answer, restart):
         names = {e[1].split()[4] for e in first + second if e and e[1] and " typ host" in e[1]}
         if len(names) != 1:
             failures.append(f"the host candidates are under several mDNS names {sorted(names)}")
+    # A restart replaces the first gather's candidates and a rollback drops
+    # them; otherwise its transports stay.
+    live = second if restart or rollback is not None else first + second
+    page_srflx = sorted(e[1].split()[5] for e in live if e and e[1] and " typ srflx" in e[1])
+    stats_srflx = sorted(str(port) for _, kind, _, port in r["stats"] if kind == "srflx")
+    if stats_srflx != page_srflx:
+        failures.append(f"getStats() lists the srflx candidates {stats_srflx}, not the page's {page_srflx}")
+    if any(transport not in r["transports"] for transport, *_ in r["stats"]):
+        failures.append(f"getStats() lists candidates {r['stats']} of no transport in {r['transports']}")
     print(f"  {label}: second gather {second}, state {r['state']}")
     return [f"{label}: {f}" for f in failures]
 
@@ -250,12 +273,15 @@ async def main() -> int:
         ("audio and video, STUN and TURN over TCP", turn, ["audio", "video"], "balanced"),
     ]
     renegotiations = [
-        ("renegotiation adding audio after the answer", stun, ["data"], ["audio"], "balanced", True, 30000),
-        ("renegotiation adding bundled audio after the answer", stun, ["data"], ["audio"], "max-bundle", True, 3000),
-        ("new offer before the answer", stun, ["data"], ["audio"], "balanced", False, 30000),
-        ("new offer before the answer, max-bundle", stun, ["data"], ["audio"], "max-bundle", False, 30000),
-        ("renegotiation with TURN over TCP", turn, ["data"], ["audio"], "balanced", True, 30000),
-        ("ICE restart", stun, ["audio", "video"], "restart", "balanced", True, 30000),
+        ("renegotiation adding audio after the answer", stun, ["data"], ["audio"], "balanced", True, 30000, None),
+        ("renegotiation adding bundled audio after the answer", stun, ["data"], ["audio"], "max-bundle", True, 3000,
+         None),
+        ("new offer before the answer", stun, ["data"], ["audio"], "balanced", False, 30000, None),
+        ("new offer before the answer, max-bundle", stun, ["data"], ["audio"], "max-bundle", False, 30000, None),
+        ("renegotiation with TURN over TCP", turn, ["data"], ["audio"], "balanced", True, 30000, None),
+        ("ICE restart", stun, ["audio", "video"], "restart", "balanced", True, 30000, None),
+        ("new offer after a rollback", stun, ["data"], ["audio"], "balanced", False, 30000, "gathered"),
+        ("new offer after a rollback before the srflx", stun, ["data"], ["audio"], "balanced", False, 30000, 5),
     ]
     proxy = await asyncio.start_server(serve_proxy, "127.0.0.1", 0)
     port = proxy.sockets[0].getsockname()[1]
@@ -268,16 +294,16 @@ async def main() -> int:
         await page.goto("http://parity.test/")
         for label, servers, media, policy in cases:
             results[label] = await page.evaluate(GATHER, [servers, media, policy])
-        for label, servers, first, more, policy, answer, wait in renegotiations:
-            results[label] = await page.evaluate(RENEGOTIATE, [servers, first, more, policy, answer, wait])
+        for label, servers, first, more, policy, answer, wait, rollback in renegotiations:
+            results[label] = await page.evaluate(RENEGOTIATE, [servers, first, more, policy, answer, wait, rollback])
     proxy.close()
 
     machine = own_address()
     failures = []
     for label, r in results.items():
         if "firstSdp" in r:
-            more, answer = next((m, a) for name, _, _, m, _, a, _ in renegotiations if name == label)
-            failures += check_renegotiation(label, r, machine, answer, more == "restart")
+            more, answer, rollback = next((m, a, b) for name, _, _, m, _, a, _, b in renegotiations if name == label)
+            failures += check_renegotiation(label, r, machine, answer, more == "restart", rollback)
         else:
             failures += check(label, r, machine)
     shapes = {label: sorted({tuple(re.split(r"\s+", e[1])[i] for i in (1, 2, 7))
