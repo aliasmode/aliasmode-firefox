@@ -3,17 +3,19 @@ AliasMode: a macOS identity's windows sit below the menu bar on every host.
 A macOS identity's available area starts below the 25 px menu bar
 (screen.availTop 25, as Firefox's baseline protection reports it), and no
 window of a real Mac sits higher. On Windows or Linux a window can, so such an
-identity read screenY 0 under an availTop of 25. For a macOS identity on
-another OS, every vertical position a page reads (screenY, mozInnerScreenY, a
-real pointer event's screenY) is now lower by the distance from the real
-available area's top down to the claimed one, and moveTo/moveBy/screenY take
-positions on that screen. Positions are the real ones for every other identity
-and on a Mac, as in stock. Chrome code keeps real positions.
+identity read screenY 0 under an availTop of 25, and a maximized window on
+Windows, whose resize border reaches above the screen, 17. For a macOS
+identity on another OS, every vertical position a page reads (screenY,
+mozInnerScreenY, a real pointer event's screenY) is now lower by the distance
+from the real available area's top, or the window's when it is higher, down
+to the claimed one, and moveTo/moveBy/screenY take positions on that screen.
+Positions are the real ones for every other identity and on a Mac, as in
+stock. Chrome code keeps real positions.
 
 diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
 --- a/dom/base/nsGlobalWindowOuter.cpp
 +++ b/dom/base/nsGlobalWindowOuter.cpp
-@@ -3752,12 +3752,45 @@ float nsGlobalWindowOuter::GetMozInnerScreenYOuter(CallerType aCallerType) {
+@@ -3752,12 +3752,48 @@ float nsGlobalWindowOuter::GetMozInnerScreenYOuter(CallerType aCallerType) {
    }
  
    nsRect r = GetInnerScreenRect();
@@ -54,14 +56,17 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
 +  if (!context) {
 +    return 0;
 +  }
-+  const int32_t realTop =
-+      CSSIntRect::FromAppUnitsRounded(context->GetClientRect()).y;
++  // A maximized window on Windows reaches above the available area by its
++  // resize border; a Mac's zoomed window starts at the menu bar.
++  const int32_t realTop = std::min<int32_t>(
++      CSSIntRect::FromAppUnitsRounded(context->GetClientRect()).y,
++      GetScreenXY(CallerType::System, IgnoreErrors()).y);
 +  return std::max(0, screen->AvailTop() - realTop);
 +#endif
  }
  
  // NOTE: Arguments to this function should have values scaled to
-@@ -3856,6 +3889,9 @@ void nsGlobalWindowOuter::CheckSecurityLeftAndTop(int32_t* aLeft, int32_t* aTop,
+@@ -3856,6 +3892,9 @@ void nsGlobalWindowOuter::CheckSecurityLeftAndTop(int32_t* aLeft, int32_t* aTop,
          if (screenTop + screenHeight < *aTop + winRect.height)
            *aTop = screenTop + screenHeight - winRect.height;
          if (screenTop > *aTop) *aTop = screenTop;
@@ -71,7 +76,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
        }
      } else {
        if (aLeft) *aLeft = 0;
-@@ -5416,6 +5452,11 @@ void nsGlobalWindowOuter::MoveByOuter(int32_t aXDif, int32_t aYDif,
+@@ -5416,6 +5455,11 @@ void nsGlobalWindowOuter::MoveByOuter(int32_t aXDif, int32_t aYDif,
  
    cssPos.x += aXDif;
    cssPos.y += aYDif;

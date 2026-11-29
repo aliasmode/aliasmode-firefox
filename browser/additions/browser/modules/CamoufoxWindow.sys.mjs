@@ -156,15 +156,23 @@ function claimedAvailSize() {
   return { width, height: height - offset };
 }
 
-// The real available area of the screen the window is on. window.screen
-// reports the claimed screen, also to chrome code.
+// The real available area of the screen the window is on, in the window's CSS
+// pixels. window.screen reports the claimed screen, also to chrome code.
 function realAvailRect(win) {
   const screen = Cc["@mozilla.org/gfx/screenmanager;1"]
     .getService(Ci.nsIScreenManager)
     .screenForRect(win.screenX, win.screenY, win.outerWidth, win.outerHeight);
   const [x, y, width, height] = [{}, {}, {}, {}];
   screen.GetAvailRectDisplayPix(x, y, width, height);
-  return { x: x.value, y: y.value, width: width.value, height: height.value };
+  // Desktop pixels are device pixels on Windows, so on a scaled display they
+  // are more than the CSS pixels a window is sized in.
+  const scale = screen.contentsScaleFactor / screen.defaultCSSScaleFactor;
+  return {
+    x: Math.round(x.value * scale),
+    y: Math.round(y.value * scale),
+    width: Math.floor(width.value * scale),
+    height: Math.floor(height.value * scale),
+  };
 }
 
 // Keeps the window inside the claimed screen once the startup hold in

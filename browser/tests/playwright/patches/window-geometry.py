@@ -32,10 +32,12 @@ page's own world, a page must see:
             desktop's corner read -70,-32.
   macos     a macOS identity, whose available area starts below the 25 px menu
             bar, with its window at the top of a real screen that has no
-            menu bar: the page reads the window below the menu bar, as on a
-            Mac, at availTop, and mozInnerScreenY and a click's screenY as
-            much lower (zz-window-menu-bar.patch); chrome code reads the real
-            position. It used to read screenY 0 under an availTop of 25.
+            menu bar, or above it as a maximized window on Windows is: the
+            page reads the window below the menu bar, as on a Mac, at
+            availTop, and mozInnerScreenY and a click's screenY as much lower
+            (zz-window-menu-bar.patch); chrome code reads the real position.
+            It used to read screenY 0 under an availTop of 25, and 17 for a
+            window 8 px above the screen.
 
 The headless screen is the real one: MOZ_HEADLESS_WIDTH x MOZ_HEADLESS_HEIGHT,
 1366x768 unless set. The last case runs on a private Xvfb display whose
@@ -197,40 +199,50 @@ def elsewhere(binary, failures):
 
 
 def macos(binary, failures):
-    """A macOS identity's window at the top of a real screen with no menu bar."""
+    """A macOS identity's window at the top of a real screen with no menu bar,
+    and above it, where a maximized window's resize border is on Windows."""
     profile = tempfile.mkdtemp(prefix="window-geometry-macos-")
     with launch(binary, profile, MACOS_SCREEN, config=MACOS) as context:
         page = context.pages[0] if context.pages else context.new_page()
         page.goto(PAGE)
         m = marionette(profile)
         try:
-            m.js(CHROME_WINDOW + " w.moveTo(40, 0); return true;")
-            deadline = time.time() + 10
-            while (real := m.js(CHROME_WINDOW + " return [w.screenX, w.screenY];")) != [40, 0]:
-                if time.time() > deadline:
-                    failures.append(f"macos: the window never reached 40,0 (at {real})")
+            for y in (0, -8):
+                if macos_at(m, page, y, failures):
                     return
-                time.sleep(0.2)
-            top = page.evaluate(GEOMETRY)
-            page.evaluate(LISTEN)
-            page.mouse.click(100, 100)
-            time.sleep(0.5)
-            click = page.evaluate("mw:window.__click")
         finally:
             m.close()
-    print(f"macos: at {real} the page read {top}, click {click}")
+
+
+def macos_at(m, page, y, failures):
+    """The macOS case with the real window at 40,y; True when it never got there."""
+    where = f"macos at y={y}"
+    m.js(CHROME_WINDOW + f" w.moveTo(40, {y}); return true;")
+    deadline = time.time() + 10
+    while (real := m.js(CHROME_WINDOW + " return [w.screenX, w.screenY];")) != [40, y]:
+        if time.time() > deadline:
+            failures.append(f"{where}: the window never got there (at {real})")
+            return True
+        time.sleep(0.2)
+    top = page.evaluate(GEOMETRY)
+    page.evaluate(LISTEN)
+    page.mouse.click(100, 100)
+    time.sleep(0.5)
+    click = page.evaluate("mw:window.__click")
+    print(f"{where}: at {real} the page read {top}, click {click}")
     if top["avail"][1] != 25:
-        failures.append(f"macos: the page reads the available area {top['avail']}, not below the menu bar")
+        failures.append(f"{where}: the page reads the available area {top['avail']}, not below the menu bar")
     if top["screen"] != [40, top["avail"][1]]:
-        failures.append(f"macos: a window at the top of the screen reads {top['screen']}, "
+        failures.append(f"{where}: a window at the top of the screen reads {top['screen']}, "
                         f"not below the menu bar at availTop {top['avail'][1]}")
     if not (0 <= top["mozInner"][1] - top["screen"][1] <= top["outer"][1] - top["inner"][1]):
-        failures.append(f"macos: mozInnerScreen {top['mozInner']} is not inside the window frame at {top['screen']}")
+        failures.append(f"{where}: mozInnerScreen {top['mozInner']} is not inside the window frame at {top['screen']}")
     if not click:
-        failures.append("macos: the click never reached the page")
+        failures.append(f"{where}: the click never reached the page")
     elif any(abs(click["screen"][i] - click["client"][i] - round(click["mozInner"][i])) > 1 for i in (0, 1)):
-        failures.append(f"macos: click screen {click['screen']} - client {click['client']} "
+        failures.append(f"{where}: click screen {click['screen']} - client {click['client']} "
                         f"!= mozInnerScreen {click['mozInner']}")
+    return False
 
 
 def main() -> int:
