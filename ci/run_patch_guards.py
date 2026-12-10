@@ -112,6 +112,7 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
         "contentaccessible-parity",
         "css-device-size-fractional",
         "driven-click-count",
+        "driven-console-cost",
         "driven-drag-gtk",
         "driven-evaluate-globals",
         "driven-fill-paste",
