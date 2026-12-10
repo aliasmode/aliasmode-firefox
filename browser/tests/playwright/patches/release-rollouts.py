@@ -89,7 +89,7 @@ STREAMING_UPLOAD = """async () => {
     w.onmessage = e => resolve(e.data);
   });
   let needsDuplex = false;
-  try { new Request('/', { method: 'POST', body: new ReadableStream() }); } catch (e) { needsDuplex = e instanceof TypeError; }
+  try { new Request('/', { method: 'POST', body: new ReadableStream() }); } catch (e) { needsDuplex = e.name === 'TypeError'; }
   return { window: names(), worker, needsDuplex };
 }"""
 
