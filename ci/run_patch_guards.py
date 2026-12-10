@@ -40,7 +40,7 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
         "animation-timing",
         "audio-matches-stock",
         "baseline-protections",
-        "canvas-encode-key-stable",
+        "canvas-encode-key-per-launch",
         "context-app-version",
         "context-http-user-agent",
         "context-lists-across-processes",

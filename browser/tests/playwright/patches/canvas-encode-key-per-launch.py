@@ -1,24 +1,24 @@
 r"""
-Verify a profile's canvas encodes the same way on every launch.
+Verify a profile's canvas encodes as stock Firefox's does: new on every launch.
 
 Stock Firefox (EfficientCanvasRandomization, on in normal windows) writes a
 deBG chunk into every PNG toDataURL/toBlob encodes: a hash of the pixels keyed
-by a browsing session key, a fresh UUID per launch. The pixels of an AliasMode
-profile are stable (aliasmode:canvasSeed), yet its toDataURL hash changed on
-every open. With a seed the key now comes from the seed, so:
+by a browsing session key, a fresh UUID per launch. So stock's toDataURL of one
+canvas differs on every launch and between profiles, while the pixels stay the
+same (measured on stock 159.0.1 on Linux, Windows and macOS). A profile whose
+toDataURL is the same on every launch is one no stock Firefox is, and the chunk
+is a value a site can follow across launches. The session key is stock's again:
 
-  - the same seed encodes the same canvas to the same bytes on two launches;
-  - another seed encodes it to other bytes (no cross-profile link);
-  - the deBG chunk is still there, as in stock Firefox.
+  - the deBG chunk is there, as in stock Firefox;
+  - one profile encodes the same canvas to other bytes on a second launch;
+  - with the deBG chunk left out, the two launches encode the same PNG: the
+    pixels of a profile are stable (aliasmode:canvasSeed);
+  - another seed encodes other pixels (no cross-profile link).
 
 Every launch has the same identity, as a profile has, and the two seeds
-differ in the seed only. The launcher draws a new identity on every call, font
-list included, so text drawn on launches that each drew their own came out in
-one of a few renderings now and then (measured 2 of 40 launches with the font
-bundle CI stages, 4 of 40 without it); with one identity it is the same in 40
-of 40, with and without the bundle.
+differ in the seed only.
 
-    python tests/patches/canvas-encode-key-stable.py
+    python tests/patches/canvas-encode-key-per-launch.py
 """
 
 import base64
@@ -102,23 +102,27 @@ def main() -> int:
         other = encode(port, with_seed(options, 7654321))
     finally:
         server.shutdown()
-    debg = [chunks(url).get("deBG") for url in (first, second, other)]
+    parsed = [chunks(url) for url in (first, second, other)]
+    debg = [c.get("deBG") for c in parsed]
+    pixels = [c.get("IDAT") for c in parsed]
     print(f"  seed 1234567, launch 1: deBG {debg[0]}")
     print(f"  seed 1234567, launch 2: deBG {debg[1]}")
     print(f"  seed 7654321          : deBG {debg[2]}")
     failures = []
     if not all(debg):
         failures.append("no deBG chunk: EfficientCanvasRandomization is off, unlike stock Firefox")
-    if first != second:
-        failures.append("the same seed encoded the same canvas differently on two launches")
-    if first == other:
-        failures.append("two seeds encoded the canvas to the same bytes: profiles are linkable")
+    if debg[0] == debg[1]:
+        failures.append("two launches wrote the same deBG chunk: stock Firefox keys it anew on every launch")
+    if pixels[0] != pixels[1]:
+        failures.append("the same seed drew other pixels on its second launch")
+    if pixels[0] == pixels[2]:
+        failures.append("two seeds drew the same pixels: profiles are linkable")
     print()
     if failures:
         for f in failures:
             print(f"FAIL: {f}")
         return 1
-    print("PASS: one seed encodes a canvas the same on every launch, another seed differently.")
+    print("PASS: the deBG chunk is new on every launch, the pixels are the seed's.")
     return 0
 
 

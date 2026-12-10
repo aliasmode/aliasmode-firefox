@@ -66,7 +66,6 @@ upstream patches because their context is the fully patched tree.
 | Patch | Config keys and dependencies |
 |-------|------------------------------|
 | `canvas-readback-noise.patch` | `aliasmode:canvasSeed` (adds `dom/canvas/AliasModeReadbackNoise.h`). With a seed, the canvas placeholder targets (`CanvasImageExtractionPrompt`, `CanvasExtractionBeforeUserInputIsBlocked`, `CanvasExtractionFromThirdPartiesIsBlocked`) are off, so one canvas scheme runs per profile |
-| `stable-browsing-session-key.patch` | `aliasmode:canvasSeed` (the fingerprinting randomization session key, which keys the toDataURL `deBG` chunk) |
 | `zz-webgl-readback-noise.patch` | `aliasmode:canvasSeed` (WebGL `readPixels`; needs `canvas-readback-noise.patch` and `webgl-spoofing.patch`) |
 | `glyph-advance-noise.patch` | `aliasmode:textSeed` (per font, keyed by the font's PostScript name) |
 | `font-pack-dir.patch` | `aliasmode:fontsDir` (a font pack directory activated with the bundled `fonts/`; needs `font-hijacker.patch`) |
