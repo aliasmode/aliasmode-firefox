@@ -8,8 +8,10 @@ compression dictionaries for every release profile: a server that sends
 Use-As-Dictionary gets Available-Dictionary and dcb/dcz back from stock, and a
 page reads <link>.relList.supports("compression-dictionary") as true (false
 without it; HTMLLinkElement.cpp keys the supported rel set on
-network.http.dictionaries.enable). camoufox.cfg now sets the rollouts' prefs as
-defaults.
+network.http.dictionaries.enable). fetch-streaming-upload-rollout turns on
+streaming request bodies for every release 159 profile: Request.prototype has
+body and duplex (24 own properties, 22 without it), in windows and workers.
+camoufox.cfg now sets the rollouts' prefs as defaults.
 
 The guard also has a dictionary used, over HTTPS: the request for a resource a
 stored dictionary matches must carry Available-Dictionary and end its
@@ -79,6 +81,19 @@ def dictionary_server(tmp: Path):
     return f"https://localhost:{server.server_address[1]}/", targets
 
 
+# What a page sees of fetch-streaming-upload-rollout, in a window and a worker.
+STREAMING_UPLOAD = """async () => {
+  const names = () => ['body', 'duplex'].filter(n => n in Request.prototype);
+  const worker = await new Promise(resolve => {
+    const w = new Worker(URL.createObjectURL(new Blob([`postMessage((${names})())`])));
+    w.onmessage = e => resolve(e.data);
+  });
+  let needsDuplex = false;
+  try { new Request('/', { method: 'POST', body: new ReadableStream() }); } catch (e) { needsDuplex = e instanceof TypeError; }
+  return { window: names(), worker, needsDuplex };
+}"""
+
+
 def use_dictionary(config: dict, tmp: Path):
     """relList support, and the headers of the request a stored dictionary matches."""
     from camoufox.sync_api import Camoufox
@@ -89,10 +104,11 @@ def use_dictionary(config: dict, tmp: Path):
         page.goto(url)
         supports = page.evaluate(
             "document.createElement('link').relList.supports('compression-dictionary')")
+        upload = page.evaluate(STREAMING_UPLOAD)
         page.evaluate("fetch('/dict/source.txt').then(r => r.text())")
         time.sleep(1.5)
         page.evaluate("fetch('/dict/target.txt').then(r => r.text())")
-    return supports, targets
+    return supports, upload, targets
 
 
 def main() -> int:
@@ -100,11 +116,15 @@ def main() -> int:
     for name, config in (("default", {}), ("headers.Accept-Encoding set",
                                            {"headers.Accept-Encoding": "gzip, deflate, br, zstd"})):
         with tempfile.TemporaryDirectory() as tmp:
-            supports, targets = use_dictionary(config, Path(tmp))
+            supports, upload, targets = use_dictionary(config, Path(tmp))
         print(f"  {name}: <link>.relList.supports('compression-dictionary') = {supports}; target {targets}")
         if supports is not True:
             failures.append(f"{name}: compression dictionaries are off; every stock 158 release profile has "
                             "them on (compression-dictionaries-rollout-153-release)")
+        print(f"  {name}: streaming upload {upload}")
+        if upload != {"window": ["body", "duplex"], "worker": ["body", "duplex"], "needsDuplex": True}:
+            failures.append(f"{name}: streaming request bodies are off; every stock 159 release profile has "
+                            f"them on (fetch-streaming-upload-rollout): {upload}")
         if len(targets) != 1 or not targets[0]["available-dictionary"]:
             failures.append(f"{name}: the target request named no dictionary: {targets}")
         elif not (targets[0]["accept-encoding"] or "").endswith(", dcb, dcz"):
@@ -114,7 +134,7 @@ def main() -> int:
         print(f"FAIL: {failure}")
     if failures:
         return 1
-    print("PASS: compression dictionaries are on and used, as in stock Firefox's release rollout.")
+    print("PASS: compression dictionaries and streaming request bodies are on, as in stock Firefox's release rollouts.")
     return 0
 
 
