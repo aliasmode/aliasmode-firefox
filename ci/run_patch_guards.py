@@ -122,6 +122,7 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
         "headless-software-webgl",
         "juggler-initial-blank-context",
         "juggler-input-gate",
+        "linux-identity-host-generics",
         "nimbus-without-normandy",
         "no-background-traffic",
         "playwright-window-size",

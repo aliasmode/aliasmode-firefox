@@ -1,0 +1,90 @@
+diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFontList.cpp
+index ae82b4be8d..8f5474a196 100644
+--- a/gfx/thebes/gfxFcPlatformFontList.cpp
++++ b/gfx/thebes/gfxFcPlatformFontList.cpp
+@@ -2811,6 +2811,20 @@ gfxPlatformFontList::PrefFontList* gfxFcPlatformFontList::FindGenericFamilies(
+     }
+   }
+ 
++  // AliasMode: on this platform fontconfig, not a pref, names the families of
++  // the CSS generics and of the default font. A Linux identity here is the
++  // host's own, and its spoofed font list need not name any font the host has.
++  // Held to that list, every generic resolved to nothing: all text drew in the
++  // first family of the font list, as a family the page had named. serif,
++  // sans-serif and monospace had one width, and U+1F600 kept that family's
++  // outline glyph where stock draws Twemoji Mozilla. So the host's choice
++  // stands, as in stock; a family the page names is still held to the list.
++  // Contexts of one process can present different OSes, hence the cache key.
++  const bool hostGenerics = IsLinuxIdentity(aFontVisibilityProvider);
++  if (hostGenerics) {
++    cacheKey.AppendLiteral("/host");
++  }
++
+   // try to get the family from the cache
+   return mGenericMappings.WithEntryHandle(
+       cacheKey, [&](auto&& entry) -> PrefFontList* {
+@@ -2860,7 +2874,8 @@ gfxPlatformFontList::PrefFontList* gfxFcPlatformFontList::FindGenericFamilies(
+               if (gfxPlatformFontList::FindAndAddFamiliesLocked(
+                       aFontVisibilityProvider, StyleGenericFontFamily::None,
+                       mappedGenericName, &genericFamilies,
+-                      FindFamiliesFlags(0))) {
++                      hostGenerics ? FindFamiliesFlags::eHostGenericFamily
++                                   : FindFamiliesFlags(0))) {
+                 MOZ_ASSERT(genericFamilies.Length() == 1,
+                            "expected a single family");
+                 if (!prefFonts->Contains(genericFamilies[0].mFamily)) {
+diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList.cpp
+index 52cef3184f..428b76fd5d 100644
+--- a/gfx/thebes/gfxPlatformFontList.cpp
++++ b/gfx/thebes/gfxPlatformFontList.cpp
+@@ -1839,7 +1839,8 @@ bool gfxPlatformFontList::FindAndAddFamiliesLocked(
+                               : FontVisibility::User;
+ 
+   // Camoufox: content only ever resolves families from the spoofed font list.
+-  if (MaskedFontListBlocks(aFontVisibilityProvider, key) ||
++  if ((!(aFlags & FindFamiliesFlags::eHostGenericFamily) &&
++       MaskedFontListBlocks(aFontVisibilityProvider, key)) ||
+       HidesDotFamilyName(aFontVisibilityProvider, key)) {
+     return false;
+   }
+@@ -2364,6 +2365,13 @@ static MaskConfig::SpoofedOS SystemUISpoofedOS(
+   }
+ }
+ 
++/* static */
++bool gfxPlatformFontList::IsLinuxIdentity(
++    FontVisibilityProvider* aFontVisibilityProvider) {
++  return SystemUISpoofedOS(aFontVisibilityProvider) ==
++         MaskConfig::SpoofedOS::Linux;
++}
++
+ static void GetSystemUIFontFamilies(
+     FontVisibilityProvider* aFontVisibilityProvider,
+     [[maybe_unused]] nsAtom* aLangGroup, nsTArray<nsCString>& aFamilies) {
+diff --git a/gfx/thebes/gfxPlatformFontList.h b/gfx/thebes/gfxPlatformFontList.h
+index dd1680b280..ae52bcd422 100644
+--- a/gfx/thebes/gfxPlatformFontList.h
++++ b/gfx/thebes/gfxPlatformFontList.h
+@@ -370,6 +370,11 @@ class gfxPlatformFontList : public gfxFontInfoLoader {
+     // If set, "hidden" font families (like ".SF NS Text" on macOS) are
+     // searched in addition to standard user-visible families.
+     eSearchHiddenFamilies = 1 << 4,
++
++    // AliasMode: the family is the host's own choice for a CSS generic, which
++    // the spoofed font list does not filter (see
++    // gfxFcPlatformFontList::FindGenericFamilies).
++    eHostGenericFamily = 1 << 5,
+   };
+ 
+   // Find family(ies) matching aFamily and append to the aOutput array
+@@ -674,6 +679,10 @@ class gfxPlatformFontList : public gfxFontInfoLoader {
+       FontVisibilityProvider* aFontVisibilityProvider,
+       const nsACString& aLowercaseFamily);
+ 
++  // AliasMode: whether aFontVisibilityProvider is a content document whose
++  // context presents Linux.
++  static bool IsLinuxIdentity(FontVisibilityProvider* aFontVisibilityProvider);
++
+   // Whether a page names a dot-prefixed family (.SF NS, .Lucida Grande UI).
+   // macOS keeps those system faces out of its font list, so stock Firefox
+   // never matches them by name; on other hosts they come with the macOS font

@@ -69,6 +69,7 @@ upstream patches because their context is the fully patched tree.
 | `zz-webgl-readback-noise.patch` | `aliasmode:canvasSeed` (WebGL `readPixels`; needs `canvas-readback-noise.patch` and `webgl-spoofing.patch`) |
 | `glyph-advance-noise.patch` | `aliasmode:textSeed` (per font, keyed by the font's PostScript name) |
 | `font-pack-dir.patch` | `aliasmode:fontsDir` (a font pack directory activated with the bundled `fonts/`; needs `font-hijacker.patch`) |
+| `zz-linux-identity-host-generics.patch` | `navigator.platform` (on a Linux host, fontconfig's families for a Linux identity's CSS generics and default font are not filtered by `fonts`; needs `font-hijacker.patch`, `system-ui-font-spoofing.patch` and `web-font-lookups.patch`) |
 | `macos-font-pack-gpu.patch` | (macOS: a process-scoped font, from `fonts/` or `aliasmode:fontsDir`, goes to the GPU process as data) |
 | `web-font-lookups.patch` | (hides dot-prefixed families from pages; needs `font-hijacker.patch`) |
 | `webgl-stated-limits.patch` | `webGl:parameters`, `webGl2:parameters` (read where the WebGL context runs, so a stated limit binds) |
