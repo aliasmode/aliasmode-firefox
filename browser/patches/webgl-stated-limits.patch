@@ -1,3 +1,171 @@
+diff --git a/dom/canvas/ClientWebGLContext.cpp b/dom/canvas/ClientWebGLContext.cpp
+--- a/dom/canvas/ClientWebGLContext.cpp
++++ b/dom/canvas/ClientWebGLContext.cpp
+@@ -2218,27 +2218,19 @@ void ClientWebGLContext::GetParameter(JSContext* cx, GLenum pname,
+   // ALPHA_BITS 8 on an {alpha: false} context, DRAW_BUFFER0 after
+   // drawBuffers) and returned UNMASKED_RENDERER_WEBGL without the extension,
+   // where stock returns null with INVALID_ENUM.
++  // So are the limits webgl-stated-limits binds where the context runs
++  // (WebGLContextValidate.cpp): it reports the bound value, the lower of the
++  // stated limit and the host's, which is what every entry point enforces.
++  // The stated value alone overstated a host below it (MAX_SAMPLES 8 where
++  // every format samples at most 4).
+   const int slot = [&]() -> int {
+     switch (pname) {
+-      case LOCAL_GL_MAX_TEXTURE_SIZE: return 0;
+-      case LOCAL_GL_MAX_VIEWPORT_DIMS: return 1;
+       case LOCAL_GL_SUBPIXEL_BITS: return 2;
+       case LOCAL_GL_ALIASED_POINT_SIZE_RANGE: return 3;
+       case LOCAL_GL_ALIASED_LINE_WIDTH_RANGE: return 4;
+-      case LOCAL_GL_MAX_RENDERBUFFER_SIZE: return 5;
+-      case LOCAL_GL_MAX_CUBE_MAP_TEXTURE_SIZE: return 6;
+-      case LOCAL_GL_MAX_VERTEX_ATTRIBS: return 7;
+-      case LOCAL_GL_MAX_TEXTURE_IMAGE_UNITS: return 8;
+-      case LOCAL_GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS: return 9;
+-      case LOCAL_GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS: return 10;
+-      case LOCAL_GL_MAX_VERTEX_UNIFORM_VECTORS: return 11;
+-      case LOCAL_GL_MAX_VARYING_VECTORS: return 12;
+-      case LOCAL_GL_MAX_FRAGMENT_UNIFORM_VECTORS: return 13;
+-      case LOCAL_GL_MAX_3D_TEXTURE_SIZE: return (mIsWebGL2) ? 14 : -1;
+       case LOCAL_GL_MAX_ELEMENTS_VERTICES: return (mIsWebGL2) ? 15 : -1;
+       case LOCAL_GL_MAX_ELEMENTS_INDICES: return (mIsWebGL2) ? 16 : -1;
+       case LOCAL_GL_MAX_TEXTURE_LOD_BIAS: return (mIsWebGL2) ? 17 : -1;
+-      case LOCAL_GL_MAX_ARRAY_TEXTURE_LAYERS: return (mIsWebGL2) ? 18 : -1;
+       case LOCAL_GL_MIN_PROGRAM_TEXEL_OFFSET: return (mIsWebGL2) ? 19 : -1;
+       case LOCAL_GL_MAX_PROGRAM_TEXEL_OFFSET: return (mIsWebGL2) ? 20 : -1;
+       case LOCAL_GL_MAX_VERTEX_UNIFORM_BLOCKS: return (mIsWebGL2) ? 21 : -1;
+@@ -2255,14 +2247,11 @@ void ClientWebGLContext::GetParameter(JSContext* cx, GLenum pname,
+       case LOCAL_GL_MAX_TRANSFORM_FEEDBACK_SEPARATE_COMPONENTS: return (mIsWebGL2) ? 32 : -1;
+       case LOCAL_GL_MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS: return (mIsWebGL2) ? 33 : -1;
+       case LOCAL_GL_MAX_TRANSFORM_FEEDBACK_SEPARATE_ATTRIBS: return (mIsWebGL2) ? 34 : -1;
+-      case LOCAL_GL_MAX_SAMPLES: return (mIsWebGL2) ? 35 : -1;
+       case LOCAL_GL_MAX_ELEMENT_INDEX: return (mIsWebGL2) ? 36 : -1;
+       case LOCAL_GL_MAX_SERVER_WAIT_TIMEOUT: return (mIsWebGL2) ? 37 : -1;
+       case LOCAL_GL_MAX_VERTEX_OUTPUT_COMPONENTS: return (mIsWebGL2) ? 38 : -1;
+       case LOCAL_GL_MAX_FRAGMENT_INPUT_COMPONENTS: return (mIsWebGL2) ? 39 : -1;
+       case LOCAL_GL_MAX_CLIENT_WAIT_TIMEOUT_WEBGL: return (mIsWebGL2) ? 40 : -1;
+-      case LOCAL_GL_MAX_DRAW_BUFFERS: return (mIsWebGL2 || IsExtensionEnabled(WebGLExtensionID::WEBGL_draw_buffers)) ? 41 : -1;
+-      case LOCAL_GL_MAX_COLOR_ATTACHMENTS: return (mIsWebGL2 || IsExtensionEnabled(WebGLExtensionID::WEBGL_draw_buffers)) ? 42 : -1;
+       case LOCAL_GL_MAX_TEXTURE_MAX_ANISOTROPY: return (IsExtensionEnabled( WebGLExtensionID::EXT_texture_filter_anisotropic)) ? 43 : -1;
+       case LOCAL_GL_MAX_VIEWS_OVR: return (IsExtensionEnabled(WebGLExtensionID::OVR_multiview2)) ? 44 : -1;
+       default:
+@@ -2295,39 +2284,30 @@ void ClientWebGLContext::GetParameter(JSContext* cx, GLenum pname,
+     // still makes that round trip and discards it, so the page's stopwatch
+     // reads stock's cost, not a table lookup's (getParameter vs isEnabled:
+     // stock ~1000x, table answer ~1x). A switch, not a scan: a limit stock
+-    // answers client-side (MAX_TEXTURE_SIZE) otherwise paid 31 comparisons
+-    // on every call, which stock does not.
++    // answers client-side (MAX_UNIFORM_BUFFER_BINDINGS) otherwise paid 22
++    // comparisons on every call, which stock does not.
+     const auto payStockFetch = [&] {
+       switch (pname) {
+-      case LOCAL_GL_MAX_COLOR_ATTACHMENTS:
+       case LOCAL_GL_MAX_COMBINED_FRAGMENT_UNIFORM_COMPONENTS:
+       case LOCAL_GL_MAX_COMBINED_UNIFORM_BLOCKS:
+       case LOCAL_GL_MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS:
+-      case LOCAL_GL_MAX_DRAW_BUFFERS:
+       case LOCAL_GL_MAX_ELEMENTS_INDICES:
+       case LOCAL_GL_MAX_ELEMENTS_VERTICES:
+       case LOCAL_GL_MAX_ELEMENT_INDEX:
+       case LOCAL_GL_MAX_FRAGMENT_INPUT_COMPONENTS:
+       case LOCAL_GL_MAX_FRAGMENT_UNIFORM_BLOCKS:
+       case LOCAL_GL_MAX_FRAGMENT_UNIFORM_COMPONENTS:
+-      case LOCAL_GL_MAX_FRAGMENT_UNIFORM_VECTORS:
+       case LOCAL_GL_MAX_PROGRAM_TEXEL_OFFSET:
+-      case LOCAL_GL_MAX_RENDERBUFFER_SIZE:
+-      case LOCAL_GL_MAX_SAMPLES:
+       case LOCAL_GL_MAX_SERVER_WAIT_TIMEOUT:
+-      case LOCAL_GL_MAX_TEXTURE_IMAGE_UNITS:
+       case LOCAL_GL_MAX_TEXTURE_LOD_BIAS:
+       case LOCAL_GL_MAX_TEXTURE_MAX_ANISOTROPY:
+       case LOCAL_GL_MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS:
+       case LOCAL_GL_MAX_TRANSFORM_FEEDBACK_SEPARATE_COMPONENTS:
+       case LOCAL_GL_MAX_UNIFORM_BLOCK_SIZE:
+       case LOCAL_GL_MAX_VARYING_COMPONENTS:
+-      case LOCAL_GL_MAX_VARYING_VECTORS:
+       case LOCAL_GL_MAX_VERTEX_OUTPUT_COMPONENTS:
+-      case LOCAL_GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS:
+       case LOCAL_GL_MAX_VERTEX_UNIFORM_BLOCKS:
+       case LOCAL_GL_MAX_VERTEX_UNIFORM_COMPONENTS:
+-      case LOCAL_GL_MAX_VERTEX_UNIFORM_VECTORS:
+       case LOCAL_GL_MIN_PROGRAM_TEXEL_OFFSET:
+       case LOCAL_GL_SUBPIXEL_BITS:
+         (void)GetNumber(pname);
+@@ -2512,11 +2492,7 @@ void ClientWebGLContext::GetParameter(JSContext* cx, GLenum pname,
+     case LOCAL_GL_MAX_VIEWPORT_DIMS: {
+       auto maxViewportDim = BitwiseCast<int32_t>(limits.maxViewportDim);
+       const auto dims = std::array<int32_t, 2>{maxViewportDim, maxViewportDim};
+-      retval.set(Create<dom::Int32Array>(
+-          cx, this,
+-          MaskConfig::MParamGL<std::array<int32_t, 2UL>>(pname, dims,
+-                                                         mIsWebGL2),
+-          rv));
++      retval.set(Create<dom::Int32Array>(cx, this, dims, rv));
+       return;
+     }
+ 
+diff --git a/dom/canvas/WebGL2ContextRenderbuffers.cpp b/dom/canvas/WebGL2ContextRenderbuffers.cpp
+--- a/dom/canvas/WebGL2ContextRenderbuffers.cpp
++++ b/dom/canvas/WebGL2ContextRenderbuffers.cpp
+@@ -2,6 +2,8 @@
+  * License, v. 2.0. If a copy of the MPL was not distributed with this
+  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+ 
++#include <algorithm>
++
+ #include "GLContext.h"
+ #include "WebGL2Context.h"
+ #include "WebGLContextUtils.h"
+@@ -64,6 +66,12 @@ Maybe<std::vector<int32_t>> WebGL2Context::GetInternalformatParameter(
+     gl->fGetInternalformativ(LOCAL_GL_RENDERBUFFER, internalformat,
+                              LOCAL_GL_SAMPLES, ret.size(), ret.data());
+   }
++  // A GPU whose MAX_SAMPLES is the identity's lists no count above it.
++  ret.erase(std::remove_if(ret.begin(), ret.end(),
++                           [&](int32_t count) {
++                             return uint32_t(count) > mStatedMaxSamples;
++                           }),
++            ret.end());
+ 
+   return Some(ret);
+ }
+diff --git a/dom/canvas/WebGL2ContextState.cpp b/dom/canvas/WebGL2ContextState.cpp
+--- a/dom/canvas/WebGL2ContextState.cpp
++++ b/dom/canvas/WebGL2ContextState.cpp
+@@ -57,7 +57,6 @@ Maybe<double> WebGL2Context::GetParameter(GLenum pname) {
+     case LOCAL_GL_MAX_FRAGMENT_UNIFORM_BLOCKS:
+     case LOCAL_GL_MAX_FRAGMENT_UNIFORM_COMPONENTS:
+     case LOCAL_GL_MAX_PROGRAM_TEXEL_OFFSET:
+-    case LOCAL_GL_MAX_SAMPLES:
+     case LOCAL_GL_MAX_TEXTURE_LOD_BIAS:
+     case LOCAL_GL_MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS:
+     case LOCAL_GL_MAX_TRANSFORM_FEEDBACK_SEPARATE_COMPONENTS:
+@@ -70,6 +69,12 @@ Maybe<double> WebGL2Context::GetParameter(GLenum pname) {
+       return Some(val);
+     }
+ 
++    case LOCAL_GL_MAX_SAMPLES: {
++      GLint val = 0;
++      gl->fGetIntegerv(pname, &val);
++      return Some(std::min(uint32_t(val), mStatedMaxSamples));
++    }
++
+     case LOCAL_GL_MAX_VARYING_COMPONENTS: {
+       // On OS X Core Profile this is buggy.  The spec says that the
+       // value is 4 * GL_MAX_VARYING_VECTORS
+diff --git a/dom/canvas/WebGLContext.h b/dom/canvas/WebGLContext.h
+--- a/dom/canvas/WebGLContext.h
++++ b/dom/canvas/WebGLContext.h
+@@ -993,6 +993,9 @@ class WebGLContext : public VRefCounted, public SupportsWeakPtr {
+ 
+  protected:
+   uint32_t mGLMaxRenderbufferSize = 0;
++  // The identity's MAX_SAMPLES (webgl-stated-limits), or no limit. It caps
++  // every format's sample counts as the host's own MAX_SAMPLES does.
++  uint32_t mStatedMaxSamples = UINT32_MAX;
+ 
+  public:
+   const auto& Limits() const { return *mLimits; }
 diff --git a/dom/canvas/WebGLContextValidate.cpp b/dom/canvas/WebGLContextValidate.cpp
 --- a/dom/canvas/WebGLContextValidate.cpp
 +++ b/dom/canvas/WebGLContextValidate.cpp
@@ -9,7 +177,7 @@ diff --git a/dom/canvas/WebGLContextValidate.cpp b/dom/canvas/WebGLContextValida
  #include "WebGLBuffer.h"
  #include "WebGLContext.h"
  #include "WebGLContextUtils.h"
-@@ -477,6 +478,50 @@
+@@ -475,6 +476,51 @@ bool WebGLContext::InitAndValidateGL(FailureReason* const out_failReason) {
      }
    }
  
@@ -54,9 +222,32 @@ diff --git a/dom/canvas/WebGLContextValidate.cpp b/dom/canvas/WebGLContextValida
 +      restrict(LOCAL_GL_MAX_3D_TEXTURE_SIZE, &limits.maxTex3dSize);
 +      restrict(LOCAL_GL_MAX_ARRAY_TEXTURE_LAYERS, &limits.maxTexArrayLayers);
 +      restrict(LOCAL_GL_MAX_DRAW_BUFFERS, &limits.maxColorDrawBuffers);
++      restrict(LOCAL_GL_MAX_SAMPLES, &mStatedMaxSamples);
 +    }
 +  }
 +
    mLimits = Some(limits);
  
    ////////////////
+diff --git a/dom/canvas/WebGLRenderbuffer.cpp b/dom/canvas/WebGLRenderbuffer.cpp
+--- a/dom/canvas/WebGLRenderbuffer.cpp
++++ b/dom/canvas/WebGLRenderbuffer.cpp
+@@ -4,6 +4,8 @@
+ 
+ #include "WebGLRenderbuffer.h"
+ 
++#include <algorithm>
++
+ #include "GLContext.h"
+ #include "ScopedGLHelpers.h"
+ #include "WebGLContext.h"
+@@ -166,7 +168,8 @@ void WebGLRenderbuffer::RenderbufferStorage(uint32_t samples,
+     return;
+   }
+ 
+-  const auto maxSamples = usage->MaxSamples(*mContext->gl);
++  const auto maxSamples = std::min(usage->MaxSamples(*mContext->gl),
++                                   mContext->mStatedMaxSamples);
+   if (samples > maxSamples) {
+     mContext->ErrorInvalidOperation("`samples` is out of the valid range.");
+     return;
