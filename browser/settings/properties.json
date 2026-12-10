@@ -48,6 +48,7 @@
   { "property": "aliasmode:canvasSeed", "type": "uint" },
   { "property": "aliasmode:textSeed", "type": "uint" },
   { "property": "aliasmode:webrtcFakeIce", "type": "bool" },
+  { "property": "aliasmode:closedLoopbackPorts", "type": "str" },
   { "property": "AudioContext:sampleRate", "type": "uint" },
   { "property": "AudioContext:outputLatency", "type": "double" },
   { "property": "AudioContext:maxChannelCount", "type": "uint" },

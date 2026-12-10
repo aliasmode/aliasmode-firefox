@@ -1,0 +1,504 @@
+diff --git a/dom/media/webrtc/transport/ipc/WebrtcTCPSocket.cpp b/dom/media/webrtc/transport/ipc/WebrtcTCPSocket.cpp
+index 06b2e75f6c..bad2d7fb10 100644
+--- a/dom/media/webrtc/transport/ipc/WebrtcTCPSocket.cpp
++++ b/dom/media/webrtc/transport/ipc/WebrtcTCPSocket.cpp
+@@ -9,6 +9,8 @@
+ #include "mozilla/StaticPrefs_media.h"
+ #include "mozilla/dom/BrowserParent.h"
+ #include "mozilla/dom/ContentProcessManager.h"
++#include "mozilla/ipc/BackgroundUtils.h"
++#include "mozilla/net/ClosedLoopbackPorts.h"
+ #include "nsHttpChannel.h"
+ #include "nsICancelable.h"
+ #include "nsIChannel.h"
+@@ -17,6 +19,7 @@
+ #include "nsICookieJarSettings.h"
+ #include "nsIIOService.h"
+ #include "nsILoadInfo.h"
++#include "nsIPrincipal.h"
+ #include "nsIProtocolProxyService.h"
+ #include "nsISocketTransport.h"
+ #include "nsISocketTransportService.h"
+@@ -191,6 +194,23 @@ nsresult WebrtcTCPSocket::Open(
+   mLocalPort = aLocalPort;
+   mProxyConfig = aProxyConfig;
+ 
++  // AliasMode: a page's direct TCP connection (TURN, ICE over TCP) to a
++  // loopback port that aliasmode:closedLoopbackPorts lists goes to a port
++  // that refuses it, as a closed port does.
++  nsCOMPtr<nsIPrincipal> initiator;
++  if (mProxyConfig.isSome()) {
++    auto principal = ipc::PrincipalInfoToPrincipal(
++        mProxyConfig->loadInfoArgs().triggeringPrincipalInfo());
++    if (principal.isOk()) {
++      initiator = principal.unwrap();
++    }
++  }
++  const int32_t connectPort =
++      ClosedLoopbackPortFor(aHost, aPort, aUseTls, initiator);
++  if (connectPort != aPort) {
++    mClosedPort = Some(connectPort);
++  }
++
+   if (!mProxyConfig.isSome()) {
+     OpenWithoutHttpProxy(nullptr);
+     return NS_OK;
+@@ -319,6 +339,10 @@ void WebrtcTCPSocket::OpenWithoutHttpProxy(nsIProxyInfo* aSocksProxyInfo) {
+     return;
+   }
+ 
++  if (mClosedPort && (!aSocksProxyInfo || mProxyType == "direct")) {
++    port = *mClosedPort;
++  }
++
+   AutoTArray<nsCString, 1> socketTypes;
+   if (mTls) {
+     socketTypes.AppendElement("ssl"_ns);
+diff --git a/dom/media/webrtc/transport/ipc/WebrtcTCPSocket.h b/dom/media/webrtc/transport/ipc/WebrtcTCPSocket.h
+index c6324a4745..1e3202f6a8 100644
+--- a/dom/media/webrtc/transport/ipc/WebrtcTCPSocket.h
++++ b/dom/media/webrtc/transport/ipc/WebrtcTCPSocket.h
+@@ -74,6 +74,9 @@ class WebrtcTCPSocket : public nsIHttpUpgradeListener,
+   Maybe<WebrtcProxyConfig> mProxyConfig;
+   nsCString mLocalAddress;
+   uint16_t mLocalPort = 0;
++  // AliasMode: the port that refuses the connection, when it goes out
++  // directly to a loopback port that pages must find closed.
++  Maybe<int32_t> mClosedPort;
+   nsCString mProxyType;
+ 
+   nsresult DoProxyConfigLookup();
+diff --git a/netwerk/base/ClosedLoopbackPorts.cpp b/netwerk/base/ClosedLoopbackPorts.cpp
+new file mode 100644
+index 0000000000..89ee2f3062
+--- /dev/null
++++ b/netwerk/base/ClosedLoopbackPorts.cpp
+@@ -0,0 +1,218 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++#include "mozilla/net/ClosedLoopbackPorts.h"
++
++#include <optional>
++#include <string>
++#include <string_view>
++#include <utility>
++
++#include "MaskConfig.hpp"
++#include "mozilla/Assertions.h"
++#include "mozilla/net/DNS.h"
++#include "nsCOMPtr.h"
++#include "nsIPrincipal.h"
++#include "nsReadableUtils.h"
++#include "nsString.h"
++#include "nsTArray.h"
++#include "nsThreadUtils.h"
++#include "prerror.h"
++#include "prio.h"
++#include "prnetdb.h"
++
++namespace mozilla::net {
++
++namespace {
++
++// Attempts at a port that is free on both 127.0.0.1 and [::1].
++const int kSinkBindAttempts = 16;
++
++// A decimal port, or 0 when aText is none.
++uint32_t ParsePort(std::string_view aText) {
++  if (aText.empty() || aText.size() > 5) {
++    return 0;
++  }
++  uint32_t port = 0;
++  for (char c : aText) {
++    if (c < '0' || c > '9') {
++      return 0;
++    }
++    port = port * 10 + uint32_t(c - '0');
++  }
++  return port <= 65535 ? port : 0;
++}
++
++// A TCP socket bound to aPort on the loopback address of aFamily. It never
++// listens, so the operating system refuses a connection to it.
++PRFileDesc* BindLoopback(PRUint16 aFamily, uint16_t aPort,
++                         PRErrorCode* aError = nullptr) {
++  PRFileDesc* fd = PR_OpenTCPSocket(aFamily);
++  PRNetAddr addr;
++  if (fd &&
++      PR_SetNetAddr(PR_IpAddrLoopback, aFamily, aPort, &addr) == PR_SUCCESS &&
++      PR_Bind(fd, &addr) == PR_SUCCESS) {
++    return fd;
++  }
++  if (aError) {
++    *aError = PR_GetError();
++  }
++  if (fd) {
++    PR_Close(fd);
++  }
++  return nullptr;
++}
++
++class ClosedLoopbackPorts final {
++ public:
++  ClosedLoopbackPorts() {
++    std::optional<std::string> list =
++        MaskConfig::GetString("aliasmode:closedLoopbackPorts");
++    std::string_view rest = list ? std::string_view(*list) : std::string_view();
++    while (!rest.empty()) {
++      const size_t comma = rest.find(',');
++      const std::string_view item = rest.substr(0, comma);
++      rest = comma == std::string_view::npos ? std::string_view()
++                                             : rest.substr(comma + 1);
++      if (item.empty()) {
++        continue;
++      }
++      const size_t dash = item.find('-');
++      const uint32_t first = ParsePort(item.substr(0, dash));
++      const uint32_t last = dash == std::string_view::npos
++                                ? first
++                                : ParsePort(item.substr(dash + 1));
++      if (!first || !last || first > last) {
++        printf_stderr("ERROR: aliasmode:closedLoopbackPorts: '%.*s' is not a "
++                      "port or a range of ports\n",
++                      int(item.size()), item.data());
++        continue;
++      }
++      mRanges.AppendElement(std::make_pair(first, last));
++    }
++  }
++
++  bool IsListed(int32_t aPort) const {
++    for (const auto& range : mRanges) {
++      if (aPort >= int32_t(range.first) && aPort <= int32_t(range.second)) {
++        return true;
++      }
++    }
++    return false;
++  }
++
++  // The port every closed connection goes to, bound on the first call.
++  int32_t SinkPort() {
++    if (!mSinkBound) {
++      mSinkBound = true;
++      BindSink();
++    }
++    return mSinkPort;
++  }
++
++ private:
++  // Binds 127.0.0.1:X and [::1]:X with one X, so "localhost" is refused on
++  // either address and nothing else on this machine can take X while the
++  // browser runs. Where [::1] cannot be bound at all, IPv4 alone is kept.
++  void BindSink() {
++    for (int attempt = 0; attempt < kSinkBindAttempts; ++attempt) {
++      PRFileDesc* v4 = BindLoopback(PR_AF_INET, 0);
++      PRNetAddr bound;
++      if (!v4 || PR_GetSockName(v4, &bound) != PR_SUCCESS) {
++        if (v4) {
++          PR_Close(v4);
++        }
++        continue;
++      }
++      const uint16_t port = PR_ntohs(bound.inet.port);
++      PRErrorCode v6Error = 0;
++      PRFileDesc* v6 = BindLoopback(PR_AF_INET6, port, &v6Error);
++      if (!v6 && (v6Error == PR_ADDRESS_IN_USE_ERROR ||
++                  v6Error == PR_NO_ACCESS_RIGHTS_ERROR)) {
++        // [::1] works but X is taken there: try another X.
++        PR_Close(v4);
++        continue;
++      }
++      // Both sockets stay open for the life of the process.
++      mSinkPort = port;
++      return;
++    }
++    // Port 0 connects nowhere, so a listed port still never reaches its
++    // service.
++    printf_stderr(
++        "ERROR: aliasmode:closedLoopbackPorts: no loopback port could be "
++        "bound\n");
++  }
++
++  nsTArray<std::pair<uint32_t, uint32_t>> mRanges;
++  bool mSinkBound = false;
++  int32_t mSinkPort = 0;
++};
++
++bool IsLoopbackHost(const nsACString& aHost) {
++  nsAutoCString host(aHost);
++  ToLowerCase(host);
++  if (StringEndsWith(host, "."_ns)) {
++    host.Truncate(host.Length() - 1);
++  }
++  if (host.EqualsLiteral("localhost") ||
++      StringEndsWith(host, ".localhost"_ns)) {
++    return true;
++  }
++  NetAddr addr;
++  if (NS_FAILED(addr.InitFromString(host))) {
++    return false;
++  }
++  // All of 127.0.0.0/8 is this machine, also as an IPv4-mapped address.
++  if (addr.raw.family == AF_INET6 && IPv6ADDR_IS_V4MAPPED(&addr.inet6.ip)) {
++    return addr.inet6.ip.u8[12] == 127;
++  }
++  return addr.IsLoopbackAddr();
++}
++
++// Whether a page that must not see this machine's ports started the load: an
++// http(s) origin that is not itself on loopback. The browser's own loads,
++// extensions and local files keep their access, as do pages served from this
++// machine, whose own requests go to it.
++bool IsWebInitiator(nsIPrincipal* aInitiator) {
++  if (!aInitiator) {
++    return true;
++  }
++  nsCOMPtr<nsIPrincipal> principal = aInitiator;
++  if (principal->GetIsNullPrincipal()) {
++    // A sandboxed frame's opaque origin keeps the origin of its creator.
++    principal = principal->GetPrecursorPrincipal();
++    if (!principal) {
++      return false;
++    }
++  }
++  if (!principal->SchemeIs("http") && !principal->SchemeIs("https")) {
++    return false;
++  }
++  nsAutoCString host;
++  return NS_FAILED(principal->GetAsciiHost(host)) || !IsLoopbackHost(host);
++}
++
++}  // namespace
++
++int32_t ClosedLoopbackPortFor(const nsACString& aHost, int32_t aPort,
++                              bool aSecure, nsIPrincipal* aInitiator,
++                              nsACString* aPoolUser) {
++  MOZ_ASSERT(NS_IsMainThread());
++  // Never destroyed: the sink's sockets must outlive every connection.
++  static ClosedLoopbackPorts* const sPorts = new ClosedLoopbackPorts();
++  const int32_t port = aPort != -1 ? aPort : aSecure ? 443 : 80;
++  if (!sPorts->IsListed(port) || !IsLoopbackHost(aHost) ||
++      !IsWebInitiator(aInitiator)) {
++    return aPort;
++  }
++  if (aPoolUser) {
++    // A URL's user name holds no ':', so this is no real one.
++    aPoolUser->Append(':');
++    aPoolUser->AppendInt(port);
++  }
++  return sPorts->SinkPort();
++}
++
++}  // namespace mozilla::net
+diff --git a/netwerk/base/ClosedLoopbackPorts.h b/netwerk/base/ClosedLoopbackPorts.h
+new file mode 100644
+index 0000000000..415a9e00d2
+--- /dev/null
++++ b/netwerk/base/ClosedLoopbackPorts.h
+@@ -0,0 +1,43 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++#ifndef mozilla_net_ClosedLoopbackPorts_h
++#define mozilla_net_ClosedLoopbackPorts_h
++
++#include <stdint.h>
++
++#include "nsStringFwd.h"
++
++class nsIPrincipal;
++
++namespace mozilla::net {
++
++// AliasMode: the aliasmode:closedLoopbackPorts config key lists ports ("a" and
++// "a-b" items, comma separated) that a web page must find closed on this
++// machine's loopback addresses, whatever listens there. The parent process
++// holds one port bound on 127.0.0.1 and [::1] and never listens on it. A
++// connection a page starts to a listed loopback port goes to that port, so the
++// operating system refuses it as it refuses any closed port: stock's error,
++// events and timing, and nothing reaches the service on the listed port.
++//
++// Returns the port to connect to: the closed port when aHost is a loopback
++// host (localhost, 127.0.0.0/8, [::1]), the port is listed and aInitiator is
++// an http(s) origin, or an opaque origin one created, whose own host is not
++// loopback. A missing aInitiator counts as such a page. Otherwise aPort,
++// unchanged. aPort is -1 for the scheme's default port.
++//
++// Every listed port shares the one closed port, so a caller that pools
++// connections by host and port passes the user name of its pool key in
++// aPoolUser, which gains the listed port: the pool keeps one entry, with its
++// own connection limit, for each port the page asked for, as it does in stock.
++//
++// The caller asks only for a connection that goes out directly, not through a
++// proxy. Main thread, parent process.
++int32_t ClosedLoopbackPortFor(const nsACString& aHost, int32_t aPort,
++                              bool aSecure, nsIPrincipal* aInitiator,
++                              nsACString* aPoolUser = nullptr);
++
++}  // namespace mozilla::net
++
++#endif  // mozilla_net_ClosedLoopbackPorts_h
+diff --git a/netwerk/base/moz.build b/netwerk/base/moz.build
+index dde0f0da60..b1ebbdc5fd 100644
+--- a/netwerk/base/moz.build
++++ b/netwerk/base/moz.build
+@@ -162,6 +162,7 @@ EXPORTS.mozilla += [
+ EXPORTS.mozilla.net += [
+     "CacheInfoIPCTypes.h",
+     "CaptivePortalService.h",
++    "ClosedLoopbackPorts.h",
+     "ContentRange.h",
+     "Dashboard.h",
+     "DashboardTypes.h",
+@@ -258,6 +259,11 @@ UNIFIED_SOURCES += [
+     "TRRLoadInfo.cpp",
+ ]
+ 
++# AliasMode: not unified, since MaskConfig.hpp brings in windows.h on Windows.
++SOURCES += [
++    "ClosedLoopbackPorts.cpp",
++]
++
+ if CONFIG["FUZZING"]:
+     SOURCES += [
+         "FuzzyLayer.cpp",
+@@ -311,6 +317,7 @@ FINAL_LIBRARY = "xul"
+ 
+ LOCAL_INCLUDES += [
+     "!/xpcom/components",
++    "/camoucfg",
+     "/docshell/base",
+     "/dom/base",
+     "/js/xpconnect/src",
+diff --git a/netwerk/protocol/http/nsHttpChannel.cpp b/netwerk/protocol/http/nsHttpChannel.cpp
+index b853659920..bc4a352039 100644
+--- a/netwerk/protocol/http/nsHttpChannel.cpp
++++ b/netwerk/protocol/http/nsHttpChannel.cpp
+@@ -64,6 +64,7 @@
+ #include "mozilla/net/AsyncUrlChannelClassifier.h"
+ #include "mozilla/net/CaptivePortalService.h"
+ #include "mozilla/net/ChannelClassifierUtils.h"
++#include "mozilla/net/ClosedLoopbackPorts.h"
+ #include "mozilla/net/CookieJarSettings.h"
+ #include "mozilla/net/CookieServiceParent.h"
+ #include "mozilla/net/NeckoChannelParams.h"
+@@ -8194,18 +8195,31 @@ nsresult nsHttpChannel::BeginConnect() {
+   gHttpHandler->MaybeAddAltSvcForTesting(mURI, mUsername, mPrivateBrowsing,
+                                          mCallbacks, originAttributes);
+ 
++  // AliasMode: a page's direct load from a loopback port that
++  // aliasmode:closedLoopbackPorts lists connects to a port that refuses it,
++  // as a closed port does. Only the connection moves: the request, its
++  // headers and every check still see the URL the page asked for. A
++  // WebSocket's handshake is this channel too.
++  int32_t connectPort = port;
++  nsAutoCString connectUser(mUsername);
++  if (!proxyInfo || proxyInfo->IsDirect()) {
++    connectPort =
++        ClosedLoopbackPortFor(host, port, isHttps,
++                              mLoadInfo->TriggeringPrincipal(), &connectUser);
++  }
++
+   RefPtr<nsHttpConnectionInfo> connInfo;
+ #ifdef FUZZING
+   if (StaticPrefs::fuzzing_necko_http3()) {
+-    connInfo =
+-        new nsHttpConnectionInfo(host, port, "h3"_ns, mUsername, proxyInfo,
+-                                 originAttributes, host, port, true);
++    connInfo = new nsHttpConnectionInfo(host, connectPort, "h3"_ns, connectUser,
++                                        proxyInfo, originAttributes, host,
++                                        connectPort, true);
+   } else {
+ #endif
+     if (mWebTransportSessionEventListener) {
+-      connInfo =
+-          new nsHttpConnectionInfo(host, port, "h3"_ns, mUsername, proxyInfo,
+-                                   originAttributes, isHttps, true, true);
++      connInfo = new nsHttpConnectionInfo(host, connectPort, "h3"_ns,
++                                          connectUser, proxyInfo,
++                                          originAttributes, isHttps, true, true);
+       bool dedicated = true;
+       nsresult rv;
+       nsCOMPtr<WebTransportConnectionSettings> wtconSettings =
+@@ -8214,13 +8228,15 @@ nsresult nsHttpChannel::BeginConnect() {
+       nsIWebTransport::HTTPVersion httpVersion;
+       (void)wtconSettings->GetHttpVersion(&httpVersion);
+       if (httpVersion == nsIWebTransport::HTTPVersion::h2) {
+-        connInfo =
+-            new nsHttpConnectionInfo(host, port, "h2"_ns, mUsername, proxyInfo,
+-                                     originAttributes, isHttps, false, true);
++        connInfo = new nsHttpConnectionInfo(host, connectPort, "h2"_ns,
++                                            connectUser, proxyInfo,
++                                            originAttributes, isHttps, false,
++                                            true);
+       } else {
+-        connInfo =
+-            new nsHttpConnectionInfo(host, port, "h3"_ns, mUsername, proxyInfo,
+-                                     originAttributes, isHttps, true, true);
++        connInfo = new nsHttpConnectionInfo(host, connectPort, "h3"_ns,
++                                            connectUser, proxyInfo,
++                                            originAttributes, isHttps, true,
++                                            true);
+       }
+       wtconSettings->GetDedicated(&dedicated);
+       if (dedicated) {
+@@ -8230,7 +8246,7 @@ nsresult nsHttpChannel::BeginConnect() {
+                        .Finalize();
+       }
+     } else {
+-      connInfo = new nsHttpConnectionInfo(host, port, ""_ns, mUsername,
++      connInfo = new nsHttpConnectionInfo(host, connectPort, ""_ns, connectUser,
+                                           proxyInfo, originAttributes, isHttps);
+     }
+ #ifdef FUZZING
+@@ -8246,6 +8262,7 @@ nsresult nsHttpChannel::BeginConnect() {
+ 
+   RefPtr<AltSvcMapping> mapping;
+   if (!mConnectionInfo && LoadAllowAltSvc() &&  // per channel
++      connectPort == port &&
+       !mWebTransportSessionEventListener && (http2Allowed || http3Allowed) &&
+       !(mLoadFlags & LOAD_FRESH_CONNECTION) &&
+       AltSvcMapping::AcceptableProxy(proxyInfo) &&
+diff --git a/netwerk/protocol/http/nsHttpHandler.cpp b/netwerk/protocol/http/nsHttpHandler.cpp
+index 9c8c631197..7c35ae7d39 100644
+--- a/netwerk/protocol/http/nsHttpHandler.cpp
++++ b/netwerk/protocol/http/nsHttpHandler.cpp
+@@ -45,6 +45,7 @@
+ #include "mozilla/glean/NetwerkProtocolHttpMetrics.h"
+ #include "mozilla/intl/LocaleService.h"
+ #include "mozilla/ipc/URIUtils.h"
++#include "mozilla/net/ClosedLoopbackPorts.h"
+ #include "mozilla/net/HttpConnectionMgrParent.h"
+ #include "mozilla/net/NeckoChild.h"
+ #include "mozilla/net/NeckoParent.h"
+@@ -2593,8 +2594,14 @@ nsresult nsHttpHandler::SpeculativeConnectInternal(
+   nsAutoCString username;
+   aURI->GetUsername(username);
+ 
++  // AliasMode: a page's preconnect to a loopback port that
++  // aliasmode:closedLoopbackPorts lists goes where its request would.
++  nsAutoCString connectUser(username);
++  const int32_t connectPort = ClosedLoopbackPortFor(
++      host, port, aURI->SchemeIs("https"), aPrincipal, &connectUser);
++
+   RefPtr<AltSvcMapping> mapping;
+-  if (username.IsEmpty()) {
++  if (username.IsEmpty() && connectPort == port) {
+     mapping = gHttpHandler->GetAltServiceMapping(
+         scheme, host, port, originAttributes.IsPrivateBrowsing(),
+         originAttributes, true, true);
+@@ -2604,8 +2611,9 @@ nsresult nsHttpHandler::SpeculativeConnectInternal(
+   if (mapping) {
+     mapping->GetConnectionInfo(getter_AddRefs(ci), nullptr, originAttributes);
+   } else {
+-    ci = new nsHttpConnectionInfo(host, port, ""_ns, username, nullptr,
+-                                  originAttributes, aURI->SchemeIs("https"));
++    ci = new nsHttpConnectionInfo(host, connectPort, ""_ns, connectUser,
++                                  nullptr, originAttributes,
++                                  aURI->SchemeIs("https"));
+   }
+   ci = ci->Mutate()
+            .SetAnonymous(anonymous)

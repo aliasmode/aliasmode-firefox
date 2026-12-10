@@ -102,6 +102,7 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
     "parity": (
         "bare-launch-host-fonts",
         "certificate-revocations",
+        "closed-loopback-ports",
         "contentaccessible-parity",
         "css-device-size-fractional",
         "driven-click-count",
