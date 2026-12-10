@@ -78,6 +78,7 @@ upstream patches because their context is the fully patched tree.
 | `tab-layout-repair.patch` | (CustomizableUI migration step 29) |
 | `zz-audio-fingerprint-manager.patch` | `audio:seed` (AliasMode's copy of the Camoufox patch upstream dropped in 159) |
 | `zz-audio-noise-on-copy.patch` | `audio:seed` (needs `zz-audio-fingerprint-manager.patch`) |
+| `window-icon-attribute.patch` | (no key; backports bugs 2089069 and 2027947: a chrome window's `icon` attribute applies when it changes, and on GTK an absolute path loads that image file. `CamoufoxWindow.sys.mjs` sets it for `aliasmode:windowBadge`) |
 | `zz-window-menu-bar.patch` | `navigator.platform` (a macOS identity off a Mac reads its windows below the menu bar; needs `zz-stock-cost-parity.patch`'s `nsScreen::CamouSpoofed`) |
 | `zzz-webrtc-ice-fallback.patch` | `webrtc:ipv4`, `webrtc:ipv6`, `aliasmode:webrtcFakeIce`, `navigator.platform` (the ICE agent a page sees behind a proxy without UDP; needs `webrtc-socks5-udp.patch`, `zz-webrtc-proxied-context.patch` and `webrtc_proxy_udp_*` from `additions/juggler/TargetRegistry.js`) |
 | `zzz-webrtc-port-sequence.patch` | `navigator.platform` (a Windows identity binds WebRTC ports in sequence; needs `MaskConfig::NextEphemeralPort`) |
