@@ -5,13 +5,14 @@ took that for one more restart: a third gather, with new ports under the old
 ufrag, in currentLocalDescription and in getStats(). Now the gather of the
 restart stops, the one it replaced counts again, and a gather that had not
 ended ends with "complete" alone, as stock's.
-getStats() lists the candidates of the credentials in use, as stock: those of
-before the restart after a rollback, and none while the restart's offer waits
-for its answer.
+getStats() lists what stock lists: after the first answer the candidates of
+the gathers with their answer in, so those of before the restart after a
+rollback, none while the restart's offer waits for its answer, and none of a
+transport that a waiting offer adds.
 Needs zzzz-webrtc-ice-2-restart-checks.patch (same file).
 
 diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp
-index 8d91cfb364..5dae0ad6c9 100644
+index 8d91cfb364..b7fea17917 100644
 --- a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp
 +++ b/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp
 @@ -4154,9 +4154,12 @@ void PeerConnectionImpl::StartFakeIce(size_t aFrom) {
@@ -92,20 +93,22 @@ index 8d91cfb364..5dae0ad6c9 100644
  }
  
  UniquePtr<dom::RTCStatsCollection> PeerConnectionImpl::FakeIceCandidateStats(
-@@ -4482,6 +4481,12 @@ UniquePtr<dom::RTCStatsCollection> PeerConnectionImpl::FakeIceCandidateStats(
+@@ -4482,6 +4481,14 @@ UniquePtr<dom::RTCStatsCollection> PeerConnectionImpl::FakeIceCandidateStats(
      if (!aTransportIds.count("") && !aTransportIds.count(stat.mTransportId)) {
        continue;
      }
-+    // Stock lists a transport's candidates of the credentials in use: none
-+    // while the offer of an ICE restart waits for its answer.
++    // Stock lists every gather's candidates before the first answer. After
++    // it a gather's candidates show once its own answer is in: a transport
++    // that a new offer adds lists none while the offer waits, and an ICE
++    // restart's none at all, the replaced gather's being gone.
 +    const auto& gather = mFakeIceTransports[stat.mGather];
-+    if (gather.mRetired || (gather.mReplaces && !gather.mAnswered)) {
++    if (gather.mRetired || (mIceChecksStarted && !gather.mAnswered)) {
 +      continue;
 +    }
      dom::RTCIceCandidateStats cand;
      cand.mType.Construct(dom::RTCStatsType::Local_candidate);
      cand.mTimestamp.Construct(aNow);
-@@ -4504,7 +4509,9 @@ UniquePtr<dom::RTCStatsCollection> PeerConnectionImpl::FakeIceCandidateStats(
+@@ -4504,7 +4511,9 @@ UniquePtr<dom::RTCStatsCollection> PeerConnectionImpl::FakeIceCandidateStats(
    return stats;
  }
  
@@ -116,7 +119,7 @@ index 8d91cfb364..5dae0ad6c9 100644
    bool restarted = false;
    for (auto& transport : mFakeIceTransports) {
      if (!transport.mRetired && !transport.mAnswered) {
-@@ -4512,6 +4519,18 @@ void PeerConnectionImpl::StartFakeIceChecks() {
+@@ -4512,6 +4521,18 @@ void PeerConnectionImpl::StartFakeIceChecks() {
        restarted = restarted || transport.mReplaces;
      }
    }
@@ -135,7 +138,7 @@ index 8d91cfb364..5dae0ad6c9 100644
    // A renegotiation keeps the checks it has. The answer to an ICE restart
    // starts them again, as stock: also after they failed.
    if (mFakeChecksStarted && !restarted) {
-@@ -5938,6 +5957,9 @@ void PeerConnectionImpl::StartIceChecks(const JsepSession& aSession) {
+@@ -5938,6 +5959,9 @@ void PeerConnectionImpl::StartIceChecks(const JsepSession& aSession) {
      StartFakeIceChecks();
      return;
    }
@@ -145,7 +148,7 @@ index 8d91cfb364..5dae0ad6c9 100644
  
    PerformOrEnqueueIceCtxOperation(runnable);
  }
-@@ -6197,6 +6219,29 @@ void PeerConnectionImpl::EnsureIceGathering(bool aDefaultRouteOnly,
+@@ -6197,6 +6221,29 @@ void PeerConnectionImpl::EnsureIceGathering(bool aDefaultRouteOnly,
        if (known && known->mUfrag == transport.mLocalUfrag) {
          return;
        }

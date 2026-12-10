@@ -33,9 +33,11 @@ m-section gathers nothing, a new offer before the answer, whose transports are
 all new, gathers them all, an ICE restart gathers every transport again, and
 after a rollback a new offer gathers all of its transports; each ends with
 end-of-candidates per m-section and a final one, under the first gather's mDNS
-name. getStats() then lists the candidates of the transports stock keeps
-only: a rollback and a BUNDLE answer drop the transports they remove, an ICE
-restart the candidates it replaces, each under a transport getStats() lists.
+name. getStats() then lists the candidates stock 159 lists: before the first
+answer every gather's, without the transports a rollback removed; after it
+those of the gathers with their answer in, so a transport the new offer adds
+lists none while that offer waits, and an ICE restart's offer none at all;
+each under a transport getStats() lists.
 The ICE agent behind the proxy used to gather once, so a renegotiation that
 replaced or added a transport left it with no candidates, and a new offer
 before the answer left iceGatheringState at "new" for good. And it kept the
@@ -231,9 +233,16 @@ def check_renegotiation(label, r, machine, answer, restart, rollback):
         names = {e[1].split()[4] for e in first + second if e and e[1] and " typ host" in e[1]}
         if len(names) != 1:
             failures.append(f"the host candidates are under several mDNS names {sorted(names)}")
-    # A restart replaces the first gather's candidates and a rollback drops
-    # them; otherwise its transports stay.
-    live = second if restart or rollback is not None else first + second
+    # Measured on stock 159 while the new offer waits for its answer: after an
+    # answer only the gathers with their answer in are listed, which is the
+    # first one, and none of it once an ICE restart replaces it. Before the
+    # first answer both are, and a rollback drops the first.
+    if restart:
+        live = []
+    elif answer:
+        live = first
+    else:
+        live = second if rollback is not None else first + second
     page_srflx = sorted(e[1].split()[5] for e in live if e and e[1] and " typ srflx" in e[1])
     stats_srflx = sorted(str(port) for _, kind, _, port in r["stats"] if kind == "srflx")
     if stats_srflx != page_srflx:
