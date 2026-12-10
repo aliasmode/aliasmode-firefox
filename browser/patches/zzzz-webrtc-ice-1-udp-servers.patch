@@ -1,0 +1,114 @@
+AliasMode: with a TURN server over TCP or TLS behind a proxy that relays no
+UDP, gathering ends when stock Firefox on the identity's network would end it.
+The real agent gathers there for its relay candidate, and the ICE agent behind
+the proxy answers for the servers reached over UDP
+(zzz-webrtc-ice-fallback.patch). The real agent asked those servers too: each
+request went nowhere, and its 11.1 s of retransmissions held end-of-candidates
+and "complete" back, with no icecandidateerror to explain the wait. Its
+candidates for those servers now end where they start, keeping their
+foundations, so a transport's gathering ends once the relay candidate and the
+agent behind the proxy's answers are in.
+Needs zzz-webrtc-ice-fallback.patch (PeerConnectionImpl::UsesFakeIce).
+
+diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp
+index 9b099c8499..bd0c43f82d 100644
+--- a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp
++++ b/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp
+@@ -6316,7 +6316,7 @@ std::unique_ptr<NrSocketProxyConfig> PeerConnectionImpl::GetProxyConfig()
+   MOZ_ALWAYS_SUCCEEDS(
+       mozilla::ipc::LoadInfoToLoadInfoArgs(loadInfo, &loadInfoArgs));
+   return std::make_unique<NrSocketProxyConfig>(
+-      net::WebrtcProxyConfig(id, loadInfoArgs, mForceProxy));
++      net::WebrtcProxyConfig(id, loadInfoArgs, mForceProxy, UsesFakeIce()));
+ }
+ 
+ MOZ_RUNINIT std::map<uint64_t, PeerConnectionAutoTimer>
+diff --git a/dom/media/webrtc/transport/ipc/WebrtcProxyConfig.ipdlh b/dom/media/webrtc/transport/ipc/WebrtcProxyConfig.ipdlh
+index 5efed213b3..8875786d2b 100644
+--- a/dom/media/webrtc/transport/ipc/WebrtcProxyConfig.ipdlh
++++ b/dom/media/webrtc/transport/ipc/WebrtcProxyConfig.ipdlh
+@@ -12,6 +12,9 @@ struct WebrtcProxyConfig {
+   TabId tabId;
+   LoadInfoArgs loadInfoArgs;
+   bool forceProxy;
++  // AliasMode: the proxy relays no UDP, and the ICE agent behind the proxy
++  // answers for the servers reached over UDP (PeerConnectionImpl).
++  bool answersForUdpServers;
+ };
+ 
+ } // namespace net
+diff --git a/dom/media/webrtc/transport/nr_socket_proxy_config.cpp b/dom/media/webrtc/transport/nr_socket_proxy_config.cpp
+index e9a7db5899..ca813bdd38 100644
+--- a/dom/media/webrtc/transport/nr_socket_proxy_config.cpp
++++ b/dom/media/webrtc/transport/nr_socket_proxy_config.cpp
+@@ -29,4 +29,8 @@ const net::WebrtcProxyConfig& NrSocketProxyConfig::GetConfig() const {
+ bool NrSocketProxyConfig::GetForceProxy() const {
+   return mPrivate->mProxyConfig.forceProxy();
+ }
++
++bool NrSocketProxyConfig::GetAnswersForUdpServers() const {
++  return mPrivate->mProxyConfig.answersForUdpServers();
++}
+ }  // namespace mozilla
+diff --git a/dom/media/webrtc/transport/nr_socket_proxy_config.h b/dom/media/webrtc/transport/nr_socket_proxy_config.h
+index 47332372f3..5fddb29440 100644
+--- a/dom/media/webrtc/transport/nr_socket_proxy_config.h
++++ b/dom/media/webrtc/transport/nr_socket_proxy_config.h
+@@ -25,6 +25,7 @@ class NrSocketProxyConfig {
+ 
+   const net::WebrtcProxyConfig& GetConfig() const;
+   bool GetForceProxy() const;
++  bool GetAnswersForUdpServers() const;
+ 
+  private:
+   // dom::ProxyConfig includes stuff that conflicts with nICEr includes.
+diff --git a/dom/media/webrtc/transport/nricectx.cpp b/dom/media/webrtc/transport/nricectx.cpp
+index e564905a2e..e43fbe20ea 100644
+--- a/dom/media/webrtc/transport/nricectx.cpp
++++ b/dom/media/webrtc/transport/nricectx.cpp
+@@ -999,6 +999,11 @@ nsresult NrIceCtx::SetProxyConfig(NrSocketProxyConfig&& config) {
+   } else {
+     nr_ice_ctx_remove_flags(ctx_, NR_ICE_CTX_FLAGS_ONLY_PROXY);
+   }
++  if (proxy_config_->GetAnswersForUdpServers()) {
++    nr_ice_ctx_add_flags(ctx_, NR_ICE_CTX_FLAGS_NO_UDP_SERVERS);
++  } else {
++    nr_ice_ctx_remove_flags(ctx_, NR_ICE_CTX_FLAGS_NO_UDP_SERVERS);
++  }
+ 
+   return NS_OK;
+ }
+diff --git a/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_candidate.cpp b/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_candidate.cpp
+index d2b347e93d..1c7f3455d2 100644
+--- a/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_candidate.cpp
++++ b/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_candidate.cpp
+@@ -667,6 +667,16 @@ int nr_ice_candidate_initialize(nr_ice_candidate *cand, NR_async_cb ready_cb, vo
+         [[fallthrough]];
+ #endif
+       case SERVER_REFLEXIVE:
++        /* AliasMode: behind a proxy that relays no UDP, a request over UDP
++           goes nowhere and holds the end of gathering for its 11.1 s of
++           retransmissions. The ICE agent behind the proxy answers for those
++           servers (PeerConnectionImpl), so the candidate ends here, with its
++           foundation, as one whose server cannot be asked. */
++        if (cand->base.protocol == IPPROTO_UDP &&
++            (cand->ctx->flags & NR_ICE_CTX_FLAGS_NO_UDP_SERVERS)) {
++          ABORT(R_NOT_FOUND);
++        }
++
+         if (nr_transport_addr_cmp(&cand->base, &cand->stun_server->addr,
+                                   NR_TRANSPORT_ADDR_CMP_MODE_PROTOCOL)) {
+           r_log(LOG_ICE, LOG_INFO,
+diff --git a/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_ctx.h b/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_ctx.h
+index 10e7d38823..6cd2afd894 100644
+--- a/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_ctx.h
++++ b/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_ctx.h
+@@ -166,6 +166,8 @@ int nr_ice_ctx_create_with_credentials(char *label, UINT4 flags, char* ufrag, ch
+ #define NR_ICE_CTX_FLAGS_OBFUSCATE_HOST_ADDRESSES          (1<<6)
+ #define NR_ICE_CTX_FLAGS_ALLOW_LOOPBACK (1 << 7)
+ #define NR_ICE_CTX_FLAGS_ALLOW_LINK_LOCAL (1 << 8)
++/* AliasMode: no STUN or TURN server is asked over UDP. */
++#define NR_ICE_CTX_FLAGS_NO_UDP_SERVERS (1 << 9)
+ 
+ void nr_ice_ctx_add_flags(nr_ice_ctx *ctx, UINT4 flags);
+ void nr_ice_ctx_remove_flags(nr_ice_ctx *ctx, UINT4 flags);

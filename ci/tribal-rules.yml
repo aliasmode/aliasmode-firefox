@@ -363,8 +363,8 @@ rules:
       servers. Known gaps: a page that runs its own STUN server can tell no
       Binding Request reached it; behind such a proxy a page's own two peer
       connections do not connect, where stock's do over this host's address;
-      and with a TURN server over TCP or TLS gathering ends when the real
-      agent's does, after its UDP servers time out. aliasmode:webrtcFakeIce
+      and a TURN server over UDP gives a srflx but no relay candidate.
+      aliasmode:webrtcFakeIce
       false gives Camoufox's UDP-blocked machine instead. Behind a SOCKS5
       proxy that relays UDP the real agent works through the relay and a
       srflx comes only from a STUN answer.

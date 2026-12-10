@@ -1,0 +1,207 @@
+AliasMode: the rollback of an ICE restart's offer behind a proxy without UDP
+leaves what stock Firefox leaves (zzz-webrtc-ice-fallback.patch). The rollback
+gives a transport its old credentials back, and the ICE agent behind the proxy
+took that for one more restart: a third gather, with new ports under the old
+ufrag, in currentLocalDescription and in getStats(). Now the gather of the
+restart stops, the one it replaced counts again, and a gather that had not
+ended ends with "complete" alone, as stock's.
+getStats() lists the candidates of the credentials in use, as stock: those of
+before the restart after a rollback, and none while the restart's offer waits
+for its answer.
+Needs zzzz-webrtc-ice-2-restart-checks.patch (same file).
+
+diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp
+index 8d91cfb364..5dae0ad6c9 100644
+--- a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp
++++ b/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp
+@@ -4154,9 +4154,12 @@ void PeerConnectionImpl::StartFakeIce(size_t aFrom) {
+   mSurfacedHostCandidate = true;
+   FakeIceGather(aFrom);
+   // The answer came before this gather. An offer alone starts no checks.
+-  if (mFakeIce && mIceChecksStarted &&
+-      mJsepSession->GetState() == kJsepStateStable) {
+-    StartFakeIceChecks();
++  if (mIceChecksStarted && mJsepSession->GetState() == kJsepStateStable) {
++    if (mFakeIce) {
++      StartFakeIceChecks();
++    } else {
++      MarkFakeIceAnswered();
++    }
+   }
+ }
+ 
+@@ -4324,6 +4327,7 @@ void PeerConnectionImpl::FakeIceGather(size_t aFrom) {
+       self->EndFakeIceOverlay(aTransport);
+       return;
+     }
++    transport.mDone = true;
+     self->EmitFakeCandidate("", transport.mId, transport.mUfrag);
+     self->DriveFakeGathering(transport.mId,
+                              dom::RTCIceGathererState::Complete);
+@@ -4353,7 +4357,7 @@ void PeerConnectionImpl::FakeIceGather(size_t aFrom) {
+                                  NS_ConvertUTF8toUTF16(mdnsHost.c_str()), port,
+                                  udpPriority,
+                                  NS_ConvertASCIItoUTF16(hostUdpFoundation.c_str()),
+-                                 false, ufrag16, transport.mId, c});
++                                 false, ufrag16, transport.mId, c, t});
+         EmitFakeCandidate(hostUdp.str(), transport.mId, transport.mUfrag);
+ 
+         const uint32_t tcpPriority = kHostTcpPriority - (c - 1);
+@@ -4366,7 +4370,7 @@ void PeerConnectionImpl::FakeIceGather(size_t aFrom) {
+                                  NS_ConvertUTF8toUTF16(mdnsHost.c_str()),
+                                  tcpPort, tcpPriority,
+                                  NS_ConvertASCIItoUTF16(hostTcpFoundation.c_str()),
+-                                 true, ufrag16, transport.mId, c});
++                                 true, ufrag16, transport.mId, c, t});
+         EmitFakeCandidate(hostTcp.str(), transport.mId, transport.mUfrag);
+       }
+ 
+@@ -4399,7 +4403,7 @@ void PeerConnectionImpl::FakeIceGather(size_t aFrom) {
+                                 NS_ConvertASCIItoUTF16("udp"), NS_ConvertUTF8toUTF16(publicIp.c_str()),
+                                 port, priority,
+                                 NS_ConvertASCIItoUTF16(srflxFoundation.c_str()),
+-                                false, ufrag16, transport.mId, c};
++                                false, ufrag16, transport.mId, c, t};
+       later(t, srflx->mAtMs, [self, line = line.str(), stat, publicIp, port, t, c,
+                               overlay]() {
+         auto& transport = self->mFakeIceTransports[t];
+@@ -4420,7 +4424,7 @@ void PeerConnectionImpl::FakeIceGather(size_t aFrom) {
+         // nICEr does.
+         auto& stats = self->mFakeIceStats;
+         auto host = std::find_if(stats.begin(), stats.end(), [&](const auto& s) {
+-          return s.mTransportId == stat.mTransportId &&
++          return s.mGather == stat.mGather &&
+                  s.mComponent == stat.mComponent && !s.mTcp &&
+                  s.mType == dom::RTCIceCandidateType::Host;
+         });
+@@ -4462,15 +4466,10 @@ PeerConnectionImpl::FakeIceTransport* PeerConnectionImpl::FindFakeIceTransport(
+ }
+ 
+ // A retired transport's pending steps do nothing, and its candidates leave
+-// getStats(), as when nICEr removes the stream.
++// getStats(), as when nICEr removes the stream. A rollback of an ICE restart
++// brings the replaced gather back, so they are kept until the next answer.
+ void PeerConnectionImpl::RetireFakeIceTransport(FakeIceTransport& aTransport) {
+   aTransport.mRetired = true;
+-  mFakeIceStats.erase(
+-      std::remove_if(mFakeIceStats.begin(), mFakeIceStats.end(),
+-                     [&](const auto& aStat) {
+-                       return aStat.mTransportId == aTransport.mId;
+-                     }),
+-      mFakeIceStats.end());
+ }
+ 
+ UniquePtr<dom::RTCStatsCollection> PeerConnectionImpl::FakeIceCandidateStats(
+@@ -4482,6 +4481,12 @@ UniquePtr<dom::RTCStatsCollection> PeerConnectionImpl::FakeIceCandidateStats(
+     if (!aTransportIds.count("") && !aTransportIds.count(stat.mTransportId)) {
+       continue;
+     }
++    // Stock lists a transport's candidates of the credentials in use: none
++    // while the offer of an ICE restart waits for its answer.
++    const auto& gather = mFakeIceTransports[stat.mGather];
++    if (gather.mRetired || (gather.mReplaces && !gather.mAnswered)) {
++      continue;
++    }
+     dom::RTCIceCandidateStats cand;
+     cand.mType.Construct(dom::RTCStatsType::Local_candidate);
+     cand.mTimestamp.Construct(aNow);
+@@ -4504,7 +4509,9 @@ UniquePtr<dom::RTCStatsCollection> PeerConnectionImpl::FakeIceCandidateStats(
+   return stats;
+ }
+ 
+-void PeerConnectionImpl::StartFakeIceChecks() {
++// The answer takes the gathers' credentials into use. Returns whether one of
++// them is the gather of an ICE restart.
++bool PeerConnectionImpl::MarkFakeIceAnswered() {
+   bool restarted = false;
+   for (auto& transport : mFakeIceTransports) {
+     if (!transport.mRetired && !transport.mAnswered) {
+@@ -4512,6 +4519,18 @@ void PeerConnectionImpl::StartFakeIceChecks() {
+       restarted = restarted || transport.mReplaces;
+     }
+   }
++  // No rollback brings back a gather that was retired before an answer.
++  mFakeIceStats.erase(
++      std::remove_if(mFakeIceStats.begin(), mFakeIceStats.end(),
++                     [&](const auto& aStat) {
++                       return mFakeIceTransports[aStat.mGather].mRetired;
++                     }),
++      mFakeIceStats.end());
++  return restarted;
++}
++
++void PeerConnectionImpl::StartFakeIceChecks() {
++  const bool restarted = MarkFakeIceAnswered();
+   // A renegotiation keeps the checks it has. The answer to an ICE restart
+   // starts them again, as stock: also after they failed.
+   if (mFakeChecksStarted && !restarted) {
+@@ -5938,6 +5957,9 @@ void PeerConnectionImpl::StartIceChecks(const JsepSession& aSession) {
+     StartFakeIceChecks();
+     return;
+   }
++  if (mFakeIceOverlay) {
++    MarkFakeIceAnswered();
++  }
+ 
+   PerformOrEnqueueIceCtxOperation(runnable);
+ }
+@@ -6197,6 +6219,29 @@ void PeerConnectionImpl::EnsureIceGathering(bool aDefaultRouteOnly,
+       if (known && known->mUfrag == transport.mLocalUfrag) {
+         return;
+       }
++      // The rollback of an ICE restart's offer: the transport has the
++      // credentials of the gather the restart replaced. Stock gathers
++      // nothing then. The restart's gather stops, and one that had not ended
++      // ends with "complete" and no end-of-candidates.
++      if (known && known->mReplaces &&
++          mFakeIceTransports[known->mReplaces - 1].mUfrag ==
++              transport.mLocalUfrag) {
++        const bool ended = known->mDone;
++        known->mRetired = true;
++        mFakeIceTransports[known->mReplaces - 1].mRetired = false;
++        if (!ended) {
++          GetMainThreadSerialEventTarget()->Dispatch(NS_NewRunnableFunction(
++              "PeerConnectionImpl::EndRolledBackFakeIce",
++              [self = RefPtr<PeerConnectionImpl>(this),
++               id = transport.mTransportId]() {
++                if (!self->IsClosed()) {
++                  self->DriveFakeGathering(id,
++                                           dom::RTCIceGathererState::Complete);
++                }
++              }));
++        }
++        return;
++      }
+       // nICEr keeps a restarted stream's components, also the RTCP one that
+       // rtcp-mux made unused.
+       const size_t components =
+diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.h b/dom/media/webrtc/jsapi/PeerConnectionImpl.h
+index 4d9d8e27c8..1a644cc8fb 100644
+--- a/dom/media/webrtc/jsapi/PeerConnectionImpl.h
++++ b/dom/media/webrtc/jsapi/PeerConnectionImpl.h
+@@ -648,6 +648,7 @@ class PeerConnectionImpl final
+   void StartFakeIce(size_t aFrom);
+   void FakeIceGather(size_t aFrom);
+   void StartFakeIceChecks();
++  bool MarkFakeIceAnswered();
+   void FakeRemoteCandidate();
+   void ScheduleFakeIceFailure(uint32_t aDelayMs);
+   void DriveFakeIceState(dom::RTCIceTransportState aState);
+@@ -785,7 +786,7 @@ class PeerConnectionImpl final
+     size_t mComponents = 1;
+     // The ports of the srflx candidates shown so far, by component.
+     uint16_t mSrflxPorts[2] = {0, 0};
+-    // In the overlay: whether its servers are done, and the real agent's end
++    // Whether its servers are done, and in the overlay the real agent's end
+     // of gathering that waits for them.
+     bool mDone = false;
+     Maybe<CandidateInfo> mDeferredEnd;
+@@ -824,6 +825,8 @@ class PeerConnectionImpl final
+     nsString mUfrag;
+     std::string mTransportId;
+     uint32_t mComponent;
++    // Its gather in mFakeIceTransports.
++    size_t mGather;
+   };
+   std::vector<FakeIceCandidateStat> mFakeIceStats;
+   Maybe<dom::RTCRtcpMuxPolicy> mRtcpMuxPolicy;

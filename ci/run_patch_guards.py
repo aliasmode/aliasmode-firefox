@@ -65,10 +65,13 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
         "webgl-spoofed-limit-cost",
         "webrtc-agent-per-context",
         "webrtc-context-ip",
+        "webrtc-ice-restart-checks",
+        "webrtc-ice-restart-rollback",
         "webrtc-port-range",
         "webrtc-proxy-local-network",
         "webrtc-proxy-no-udp-around",
         "webrtc-socks5-udp",
+        "webrtc-turn-tcp-gathering",
         "worker-config-reads",
     ),
     "automation": (

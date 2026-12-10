@@ -1,0 +1,183 @@
+AliasMode: the ICE agent behind the proxy runs its checks as stock Firefox
+does with a peer that cannot be reached, also after an ICE restart
+(zzz-webrtc-ice-fallback.patch). Its checks ran once: after "failed" it stayed
+"failed" whatever the answer to an ICE restart said, and such an answer
+without a candidate kept the first timer. Stock starts the checks again with
+that answer: with a candidate "checking" and "failed" 11.1 s later, without
+one no change and 5 s for a first candidate; a candidate after that time
+changes nothing.
+The real agent has no candidate behind such a proxy, so its checks failed in
+the instant of the answer and took the DTLS transport and connectionState to
+"failed" while ICE still was "checking". They now start when the checks behind
+the proxy fail, which is when stock's DTLS transport fails.
+Needs zzzz-webrtc-ice-1-udp-servers.patch (same file).
+
+diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp
+index bd0c43f82d..8d91cfb364 100644
+--- a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp
++++ b/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp
+@@ -4153,7 +4153,9 @@ void PeerConnectionImpl::StartFakeIce(size_t aFrom) {
+   // for the real agent's.
+   mSurfacedHostCandidate = true;
+   FakeIceGather(aFrom);
+-  if (mFakeIce && mIceChecksStarted) {
++  // The answer came before this gather. An offer alone starts no checks.
++  if (mFakeIce && mIceChecksStarted &&
++      mJsepSession->GetState() == kJsepStateStable) {
+     StartFakeIceChecks();
+   }
+ }
+@@ -4503,27 +4505,39 @@ UniquePtr<dom::RTCStatsCollection> PeerConnectionImpl::FakeIceCandidateStats(
+ }
+ 
+ void PeerConnectionImpl::StartFakeIceChecks() {
+-  // A renegotiation keeps the checks of the first negotiation.
+-  if (mFakeChecksStarted) {
++  bool restarted = false;
++  for (auto& transport : mFakeIceTransports) {
++    if (!transport.mRetired && !transport.mAnswered) {
++      transport.mAnswered = true;
++      restarted = restarted || transport.mReplaces;
++    }
++  }
++  // A renegotiation keeps the checks it has. The answer to an ICE restart
++  // starts them again, as stock: also after they failed.
++  if (mFakeChecksStarted && !restarted) {
+     return;
+   }
+   mFakeChecksStarted = true;
+   const std::string remote =
+       mJsepSession->GetRemoteDescription(kJsepDescriptionPendingOrCurrent);
+   if (remote.find("a=candidate:") != std::string::npos) {
+-    DriveFakeIceState(dom::RTCIceTransportState::Checking);
++    if (mFakeIceState != dom::RTCIceTransportState::Checking) {
++      DriveFakeIceState(dom::RTCIceTransportState::Checking);
++    }
+     ScheduleFakeIceFailure(kFakeIceStunTimeoutMs + FakeIceJitter(30));
+   } else {
++    // Without a candidate the state stays, and the peer has the grace time
++    // to send one.
+     ScheduleFakeIceFailure(kFakeIceGraceMs + FakeIceJitter(30));
+   }
+ }
+ 
+ void PeerConnectionImpl::FakeRemoteCandidate() {
+-  if (!mFakeChecksStarted ||
+-      mFakeIceState == dom::RTCIceTransportState::Failed) {
++  // After the checks ended a candidate changes nothing until an ICE restart.
++  if (!mFakeChecksOpen) {
+     return;
+   }
+-  if (mFakeIceState == dom::RTCIceTransportState::New) {
++  if (mFakeIceState != dom::RTCIceTransportState::Checking) {
+     DriveFakeIceState(dom::RTCIceTransportState::Checking);
+   }
+   ScheduleFakeIceFailure(kFakeIceStunTimeoutMs + FakeIceJitter(30));
+@@ -4531,15 +4545,28 @@ void PeerConnectionImpl::FakeRemoteCandidate() {
+ 
+ void PeerConnectionImpl::ScheduleFakeIceFailure(uint32_t aDelayMs) {
+   const uint32_t generation = ++mFakeFailGeneration;
++  mFakeChecksOpen = true;
+   RefPtr<PeerConnectionImpl> self(this);
+   FakeIceRunAt(
+       TimeStamp::Now() + TimeDuration::FromMilliseconds(aDelayMs),
+       [self, generation]() {
+-        if (self->IsClosed() || generation != self->mFakeFailGeneration ||
+-            self->mFakeIceState == dom::RTCIceTransportState::Failed) {
++        if (self->IsClosed() || generation != self->mFakeFailGeneration) {
++          return;
++        }
++        self->mFakeChecksOpen = false;
++        const bool failedBefore =
++            self->mFakeIceState == dom::RTCIceTransportState::Failed;
++        if (!failedBefore) {
++          self->DriveFakeIceState(dom::RTCIceTransportState::Failed);
++        }
++        // Now the real agent's checks fail too, and the DTLS transport
++        // with them, as stock's does when ICE fails.
++        if (nsCOMPtr<nsIRunnable> checks = self->mFakeIceRealChecks.forget()) {
++          self->PerformOrEnqueueIceCtxOperation(checks);
++        }
++        if (failedBefore) {
+           return;
+         }
+-        self->DriveFakeIceState(dom::RTCIceTransportState::Failed);
+         // The transport is gone, and the data channels with it.
+         if (self->mDataConnection) {
+           self->mDataConnection->CloseAll();
+@@ -5897,14 +5924,21 @@ void PeerConnectionImpl::StartIceChecks(const JsepSession& aSession) {
+   }
+ 
+   mIceChecksStarted = true;
+-  if (mFakeIce) {
+-    StartFakeIceChecks();
+-  }
+ 
+   nsCOMPtr<nsIRunnable> runnable(
+       WrapRunnable(mTransportHandler, &MediaTransportHandler::StartIceChecks,
+                    aSession.IsIceControlling(), attributes));
+ 
++  // AliasMode: behind the proxy the real agent gathered nothing. Its checks
++  // fail in the same instant and take the DTLS transport and
++  // connectionState to "failed", while stock still shows "connecting": they
++  // wait for the checks behind the proxy to fail (ScheduleFakeIceFailure).
++  if (mFakeIce) {
++    mFakeIceRealChecks = runnable;
++    StartFakeIceChecks();
++    return;
++  }
++
+   PerformOrEnqueueIceCtxOperation(runnable);
+ }
+ 
+@@ -6168,11 +6202,20 @@ void PeerConnectionImpl::EnsureIceGathering(bool aDefaultRouteOnly,
+       const size_t components =
+           known ? known->mComponents
+                 : std::clamp<size_t>(transport.mComponents, 1, 2);
++      // An ICE restart replaces a gather that had its answer. A second offer
++      // of the restart replaces the same one.
++      size_t replaces = 0;
++      if (known && known->mAnswered) {
++        replaces = size_t(known - mFakeIceTransports.data()) + 1;
++      } else if (known) {
++        replaces = known->mReplaces;
++      }
+       if (known) {
+         RetireFakeIceTransport(*known);
+       }
+       mFakeIceTransports.push_back(
+           {transport.mTransportId, transport.mLocalUfrag, components});
++      mFakeIceTransports.back().mReplaces = replaces;
+     });
+     if (mFakeIceTransports.size() > gathered) {
+       if (!mFakeIce && !mFakeIceOverlay) {
+diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.h b/dom/media/webrtc/jsapi/PeerConnectionImpl.h
+index 0c98f387bf..4d9d8e27c8 100644
+--- a/dom/media/webrtc/jsapi/PeerConnectionImpl.h
++++ b/dom/media/webrtc/jsapi/PeerConnectionImpl.h
+@@ -792,6 +792,11 @@ class PeerConnectionImpl final
+     bool mDeferredComplete = false;
+     // Replaced by the gather of an ICE restart.
+     bool mRetired = false;
++    // For the gather of an ICE restart: the gather it replaces, counted
++    // from 1.
++    size_t mReplaces = 0;
++    // The answer that takes its credentials into use is in.
++    bool mAnswered = false;
+   };
+   std::vector<FakeIceTransport> mFakeIceTransports;
+   // Its host candidates' mDNS name, the same for every gather.
+@@ -799,7 +804,13 @@ class PeerConnectionImpl final
+   dom::RTCIceTransportState mFakeIceState = dom::RTCIceTransportState::New;
+   bool mIceChecksStarted = false;
+   bool mFakeChecksStarted = false;
++  // Its checks wait for an answer from the peer, or for a first candidate.
++  bool mFakeChecksOpen = false;
+   uint32_t mFakeFailGeneration = 0;
++  // The real agent's checks. It has no candidate, so they fail at once, and
++  // its DTLS transport with them: they start when the checks behind the
++  // proxy fail.
++  nsCOMPtr<nsIRunnable> mFakeIceRealChecks;
+   // Its local candidates as getStats() reports them, in stock's order.
+   struct FakeIceCandidateStat {
+     nsString mId;
