@@ -1,21 +1,8 @@
-diff --git a/dom/base/ImageEncoder.cpp b/dom/base/ImageEncoder.cpp
---- a/dom/base/ImageEncoder.cpp
-+++ b/dom/base/ImageEncoder.cpp
-@@ -388,7 +388,8 @@
-       return NS_ERROR_INVALID_ARG;
-     }
- 
--    if (aExtractionBehavior == CanvasUtils::ImageExtraction::Randomize) {
-+    if (aExtractionBehavior == CanvasUtils::ImageExtraction::Randomize ||
-+        OffscreenCanvasDisplayHelper::PerturbsReadback()) {
-       UniquePtr<uint8_t[]> imageBuffer = gfx::SurfaceToPackedBGRA(data);
-       if (!imageBuffer) {
-         return NS_ERROR_OUT_OF_MEMORY;
 diff --git a/dom/canvas/AliasModeReadbackNoise.h b/dom/canvas/AliasModeReadbackNoise.h
 new file mode 100644
 --- /dev/null
 +++ b/dom/canvas/AliasModeReadbackNoise.h
-@@ -0,0 +1,293 @@
+@@ -0,0 +1,307 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -29,13 +16,24 @@ new file mode 100644
 +
 +#include "MaskConfig.hpp"
 +
-+// Per-profile readback noise for canvas and WebGL pixels (aliasmode:canvasSeed).
++// Per-profile variation of rasterized canvas and WebGL pixels
++// (aliasmode:canvasSeed).
 +//
 +// Profiles on one machine share a GPU, a rasterizer and fonts, so without this
-+// they read back identical pixels. With a seed, each colour channel of an
-+// eligible pixel falls in a band of values whose position is the profile's
-+// own, and reads back as the band member drawn from the seed and the pixel's
-+// 3x3 neighbourhood of bands:
++// they read back identical pixels. Machines differ where content is
++// rasterized: text, paths, the anti-aliased edges of shapes, vector images and
++// WebGL draw calls. Data a page writes or decodes, and a colour, gradient or
++// pattern filling whole pixels, come out the same on every machine (a
++// gradient within half a level of its exact value), so they vary nowhere:
++// putImageData, images, video, ImageBitmaps of those, such fills and WebGL
++// clears read back exactly as written, through every path. A canvas that
++// holds rasterized content reads back varied through every path alike:
++// getImageData, toDataURL, toBlob, an ImageBitmap of it and a copy drawn into
++// another canvas.
++//
++// With a seed, each colour channel of an eligible pixel falls in a band of
++// values whose position is the profile's own, and reads back as the band
++// member drawn from the seed and the pixel's 3x3 neighbourhood of bands:
 +//
 +// - The answer depends on content only, never on position or on the call, so
 +//   every read path, every sub-rectangle and every pixel-aligned copy of the
@@ -46,10 +44,11 @@ new file mode 100644
 +//   of the values hides the move: the bands straddle the boundaries of every
 +//   power-of-two bucket.
 +// - Only pixels at least half opaque that differ from all four direct
-+//   neighbours, or sit among three or more values, are eligible: anti-aliased
-+//   edges, lines, blends and gradients, where rasterizers and GPUs differ
-+//   between machines. Flat fills, the edges and corners of flat shapes,
-+//   cleared pixels and images under 16 pixels on a side read back as drawn.
++//   neighbours, or from two of them among three or more values, are
++//   eligible: anti-aliased edges, lines, blends and gradients, where
++//   rasterizers and GPUs differ between machines. Flat fills, the edges and
++//   corners of flat shapes, flat pixels beside other content, cleared pixels
++//   and images under 16 pixels on a side read back as drawn.
 +// - Red, green and blue of a coloured pixel have bands of four of their own.
 +//   A grey pixel stays grey: its channels share a band of the profile's grey
 +//   bands and one step, as greyscale anti-aliasing is grey on every machine.
@@ -181,13 +180,15 @@ new file mode 100644
 +  if ((centre & 0xFF) < 0x80) {
 +    return -1;
 +  }
-+  // A pixel unlike its four neighbours, or among three or more values: an
-+  // anti-aliased edge, a line, a blend or a gradient. Edges and corners of
-+  // flat shapes hold two values and stay exact.
-+  bool varied = centre != around[1] && centre != around[3] &&
-+                centre != around[5] && centre != around[7];
++  // A pixel unlike its four neighbours, or unlike two of them among three or
++  // more values: an anti-aliased edge, a line, a blend or a gradient. Edges
++  // and corners of flat shapes hold two values, and a flat pixel beside other
++  // content is like three of its neighbours; both stay exact.
++  const int unlike = int(centre != around[1]) + int(centre != around[3]) +
++                     int(centre != around[5]) + int(centre != around[7]);
++  bool varied = unlike == 4;
 +  uint32_t other = centre;
-+  for (size_t i = 0; i < 9 && !varied; ++i) {
++  for (size_t i = 0; i < 9 && !varied && unlike >= 2; ++i) {
 +    if (around[i] == centre || around[i] == other) {
 +      continue;
 +    }
@@ -320,148 +321,320 @@ diff --git a/dom/canvas/CanvasRenderingContext2D.cpp b/dom/canvas/CanvasRenderin
  #include "CanvasImageCache.h"
  #include "CanvasUtils.h"
  #include "GeckoBindings.h"
-@@ -1348,6 +1349,8 @@
+@@ -1358,6 +1359,8 @@ void CanvasRenderingContext2D::ResetBitmap(bool aFreeBuffer) {
    bool forceReset = true;
    ReturnTarget(forceReset);
    mTarget = nullptr;
 +  mRasterized = false;
-+  mPutRegion.SetEmpty();
++  mExactRegion.SetEmpty();
    if (aFreeBuffer) {
      mBufferProvider = nullptr;
    } else if (mBufferProvider) {
-@@ -2289,6 +2292,17 @@
+@@ -2310,6 +2313,17 @@ UniquePtr<uint8_t[]> CanvasRenderingContext2D::GetImageBuffer(
          PrincipalOrNull(), ret.get(), out_imageSize->width,
          out_imageSize->height,
          out_imageSize->width * out_imageSize->height * 4);
 +    if (mRasterized) {
 +      const int32_t stride = out_imageSize->width * 4;
 +      std::vector<uint8_t> drawn;
-+      if (!mPutRegion.IsEmpty()) {
++      if (!mExactRegion.IsEmpty()) {
 +        drawn.assign(ret.get(), ret.get() + stride * out_imageSize->height);
 +      }
 +      readback_noise::Apply(ret.get(), stride, out_imageSize->width,
 +                            out_imageSize->height, readback_noise::kBGRA, true);
-+      KeepPutPixels(drawn.data(), stride, ret.get(), stride,
-+                    IntRect(IntPoint(), *out_imageSize));
++      KeepExactPixels(drawn.data(), stride, ret.get(), stride,
++                      IntRect(IntPoint(), *out_imageSize));
 +    }
      if (aExtractionBehavior == CanvasUtils::ImageExtraction::Randomize) {
        nsRFPService::RandomizePixels(
            GetCookieJarSettings(), PrincipalOrNull(), ret.get(),
-@@ -3421,6 +3435,14 @@
+@@ -3449,6 +3463,17 @@ void CanvasRenderingContext2D::FillRect(double aX, double aY, double aW,
      bounds = mTarget->GetTransform().TransformBounds(fillRect);
    }
  
-+  // A solid opaque colour on whole pixels comes out the same everywhere.
-+  if (!discardContent || !isColor || needBounds ||
-+      !mTarget->GetTransform().IsIntegerTranslation() ||
++  // A colour, gradient or pattern on whole pixels comes out the same
++  // everywhere; only a fill with anti-aliased edges, a shadow or a filter is
++  // rasterized.
++  if (needBounds || !mTarget->GetTransform().IsIntegerTranslation() ||
 +      aX != std::floor(aX) || aY != std::floor(aY) ||
 +      aW != std::floor(aW) || aH != std::floor(aH)) {
-+    MarkRasterized();
++    MarkRasterized(Some(mTarget->GetTransform().TransformBounds(fillRect)));
++  } else {
++    KeepExact(mTarget->GetTransform().TransformBounds(fillRect));
 +  }
 +
    AntialiasMode antialiasMode = CurrentState().imageSmoothingEnabled
                                      ? AntialiasMode::DEFAULT
                                      : AntialiasMode::NONE;
-@@ -3451,6 +3473,7 @@
+@@ -3479,6 +3504,11 @@ void CanvasRenderingContext2D::StrokeRect(double aX, double aY, double aW,
    if (!IsTargetValid()) {
      return;
    }
-+  MarkRasterized();
++  {
++    gfx::Rect stroked(aX, aY, aW, aH);
++    stroked.Inflate(CurrentState().lineWidth);
++    MarkRasterized(Some(mTarget->GetTransform().TransformBounds(stroked)));
++  }
  
    const bool needBounds = NeedToCalculateBounds();
    if (!IsTargetValid()) {
-@@ -3566,6 +3589,7 @@
+@@ -3602,6 +3632,7 @@ void CanvasRenderingContext2D::FillImpl(const gfx::Path& aPath) {
    target.Fill(&aPath,
                CanvasGeneralPattern().ForStyle(this, Style::FILL, mTarget),
                DrawOptions(CurrentState().globalAlpha, op));
-+  MarkRasterized();
++  MarkRasterized(Some(aPath.GetBounds(mTarget->GetTransform())));
    Redraw();
  }
  
-@@ -3628,6 +3652,7 @@
+@@ -3664,6 +3695,8 @@ void CanvasRenderingContext2D::StrokeImpl(const gfx::Path& aPath) {
    target.Stroke(&aPath,
                  CanvasGeneralPattern().ForStyle(this, Style::STROKE, mTarget),
                  strokeOptions, DrawOptions(CurrentState().globalAlpha, op));
-+  MarkRasterized();
++  MarkRasterized(
++      Some(aPath.GetStrokedBounds(strokeOptions, mTarget->GetTransform())));
    Redraw();
  }
  
-@@ -5406,6 +5431,7 @@
+@@ -5292,9 +5325,12 @@ UniquePtr<TextMetrics> CanvasRenderingContext2D::DrawOrMeasureText(
+   processor.mCtx = this;
+   processor.mOp = aOp;
+   processor.mBoundingBox = gfxRect(0, 0, 0, 0);
++  // AliasMode: the box also bounds the pixels the text rasterizes, so that
++  // pixels kept exact elsewhere stay exact (AliasModeReadbackNoise.h).
+   processor.mDoMeasureBoundingBox = doCalculateBounds ||
+                                     !mIsEntireFrameInvalid ||
+-                                    aOp == TextDrawOperation::MEASURE;
++                                    aOp == TextDrawOperation::MEASURE ||
++                                    !mExactRegion.IsEmpty();
+   processor.mFontgrp = currentFontStyle;
+ 
+   if (state.letterSpacing != 0.0 || state.wordSpacing != 0.0) {
+@@ -5456,6 +5492,7 @@ UniquePtr<TextMetrics> CanvasRenderingContext2D::DrawOrMeasureText(
+ 
+   // save the previous bounding box
+   gfxRect boundingBox = processor.mBoundingBox;
++  const bool measuredBoundingBox = processor.mDoMeasureBoundingBox;
+ 
+   // don't ever need to measure the bounding box twice
+   processor.mDoMeasureBoundingBox = false;
+@@ -5473,6 +5510,16 @@ UniquePtr<TextMetrics> CanvasRenderingContext2D::DrawOrMeasureText(
    if (restoreTransform) {
      mTarget->SetTransform(oldTransform);
    }
-+  MarkRasterized();
++  // The box is the glyphs' ink from top to bottom and their advance across.
++  // A glyph may reach past its advance, and a stroke past its outline.
++  Maybe<gfx::Rect> rasterized;
++  if (measuredBoundingBox) {
++    gfx::Rect box = ToRect(boundingBox);
++    box.Inflate(box.Height(),
++                aOp == TextDrawOperation::STROKE ? state.lineWidth : 0);
++    rasterized = Some(mTarget->GetTransform().TransformBounds(box));
++  }
++  MarkRasterized(rasterized);
  
    if (aOp == CanvasRenderingContext2D::TextDrawOperation::FILL &&
        !doCalculateBounds) {
-@@ -6273,6 +6299,7 @@
+@@ -6309,6 +6356,49 @@ void CanvasRenderingContext2D::DrawImage(const CanvasImageSource& aImage,
+     return;
+   }
+ 
++  // A canvas whose pixels read back varied brings that variation along
++  // (AliasModeReadbackNoise.h): it is drawn as it is and varies here alike,
++  // and the pixels it keeps exact stay exact here. A copy that is not 1:1 on
++  // whole pixels takes the canvas as it reads back instead.
++  nsICanvasRenderingContextInternal* sourceContext = nullptr;
++  CanvasRenderingContext2D* source2D = nullptr;
++  if (HTMLCanvasElement* canvas = HTMLCanvasElement::FromNodeOrNull(element)) {
++    sourceContext = canvas->GetCurrentContext();
++    if (canvas->GetCurrentContextType() == CanvasContextType::Canvas2D) {
++      source2D = static_cast<CanvasRenderingContext2D*>(sourceContext);
++    }
++  } else if (offscreenCanvas) {
++    sourceContext = offscreenCanvas->GetContext();
++    if (offscreenCanvas->GetContextType() ==
++        CanvasContextType::OffscreenCanvas2D) {
++      source2D = static_cast<CanvasRenderingContext2D*>(sourceContext);
++    }
++  }
++  bool sourceVaries = sourceContext && sourceContext->HasReadbackVariation();
++  IntRegion sourceExact;
++  if (srcSurf && sourceVaries && source2D &&
++      !source2D->mExactRegion.IsEmpty()) {
++    const Matrix& transform = mTarget->GetTransform();
++    const gfx::Rect at = transform.TransformBounds(gfx::Rect(aDx, aDy, aDw, aDh));
++    if (transform.IsIntegerTranslation() && aDw == aSw && aDh == aSh &&
++        !NeedToDrawShadow() && !NeedToApplyFilter() &&
++        gfx::Rect(aSx, aSy, aSw, aSh).IsEqualEdges(
++            gfx::Rect(IntRect::Round(gfx::Rect(aSx, aSy, aSw, aSh)))) &&
++        at.IsEqualEdges(gfx::Rect(IntRect::Round(at)))) {
++      const IntRect from = IntRect::Round(gfx::Rect(aSx, aSy, aSw, aSh));
++      sourceExact = source2D->mExactRegion;
++      sourceExact.AndWith(from);
++      sourceExact.MoveBy(IntRect::Round(at).TopLeft() - from.TopLeft());
++    } else {
++      srcSurf = source2D->AsReadBack(srcSurf, gfxAlphaType::Premult);
++      if (!srcSurf) {
++        aError.Throw(NS_ERROR_FAILURE);
++        return;
++      }
++      sourceVaries = false;
++    }
++  }
++
+   if (srcSurf || surfaceDescriptor.isSome()) {
+     gfx::Rect sourceRect(aSx, aSy, aSw, aSh);
+     if (srcSurf && ((element && element == mCanvasElement) ||
+@@ -6380,9 +6470,23 @@ void CanvasRenderingContext2D::DrawImage(const CanvasImageSource& aImage,
+       tempTarget->SetTransform(currentTransform);
+     }
+ 
++    // An image, a bitmap or a video frame is data the page decoded or read
++    // back, and reads back as drawn.
++    const gfx::Rect drawn = mTarget->GetTransform().TransformBounds(
++        gfx::Rect(aDx, aDy, aDw, aDh));
++    if (sourceVaries || NeedToDrawShadow() || NeedToApplyFilter() ||
++        !mTarget->GetTransform().PreservesAxisAlignedRectangles()) {
++      MarkRasterized(Some(drawn));
++      mExactRegion.OrWith(sourceExact);
++    } else {
++      KeepExact(drawn);
++    }
+   } else {
++    // A vector image is rasterized here.
      DrawDirectlyToCanvas(drawInfo, &bounds, gfx::Rect(aDx, aDy, aDw, aDh),
                           gfx::Rect(aSx, aSy, aSw, aSh), imgSize);
++    MarkRasterized(Some(mTarget->GetTransform().TransformBounds(
++        gfx::Rect(aDx, aDy, aDw, aDh))));
    }
-+  MarkRasterized();
  
    RedrawUser(gfxRect(aDx, aDy, aDw, aDh));
- }
-@@ -6681,6 +6708,24 @@
+@@ -6792,6 +6896,91 @@ static IntRect ClipImageDataTransfer(IntRect& aSrc, const IntPoint& aDestOffset,
    return aSrc + aDestOffset;
  }
  
-+void CanvasRenderingContext2D::KeepPutPixels(const uint8_t* aDrawn,
-+                                             ptrdiff_t aDrawnStride,
-+                                             uint8_t* aNoisy,
-+                                             ptrdiff_t aNoisyStride,
-+                                             const IntRect& aRect) const {
-+  IntRegion put = mPutRegion;
-+  put.AndWith(aRect);
-+  for (auto iter = put.RectIter(); !iter.Done(); iter.Next()) {
++void CanvasRenderingContext2D::MarkRasterized(
++    const Maybe<gfx::Rect>& aDeviceBounds) {
++  mRasterized = true;
++  if (mExactRegion.IsEmpty()) {
++    return;
++  }
++  // Anti-aliasing reaches the pixels the bounds touch, and no further.
++  gfx::Rect rect = aDeviceBounds.valueOr(gfx::Rect());
++  rect.RoundOut();
++  IntRect pixels;
++  if (!aDeviceBounds || NeedToDrawShadow() || NeedToApplyFilter() ||
++      !rect.ToIntRect(&pixels)) {
++    mExactRegion.SetEmpty();
++    return;
++  }
++  mExactRegion.SubOut(pixels);
++}
++
++void CanvasRenderingContext2D::KeepExact(const gfx::Rect& aDeviceRect) {
++  gfx::Rect rect = aDeviceRect;
++  rect.RoundIn();
++  IntRect pixels;
++  if (rect.ToIntRect(&pixels)) {
++    mExactRegion.OrWith(pixels.Intersect(IntRect(IntPoint(), GetSize())));
++    // Many small writes fragment the region; dropping part of it only lets
++    // those pixels vary as rasterized ones do.
++    if (mExactRegion.GetNumRects() > 64) {
++      mExactRegion.SimplifyInward(32);
++    }
++  }
++}
++
++void CanvasRenderingContext2D::KeepExactPixels(const uint8_t* aDrawn,
++                                               ptrdiff_t aDrawnStride,
++                                               uint8_t* aVaried,
++                                               ptrdiff_t aVariedStride,
++                                               const IntRect& aRect) const {
++  IntRegion exact = mExactRegion;
++  exact.AndWith(aRect);
++  for (auto iter = exact.RectIter(); !iter.Done(); iter.Next()) {
 +    const IntRect& rect = iter.Get();
 +    for (int32_t y = rect.y; y < rect.YMost(); ++y) {
 +      const ptrdiff_t row = y - aRect.y;
 +      const ptrdiff_t column = ptrdiff_t(rect.x - aRect.x) * 4;
-+      memcpy(aNoisy + row * aNoisyStride + column,
++      memcpy(aVaried + row * aVariedStride + column,
 +             aDrawn + row * aDrawnStride + column, size_t(rect.width) * 4);
 +    }
 +  }
 +}
 +
++bool CanvasRenderingContext2D::HasReadbackVariation() const {
++  return mRasterized && readback_noise::Seed();
++}
++
++already_AddRefed<SourceSurface> CanvasRenderingContext2D::AsReadBack(
++    SourceSurface* aSnapshot, gfxAlphaType aAlphaType) {
++  const IntSize size = aSnapshot->GetSize();
++  if (!HasReadbackVariation() ||
++      readback_noise::Exempt(size.width, size.height)) {
++    return do_AddRef(aSnapshot);
++  }
++  RefPtr<DataSourceSurface> drawn = aSnapshot->GetDataSurface();
++  if (!drawn) {
++    return nullptr;
++  }
++  RefPtr<DataSourceSurface> varied = CreateDataSourceSurfaceByCloning(drawn);
++  if (!varied) {
++    return nullptr;
++  }
++  DataSourceSurface::ScopedMap source(drawn, DataSourceSurface::READ);
++  DataSourceSurface::ScopedMap dest(varied, DataSourceSurface::READ_WRITE);
++  if (!source.IsMapped() || !dest.IsMapped()) {
++    return nullptr;
++  }
++  readback_noise::Apply(dest.GetData(), dest.GetStride(), size.width,
++                        size.height,
++                        varied->GetFormat() == SurfaceFormat::B8G8R8X8
++                            ? readback_noise::kBGRX
++                            : readback_noise::kBGRA,
++                        aAlphaType != gfxAlphaType::NonPremult);
++  KeepExactPixels(source.GetData(), source.GetStride(), dest.GetData(),
++                  dest.GetStride(), IntRect(IntPoint(), size));
++  return varied.forget();
++}
++
  nsresult CanvasRenderingContext2D::GetImageDataArray(
      JSContext* aCx, int32_t aX, int32_t aY, uint32_t aWidth, uint32_t aHeight,
      nsIPrincipal& aSubjectPrincipal, JSObject** aRetval) {
-@@ -6793,6 +6838,29 @@
+@@ -6904,6 +7093,29 @@ nsresult CanvasRenderingContext2D::GetImageDataArray(
      uint8_t* src =
          rawData.mData + srcReadRect.y * srcStride + srcReadRect.x * 4;
  
-+    // The noise is applied to the pixels the canvas holds, and the stock
++    // The variation is applied to the pixels the canvas holds, and the stock
 +    // conversion below then makes them what a page reads, as an encoder does.
-+    std::vector<uint8_t> noisy;
++    std::vector<uint8_t> varied;
 +    if (mRasterized && readback_noise::Seed() &&
 +        !readback_noise::Exempt(size.width, size.height)) {
 +      const size_t rowBytes = size_t(srcReadRect.width) * 4;
-+      noisy.resize(rowBytes * srcReadRect.height);
++      varied.resize(rowBytes * srcReadRect.height);
 +      for (int32_t row = 0; row < srcReadRect.height; ++row) {
-+        memcpy(noisy.data() + row * rowBytes, src + row * srcStride, rowBytes);
++        memcpy(varied.data() + row * rowBytes, src + row * srcStride, rowBytes);
 +      }
 +      const readback_noise::Layout layout =
 +          mOpaque ? readback_noise::kBGRX : readback_noise::kBGRA;
 +      readback_noise::ApplyToCopy(
 +          readback_noise::Image{rawData.mData, rawData.mStride, size.width,
 +                                size.height, layout},
-+          srcReadRect.x, srcReadRect.y, noisy.data(), ptrdiff_t(rowBytes),
++          srcReadRect.x, srcReadRect.y, varied.data(), ptrdiff_t(rowBytes),
 +          srcReadRect.width, srcReadRect.height, layout, true);
-+      KeepPutPixels(src, srcStride, noisy.data(), ptrdiff_t(rowBytes),
-+                    srcReadRect);
-+      src = noisy.data();
++      KeepExactPixels(src, srcStride, varied.data(), ptrdiff_t(rowBytes),
++                      srcReadRect);
++      src = varied.data();
 +      srcStride = uint32_t(rowBytes);
 +    }
 +
      uint8_t* dst = data + dstWriteRect.y * (aWidth * 4) + dstWriteRect.x * 4;
  
      if (mOpaque) {
-@@ -6993,6 +7061,7 @@
+@@ -7098,6 +7310,7 @@ void CanvasRenderingContext2D::PutImageData_explicit(
      mTarget->CopySurface(sourceSurface, dirtyRect - dirtyRect.TopLeft(),
                           dirtyRect.TopLeft());
    }
-+  mPutRegion.OrWith(dirtyRect);
++  mExactRegion.OrWith(dirtyRect);
  
    Redraw(
        gfx::Rect(dirtyRect.x, dirtyRect.y, dirtyRect.width, dirtyRect.height));
@@ -476,52 +649,118 @@ diff --git a/dom/canvas/CanvasRenderingContext2D.h b/dom/canvas/CanvasRenderingC
  
  class gfxFontGroup;
  class nsGlobalWindowInner;
-@@ -922,6 +923,23 @@
+@@ -520,6 +521,10 @@ class CanvasRenderingContext2D : public nsICanvasRenderingContextInternal,
+     return GetOptimizedSnapshot(nullptr, aOutAlphaType);
+   }
+ 
++  bool HasReadbackVariation() const override;
++  already_AddRefed<mozilla::gfx::SourceSurface> AsReadBack(
++      mozilla::gfx::SourceSurface* aSnapshot, gfxAlphaType aAlphaType) override;
++
+   virtual void SetOpaqueValueFromOpaqueAttr(bool aOpaqueAttrValue) override;
+   bool GetIsOpaque() override { return mOpaque; }
+   void ResetBitmap(bool aFreeBuffer);
+@@ -920,6 +925,26 @@ class CanvasRenderingContext2D : public nsICanvasRenderingContextInternal,
    bool mIsContextLost = false;
    // Whether or not we can restore the context after restoration.
    bool mAllowContextRestore = true;
-+  // Whether text, a path or an image has been drawn since the bitmap was last
-+  // reset. Solid pixel-aligned rectangles and putImageData come out the same
-+  // on every machine, so a canvas holding only those reads back as drawn
-+  // (AliasModeReadbackNoise.h).
++  // Whether content was rasterized here since the bitmap was last reset: text,
++  // a path, a shape's anti-aliased edge, a vector image, or a canvas that
++  // holds such content (AliasModeReadbackNoise.h). A canvas holding only data
++  // the page wrote or decoded and fills of whole pixels reads back as drawn,
++  // as on every machine.
 +  bool mRasterized = false;
-+  // The pixels putImageData wrote since the last drawing. They read back as
-+  // written, as stock does, until text, a path or an image is drawn again.
-+  gfx::IntRegion mPutRegion;
-+  void MarkRasterized() {
-+    mRasterized = true;
-+    mPutRegion.SetEmpty();
-+  }
-+  // Copies the pixels of mPutRegion inside aRect of the canvas from aDrawn to
-+  // aNoisy, both of which start at aRect's top-left pixel.
-+  void KeepPutPixels(const uint8_t* aDrawn, ptrdiff_t aDrawnStride,
-+                     uint8_t* aNoisy, ptrdiff_t aNoisyStride,
-+                     const gfx::IntRect& aRect) const;
++  // The pixels whose content every machine computes alike: putImageData,
++  // decoded images, and colour, gradient and pattern fills of whole pixels.
++  // They read back as written until something is rasterized over them.
++  gfx::IntRegion mExactRegion;
++  // Marks content rasterized within aDeviceBounds, or anywhere when they are
++  // unknown or a shadow or filter reaches past them.
++  void MarkRasterized(const Maybe<gfx::Rect>& aDeviceBounds = Nothing());
++  // Adds the whole pixels of aDeviceRect to mExactRegion.
++  void KeepExact(const gfx::Rect& aDeviceRect);
++  // Copies the pixels of mExactRegion inside aRect of the canvas from aDrawn
++  // to aVaried, both of which start at aRect's top-left pixel.
++  void KeepExactPixels(const uint8_t* aDrawn, ptrdiff_t aDrawnStride,
++                       uint8_t* aVaried, ptrdiff_t aVariedStride,
++                       const gfx::IntRect& aRect) const;
    // Which context properties apply to an SVG when calling drawImage.
    CanvasContextProperties mContextProperties = CanvasContextProperties::None;
  
-diff --git a/dom/canvas/ImageBitmapRenderingContext.cpp b/dom/canvas/ImageBitmapRenderingContext.cpp
---- a/dom/canvas/ImageBitmapRenderingContext.cpp
-+++ b/dom/canvas/ImageBitmapRenderingContext.cpp
-@@ -4,6 +4,8 @@
+diff --git a/dom/canvas/ImageBitmap.cpp b/dom/canvas/ImageBitmap.cpp
+--- a/dom/canvas/ImageBitmap.cpp
++++ b/dom/canvas/ImageBitmap.cpp
+@@ -601,6 +601,21 @@ class CreateImageFromRawDataInMainThreadSyncTask final
+   const ImageBitmapOptions mOptions;
+ };
  
- #include "ImageBitmapRenderingContext.h"
- 
-+#include "AliasModeReadbackNoise.h"
++// A canvas's pixels as a page reads them back (AliasModeReadbackNoise.h), so
++// an ImageBitmap of a canvas holds what getImageData returns there.
++static already_AddRefed<SourceSurface> AsReadBack(
++    nsICanvasRenderingContextInternal* aContext, SourceSurface* aSurface,
++    gfxAlphaType aAlphaType, ErrorResult& aRv) {
++  if (!aContext) {
++    return do_AddRef(aSurface);
++  }
++  RefPtr<SourceSurface> surface = aContext->AsReadBack(aSurface, aAlphaType);
++  if (!surface) {
++    aRv.ThrowInvalidStateError("Passed-in canvas could not be read");
++  }
++  return surface.forget();
++}
 +
- #include "ImageContainer.h"
- #include "gfx2DGlue.h"
- #include "gfxPlatform.h"
-@@ -199,6 +201,9 @@
-         PrincipalOrNull(), ret.get(), data->GetSize().width,
-         data->GetSize().height,
-         data->GetSize().width * data->GetSize().height * 4);
-+    readback_noise::Apply(ret.get(), data->GetSize().width * 4,
-+                          data->GetSize().width, data->GetSize().height,
-+                          readback_noise::kBGRA, true);
-     if (aExtractionBehavior == CanvasUtils::ImageExtraction::Randomize) {
-       nsRFPService::RandomizePixels(
-           GetCookieJarSettings(), PrincipalOrNull(), ret.get(),
+ /*
+  * A wrapper to the nsLayoutUtils::SurfaceFromElement() function followed by the
+  * security checking.
+@@ -1020,6 +1035,12 @@ already_AddRefed<ImageBitmap> ImageBitmap::CreateFromOffscreenCanvas(
+     return nullptr;
+   }
+ 
++  surface = AsReadBack(aOffscreenCanvas.GetContext(), surface, res.mAlphaType,
++                       aRv);
++  if (aRv.Failed()) {
++    return nullptr;
++  }
++
+   RefPtr<layers::Image> data = CreateImageFromSurface(surface);
+ 
+   RefPtr<ImageBitmap> ret = new ImageBitmap(aGlobal, data, true, writeOnly);
+@@ -1276,6 +1297,12 @@ already_AddRefed<ImageBitmap> ImageBitmap::CreateInternal(
+     return nullptr;
+   }
+ 
++  surface =
++      AsReadBack(aCanvasEl.GetCurrentContext(), surface, alphaType, aRv);
++  if (aRv.Failed()) {
++    return nullptr;
++  }
++
+   if (!writeOnly) {
+     writeOnly = aCanvasEl.IsWriteOnly();
+   }
+@@ -1333,6 +1360,10 @@ already_AddRefed<ImageBitmap> ImageBitmap::CreateInternal(
+   }
+ 
+   gfxAlphaType alphaType = res.mAlphaType;
++  surface = AsReadBack(aOffscreenCanvas.GetContext(), surface, alphaType, aRv);
++  if (aRv.Failed()) {
++    return nullptr;
++  }
+   bool writeOnly = res.mIsWriteOnly;
+ 
+   // If the OffscreenCanvas's rendering context is WebGL/WebGPU, then the
+@@ -1448,6 +1479,11 @@ already_AddRefed<ImageBitmap> ImageBitmap::CreateInternal(
+     return nullptr;
+   }
+ 
++  surface = AsReadBack(&aCanvasCtx, surface, gfxAlphaType::Premult, aRv);
++  if (aRv.Failed()) {
++    return nullptr;
++  }
++
+   const IntSize surfaceSize = surface->GetSize();
+   if (surfaceSize.width == 0 || surfaceSize.height == 0) {
+     aRv.ThrowInvalidStateError("Passed-in canvas has width 0 or height 0");
 diff --git a/dom/canvas/OffscreenCanvasDisplayHelper.cpp b/dom/canvas/OffscreenCanvasDisplayHelper.cpp
 --- a/dom/canvas/OffscreenCanvasDisplayHelper.cpp
 +++ b/dom/canvas/OffscreenCanvasDisplayHelper.cpp
@@ -534,45 +773,133 @@ diff --git a/dom/canvas/OffscreenCanvasDisplayHelper.cpp b/dom/canvas/OffscreenC
  #include "mozilla/SVGObserverUtils.h"
  #include "mozilla/StaticPrefs_gfx.h"
  #include "mozilla/dom/Document.h"
-@@ -599,6 +601,9 @@
-                                      aSize.height,
-                                      aSize.width * aSize.height * 4);
+@@ -547,10 +549,12 @@ OffscreenCanvasDisplayHelper::GetSurfaceSnapshot() {
+       // Now that we are on the correct thread, we can extract the snapshot. If
+       // it is a Skia surface, perform a copy to threading issues.
+       RefPtr<gfx::SourceSurface> surface;
++      bool varied = false;
+       if (canvas) {
+         if (auto* context = canvas->GetContext()) {
+           surface =
+               context->GetFrontBufferSnapshot(/* requireAlphaPremult */ false);
++          varied = context->HasReadbackVariation();
+           if (surface && surface->GetType() == gfx::SurfaceType::SKIA) {
+             surface = gfx::Factory::CopyDataSourceSurface(
+                 static_cast<gfx::DataSourceSurface*>(surface.get()));
+@@ -560,12 +564,14 @@ OffscreenCanvasDisplayHelper::GetSurfaceSnapshot() {
  
-+  readback_noise::Apply(aData, aSize.width * 4, aSize.width, aSize.height,
-+                        readback_noise::kBGRA, true);
-+
-   if (aExtractionBehavior == CanvasUtils::ImageExtraction::Randomize) {
-     nsRFPService::RandomizePixels(
-         cookieJarSettings, principal, aData, aSize.width, aSize.height,
-@@ -606,6 +611,11 @@
+       MonitorAutoLock lock(mMonitor);
+       mSurface = std::move(surface);
++      mVaried = varied;
+       mComplete = true;
+       lock.NotifyAll();
+       return true;
+     }
+ 
+-    already_AddRefed<gfx::SourceSurface> Wait(int32_t aTimeoutMs) {
++    already_AddRefed<gfx::SourceSurface> Wait(int32_t aTimeoutMs,
++                                              bool* aVaried) {
+       MonitorAutoLock lock(mMonitor);
+ 
+       TimeDuration timeout = TimeDuration::FromMilliseconds(aTimeoutMs);
+@@ -575,6 +581,7 @@ OffscreenCanvasDisplayHelper::GetSurfaceSnapshot() {
+         }
+       }
+ 
++      *aVaried = mVaried;
+       return mSurface.forget();
+     }
+ 
+@@ -582,6 +589,7 @@ OffscreenCanvasDisplayHelper::GetSurfaceSnapshot() {
+     Monitor mMonitor;
+     RefPtr<OffscreenCanvasDisplayHelper> mDisplayHelper;
+     RefPtr<gfx::SourceSurface> mSurface MOZ_GUARDED_BY(mMonitor);
++    bool mVaried MOZ_GUARDED_BY(mMonitor) = false;
+     bool mComplete MOZ_GUARDED_BY(mMonitor) = false;
+   };
+ 
+@@ -590,6 +598,7 @@ OffscreenCanvasDisplayHelper::GetSurfaceSnapshot() {
+   gl::OriginPos originPos;
+   HTMLCanvasElement* canvasElement;
+   RefPtr<gfx::SourceSurface> surface;
++  bool varied = false;
+   RefPtr<SnapshotWorkerRunnable> workerRunnable;
+ 
+   {
+@@ -615,7 +624,7 @@ OffscreenCanvasDisplayHelper::GetSurfaceSnapshot() {
+     // We transferred to a DOM worker, so we need to do the readback on the
+     // owning thread and wait for the result.
+     surface = workerRunnable->Wait(
+-        StaticPrefs::gfx_offscreencanvas_snapshot_timeout_ms());
++        StaticPrefs::gfx_offscreencanvas_snapshot_timeout_ms(), &varied);
+   } else if (canvasElement) {
+     // If we have a context, it is owned by the main thread.
+     const auto* offscreenCanvas = canvasElement->GetOffscreenCanvas();
+@@ -623,10 +632,38 @@ OffscreenCanvasDisplayHelper::GetSurfaceSnapshot() {
+             offscreenCanvas->GetContext()) {
+       surface =
+           context->GetFrontBufferSnapshot(/* requireAlphaPremult */ false);
++      varied = context->HasReadbackVariation();
+     }
    }
+ 
+-  return TransformSurface(surface, hasAlpha, isAlphaPremult, originPos);
++  RefPtr<gfx::SourceSurface> transformed =
++      TransformSurface(surface, hasAlpha, isAlphaPremult, originPos);
++  if (!varied || !transformed) {
++    return transformed.forget();
++  }
++
++  // The canvas as its context reads it back (AliasModeReadbackNoise.h).
++  RefPtr<gfx::DataSourceSurface> data = transformed->GetDataSurface();
++  if (!data) {
++    return nullptr;
++  }
++  RefPtr<gfx::DataSourceSurface> copy =
++      gfx::CreateDataSourceSurfaceByCloning(data);
++  if (!copy) {
++    return nullptr;
++  }
++  gfx::DataSourceSurface::ScopedMap map(copy,
++                                        gfx::DataSourceSurface::READ_WRITE);
++  if (!map.IsMapped()) {
++    return nullptr;
++  }
++  readback_noise::Apply(map.GetData(), map.GetStride(), copy->GetSize().width,
++                        copy->GetSize().height,
++                        copy->GetFormat() == gfx::SurfaceFormat::B8G8R8X8
++                            ? readback_noise::kBGRX
++                            : readback_noise::kBGRA,
++                        true);
++  return copy.forget();
  }
  
-+/* static */
-+bool OffscreenCanvasDisplayHelper::PerturbsReadback() {
-+  return readback_noise::Seed() != 0;
-+}
-+
- UniquePtr<uint8_t[]> OffscreenCanvasDisplayHelper::GetImageBuffer(
-     CanvasUtils::ImageExtraction aExtractionBehavior, int32_t* aOutFormat,
-     gfx::IntSize* aOutImageSize) {
-diff --git a/dom/canvas/OffscreenCanvasDisplayHelper.h b/dom/canvas/OffscreenCanvasDisplayHelper.h
---- a/dom/canvas/OffscreenCanvasDisplayHelper.h
-+++ b/dom/canvas/OffscreenCanvasDisplayHelper.h
-@@ -78,6 +78,9 @@
-       gfx::IntSize* aOutImageSize);
-   void MaybeRandomizePixels(CanvasUtils::ImageExtraction aExtractionBehavior,
-                             uint8_t* aData, gfx::IntSize aSize);
-+  // Whether MaybeRandomizePixels changes pixels even without randomization
-+  // (AliasModeReadbackNoise.h), so encoding must go through it.
-+  static bool PerturbsReadback();
+ already_AddRefed<layers::Image> OffscreenCanvasDisplayHelper::GetAsImage() {
+diff --git a/dom/canvas/nsICanvasRenderingContextInternal.h b/dom/canvas/nsICanvasRenderingContextInternal.h
+--- a/dom/canvas/nsICanvasRenderingContextInternal.h
++++ b/dom/canvas/nsICanvasRenderingContextInternal.h
+@@ -139,6 +139,17 @@ class nsICanvasRenderingContextInternal : public nsISupports,
+   virtual already_AddRefed<mozilla::gfx::SourceSurface> GetOptimizedSnapshot(
+       mozilla::gfx::DrawTarget* aTarget, gfxAlphaType* out_alphaType = nullptr);
  
-  private:
-   ~OffscreenCanvasDisplayHelper();
++  // Whether this context's pixels read back with the profile's variation of
++  // rasterized content (AliasModeReadbackNoise.h).
++  virtual bool HasReadbackVariation() const { return false; }
++
++  // A snapshot of this context as a page reads it back, for an ImageBitmap of
++  // the canvas, or nullptr if it cannot be read.
++  virtual already_AddRefed<mozilla::gfx::SourceSurface> AsReadBack(
++      mozilla::gfx::SourceSurface* aSnapshot, gfxAlphaType aAlphaType) {
++    return do_AddRef(aSnapshot);
++  }
++
+   virtual mozilla::ipc::IProtocol* SupportsSnapshotExternalCanvas() const {
+     return nullptr;
+   }
 diff --git a/toolkit/components/resistfingerprinting/nsRFPService.cpp b/toolkit/components/resistfingerprinting/nsRFPService.cpp
 --- a/toolkit/components/resistfingerprinting/nsRFPService.cpp
 +++ b/toolkit/components/resistfingerprinting/nsRFPService.cpp
-@@ -344,6 +344,17 @@ bool nsRFPService::IsRFPEnabledFor(
+@@ -343,6 +343,17 @@ bool nsRFPService::IsRFPEnabledFor(
      return false;
    }
  
