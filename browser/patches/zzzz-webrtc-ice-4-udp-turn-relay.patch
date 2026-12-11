@@ -1,0 +1,618 @@
+AliasMode: behind a proxy that relays no UDP, a TURN server given over UDP
+gives the relay candidate stock Firefox gets from it. Stock reaches the server
+over UDP; behind such a proxy nothing leaves over UDP, so the page had the
+srflx of the ICE agent behind the proxy (zzz-webrtc-ice-fallback.patch) and
+no relay at all. The real agent now asks the server over TCP through the
+proxy, as it asks one given over TCP, and shows the allocation as stock shows
+one made over UDP: in the relay over UDP's place among the candidates (its
+foundation), ranked as a relay over UDP (its priority), and with
+relayProtocol "udp" in getStats(). An error names the server as the page gave
+it. The relay is a real allocation on the server, the one a TURN server given
+over TCP makes. The srflx the ICE agent behind the proxy shows for such a
+server comes with the relay, as stock gets both from one Allocate.
+Needs zzzz-webrtc-ice-1-udp-servers.patch (NR_ICE_CTX_FLAGS_NO_UDP_SERVERS).
+
+diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp
+index b7fea17917..f4a1d6a4b9 100644
+--- a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp
++++ b/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp
+@@ -3418,9 +3418,9 @@ void PeerConnectionImpl::CandidateReady(const std::string& candidate_,
+   STAMP_TIMECARD(mTimeCard, "Ice Candidate gathered");
+   PC_AUTO_ENTER_API_CALL_VOID_RETURN(false);
+ 
+-  // AliasMode: with a TURN server over TCP or TLS the real agent gathers for
+-  // its relay candidate, and the host candidates are the ICE agent behind the
+-  // proxy's (FakeIceGather), as on every connection of the context.
++  // AliasMode: with a TURN server the real agent gathers for its relay
++  // candidate, and the host candidates are the ICE agent behind the proxy's
++  // (FakeIceGather), as on every connection of the context.
+   if (mFakeIceOverlay && !mFakeIceDriving &&
+       candidate_.find(" typ host") != std::string::npos) {
+     return;
+@@ -4126,10 +4126,11 @@ bool PeerConnectionImpl::UsesFakeIce() const {
+       dom::RoverfoxStorageManager::UserContextId(mWindow.get()));
+ }
+ 
+-// A TURN server over TCP or TLS is reached through the proxy (CONNECT), so the
+-// real agent gathers its relay candidate, which a call needs, and the ICE
+-// agent behind the proxy gives the rest (FakeIceGather).
+-bool PeerConnectionImpl::HasTurnOverTcp() const {
++// A TURN server is reached through the proxy (CONNECT), also one given over
++// UDP (nICEr asks it over TCP, nr_ice_candidate_relays_for_udp), so the real
++// agent gathers its relay candidate, which a call needs, and the ICE agent
++// behind the proxy gives the rest (FakeIceGather).
++bool PeerConnectionImpl::HasTurnServer() const {
+   for (const auto& server : mJsConfiguration.mIceServers) {
+     for (const auto& url : server.mUrls) {
+       auto parsed =
+@@ -4138,9 +4139,7 @@ bool PeerConnectionImpl::HasTurnOverTcp() const {
+         parsed.unwrapErr().SuppressException();
+         continue;
+       }
+-      const auto& uri = parsed.inspect();
+-      if (uri.IsTurn() &&
+-          (uri.IsTls() || uri.mTransport == IceServerParser::IceTransport::Tcp)) {
++      if (parsed.inspect().IsTurn()) {
+         return true;
+       }
+     }
+@@ -4404,8 +4403,8 @@ void PeerConnectionImpl::FakeIceGather(size_t aFrom) {
+                                 port, priority,
+                                 NS_ConvertASCIItoUTF16(srflxFoundation.c_str()),
+                                 false, ufrag16, transport.mId, c, t};
+-      later(t, srflx->mAtMs, [self, line = line.str(), stat, publicIp, port, t, c,
+-                              overlay]() {
++      auto emit = [self, line = line.str(), stat, publicIp, port, t, c,
++                   overlay]() {
+         auto& transport = self->mFakeIceTransports[t];
+         if (!overlay) {
+           // The srflx becomes the component's default candidate, as in
+@@ -4430,7 +4429,15 @@ void PeerConnectionImpl::FakeIceGather(size_t aFrom) {
+         });
+         stats.insert(host == stats.end() ? stats.end() : host + 1, stat);
+         self->EmitFakeCandidate(line, transport.mId, transport.mUfrag);
+-      });
++      };
++      // A TURN server's srflx comes from the Allocate that gives its relay,
++      // so stock shows the two in one millisecond: here it waits for the real
++      // agent's relay (FlushHeldFakeSrflx).
++      if (overlay && server.mTurn) {
++        transport.mHeldSrflx[c - 1] = std::move(emit);
++      } else {
++        later(t, srflx->mAtMs, std::move(emit));
++      }
+     }
+     // A transport with nothing to wait for ends before the next one
+     // gathers, as in nICEr.
+@@ -4442,6 +4449,21 @@ void PeerConnectionImpl::FakeIceGather(size_t aFrom) {
+   }
+ }
+ 
++// Shows the srflx a TURN server gave a component (0: every component) with
++// the real agent's first relay, or before its end-of-candidates when it got
++// none.
++void PeerConnectionImpl::FlushHeldFakeSrflx(FakeIceTransport& aTransport,
++                                            uint32_t aComponent) {
++  for (uint32_t c = 1; c <= 2; ++c) {
++    if ((aComponent && c != aComponent) || !aTransport.mHeldSrflx[c - 1]) {
++      continue;
++    }
++    std::function<void()> held = std::move(aTransport.mHeldSrflx[c - 1]);
++    aTransport.mHeldSrflx[c - 1] = nullptr;
++    held();
++  }
++}
++
+ void PeerConnectionImpl::EndFakeIceOverlay(size_t aTransport) {
+   auto& transport = mFakeIceTransports[aTransport];
+   transport.mDone = true;
+@@ -4858,12 +4880,29 @@ void PeerConnectionImpl::OnCandidateFound(const std::string& aTransportId,
+   RefPtr<PeerConnectionImpl> kungFuDeathGrip(this);
+ 
+   // AliasMode: a transport's end-of-candidates comes after what the ICE agent
+-  // behind the proxy gives it (EndFakeIceOverlay).
+-  if (mFakeIceOverlay && aCandidateInfo.mCandidate.empty()) {
+-    if (FakeIceTransport* transport = FindFakeIceTransport(aTransportId);
+-        transport && !transport->mDone) {
+-      transport->mDeferredEnd = Some(aCandidateInfo);
+-      return;
++  // behind the proxy gives it (EndFakeIceOverlay), and a relay with the srflx
++  // its TURN server gave (FlushHeldFakeSrflx).
++  if (mFakeIceOverlay) {
++    if (FakeIceTransport* transport = FindFakeIceTransport(aTransportId)) {
++      const std::string& line = aCandidateInfo.mCandidate;
++      if (line.empty()) {
++        if (!transport->mDone) {
++          transport->mDeferredEnd = Some(aCandidateInfo);
++          return;
++        }
++        FlushHeldFakeSrflx(*transport, 0);
++      } else if (line.find(" typ relay") != std::string::npos) {
++        // "candidate:<foundation> <component> ..."
++        const size_t at = line.find(' ');
++        const uint32_t component =
++            at == std::string::npos
++                ? 0
++                : static_cast<uint32_t>(
++                      std::strtoul(line.c_str() + at + 1, nullptr, 10));
++        if (component) {
++          FlushHeldFakeSrflx(*transport, component);
++        }
++      }
+     }
+   }
+ 
+@@ -5342,8 +5381,8 @@ RefPtr<dom::RTCStatsReportPromise> PeerConnectionImpl::GetStats(
+   for (const auto& transportId : transportIds) {
+     RefPtr<dom::RTCStatsPromise> iceStats =
+         mTransportHandler->GetIceStats(transportId, now);
+-    // AliasMode: with a TURN server over TCP or TLS the host candidates are
+-    // the ICE agent behind the proxy's, as in the page's events.
++    // AliasMode: with a TURN server the host candidates are the ICE agent
++    // behind the proxy's, as in the page's events.
+     if (mFakeIceOverlay) {
+       RefPtr<dom::RTCStatsPromise> withoutHost = iceStats->Then(
+           GetMainThreadSerialEventTarget(), __func__,
+@@ -6204,8 +6243,8 @@ void PeerConnectionImpl::EnsureIceGathering(bool aDefaultRouteOnly,
+ 
+   // AliasMode: behind a proxy without UDP (an HTTP proxy) the real agent does
+   // not gather: the page sees the ICE agent behind the proxy instead. With a
+-  // TURN server over TCP or TLS the real agent gathers as well, for its relay
+-  // candidate, and the ICE agent behind the proxy gives the rest.
++  // TURN server the real agent gathers as well, for its relay candidate, and
++  // the ICE agent behind the proxy gives the rest.
+   if (mFakeIce || mFakeIceOverlay || UsesFakeIce()) {
+     // Every transport of the offer gathers, with each of its components, once
+     // per set of credentials: a renegotiation gathers the transports it adds,
+@@ -6266,7 +6305,7 @@ void PeerConnectionImpl::EnsureIceGathering(bool aDefaultRouteOnly,
+     });
+     if (mFakeIceTransports.size() > gathered) {
+       if (!mFakeIce && !mFakeIceOverlay) {
+-        mFakeIceOverlay = HasTurnOverTcp();
++        mFakeIceOverlay = HasTurnServer();
+         mFakeIce = !mFakeIceOverlay;
+       }
+       GetMainThreadSerialEventTarget()->Dispatch(NS_NewRunnableFunction(
+diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.h b/dom/media/webrtc/jsapi/PeerConnectionImpl.h
+index 1a644cc8fb..40a72fb7fa 100644
+--- a/dom/media/webrtc/jsapi/PeerConnectionImpl.h
++++ b/dom/media/webrtc/jsapi/PeerConnectionImpl.h
+@@ -5,6 +5,7 @@
+ #ifndef PEER_CONNECTION_IMPL_H_
+ #define PEER_CONNECTION_IMPL_H_
+ 
++#include <functional>
+ #include <map>
+ #include <set>
+ #include <string>
+@@ -644,7 +645,7 @@ class PeerConnectionImpl final
+   // AliasMode: the ICE agent a page sees behind a proxy without UDP; see
+   // "the ICE agent behind a proxy without UDP" in PeerConnectionImpl.cpp.
+   bool UsesFakeIce() const;
+-  bool HasTurnOverTcp() const;
++  bool HasTurnServer() const;
+   void StartFakeIce(size_t aFrom);
+   void FakeIceGather(size_t aFrom);
+   void StartFakeIceChecks();
+@@ -660,6 +661,7 @@ class PeerConnectionImpl final
+                          const std::string& aUfrag);
+   void EndFakeIceOverlay(size_t aTransport);
+   struct FakeIceTransport;
++  void FlushHeldFakeSrflx(FakeIceTransport& aTransport, uint32_t aComponent);
+   FakeIceTransport* FindFakeIceTransport(const std::string& aTransportId);
+   void RetireFakeIceTransport(FakeIceTransport& aTransport);
+   UniquePtr<dom::RTCStatsCollection> FakeIceCandidateStats(
+@@ -775,9 +777,9 @@ class PeerConnectionImpl final
+   // real one's gather; then only its own state changes reach the page.
+   bool mFakeIce = false;
+   bool mFakeIceDriving = false;
+-  // With a TURN server over TCP or TLS: the real agent gathers for its relay
+-  // candidate, and the ICE agent behind the proxy gives the rest; the real
+-  // agent's end of gathering waits for it.
++  // With a TURN server: the real agent gathers for its relay candidate, and
++  // the ICE agent behind the proxy gives the rest; the real agent's end of
++  // gathering waits for it.
+   bool mFakeIceOverlay = false;
+   // The transports it gathers for, in nICEr's order.
+   struct FakeIceTransport {
+@@ -798,6 +800,9 @@ class PeerConnectionImpl final
+     size_t mReplaces = 0;
+     // The answer that takes its credentials into use is in.
+     bool mAnswered = false;
++    // In the overlay, by component: the srflx a TURN server gave, shown with
++    // the real agent's relay (FlushHeldFakeSrflx).
++    std::function<void()> mHeldSrflx[2];
+   };
+   std::vector<FakeIceTransport> mFakeIceTransports;
+   // Its host candidates' mDNS name, the same for every gather.
+diff --git a/dom/media/webrtc/transport/nricectx.cpp b/dom/media/webrtc/transport/nricectx.cpp
+index e43fbe20ea..c91a6e21b9 100644
+--- a/dom/media/webrtc/transport/nricectx.cpp
++++ b/dom/media/webrtc/transport/nricectx.cpp
+@@ -521,7 +521,10 @@ int NrIceCtx::candidate_error(void* obj, nr_ice_media_stream* stream,
+ 
+   char* url = nullptr;
+   int is_turn = (candidate->type == RELAYED);
+-  if (nr_ice_stun_server_get_url(candidate->stun_server, is_turn, &url)) {
++  // AliasMode: a relay over TCP that stands for one over UDP names the
++  // server the page gave.
++  if (nr_ice_stun_server_get_url(nr_ice_candidate_configured_server(candidate),
++                                 is_turn, &url)) {
+     return 0;
+   }
+ 
+diff --git a/dom/media/webrtc/transport/nricemediastream.cpp b/dom/media/webrtc/transport/nricemediastream.cpp
+index 61bef716f0..c41c4fd475 100644
+--- a/dom/media/webrtc/transport/nricemediastream.cpp
++++ b/dom/media/webrtc/transport/nricemediastream.cpp
+@@ -115,6 +115,11 @@ static bool ToNrIceCandidate(const nr_ice_candidate& candc,
+     out->is_proxied = addr.is_proxied;
+ 
+     if (!ToNrIceAddr(addr, &out->local_addr)) return false;
++    // AliasMode: a relay over TCP that stands for one over UDP reaches its
++    // TURN server over UDP, as far as a page sees (relayProtocol).
++    if (nr_ice_candidate_relays_for_udp(cand)) {
++      out->local_addr.transport = kNrIceTransportUdp;
++    }
+   }
+ 
+   NrIceCandidate::Type type;
+diff --git a/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_candidate.cpp b/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_candidate.cpp
+index 1c7f3455d2..ccda2b48a3 100644
+--- a/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_candidate.cpp
++++ b/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_candidate.cpp
+@@ -107,8 +107,11 @@ static const char *nr_tcp_type_name(nr_socket_tcp_type tcp_type) {
+ static int nr_ice_candidate_format_stun_label(char *label, size_t size, nr_ice_candidate *cand)
+   {
+   *label = 0;
++  /* AliasMode: a relay over TCP that stands for one over UDP names the server
++     the page gave, so its codeword (the stats id) is not that of a relay
++     through the same server given over TCP. */
+   snprintf(label, size, "%s(%s|%s)", nr_ctype_name(cand->type),
+-           cand->base.as_string, cand->stun_server->addr.as_string);
++           cand->base.as_string, nr_ice_candidate_configured_server(cand)->addr.as_string);
+ 
+   return (0);
+   }
+@@ -384,6 +387,30 @@ void nr_ice_candidate_stop_gathering(nr_ice_candidate *cand)
+     }
+   }
+ 
++static int nr_ice_candidate_over_tcp_index(const nr_ice_candidate *cand)
++  {
++    const nr_ice_media_stream *stream = cand->stream;
++
++    if (cand->type != RELAYED || !stream || !stream->turn_servers_over_tcp)
++      return -1;
++    for (int i = 0; i < stream->turn_server_ct; i++) {
++      if (cand->stun_server == &stream->turn_servers_over_tcp[i].turn_server)
++        return i;
++    }
++    return -1;
++  }
++
++int nr_ice_candidate_relays_for_udp(const nr_ice_candidate *cand)
++  {
++    return nr_ice_candidate_over_tcp_index(cand) >= 0;
++  }
++
++const nr_ice_stun_server *nr_ice_candidate_configured_server(const nr_ice_candidate *cand)
++  {
++    const int i = nr_ice_candidate_over_tcp_index(cand);
++    return i >= 0 ? &cand->stream->turn_servers[i].turn_server : cand->stun_server;
++  }
++
+ /* This algorithm is not super-fast, but I don't think we need a hash
+    table just yet and it produces a small foundation string */
+ static int nr_ice_get_foundation(nr_ice_ctx *ctx,nr_ice_candidate *cand)
+@@ -393,16 +420,29 @@ static int nr_ice_get_foundation(nr_ice_ctx *ctx,nr_ice_candidate *cand)
+     char fnd[20];
+     int _status;
+ 
++    /* AliasMode: a relay over TCP that stands for one over UDP gets the
++       foundation the relay over UDP would get. */
++    nr_transport_addr base;
++    nr_transport_addr server = {};
++    if ((_status=nr_transport_addr_copy(&base, &cand->base)))
++      return(_status);
++    if (cand->type == SERVER_REFLEXIVE || cand->type == RELAYED) {
++      if ((_status=nr_transport_addr_copy(&server, &nr_ice_candidate_configured_server(cand)->addr)))
++        return(_status);
++    }
++    if (nr_ice_candidate_relays_for_udp(cand))
++      base.protocol = IPPROTO_UDP;
++
+     foundation=STAILQ_FIRST(&ctx->foundations);
+     while(foundation){
+-      if(nr_transport_addr_cmp(&cand->base,&foundation->addr,NR_TRANSPORT_ADDR_CMP_MODE_ADDR))
++      if(nr_transport_addr_cmp(&base,&foundation->addr,NR_TRANSPORT_ADDR_CMP_MODE_ADDR))
+         goto next;
+       // cast necessary because there is no guarantee that enum is signed.
+       // foundation->type should probably match nr_ice_candidate_type
+       if((int)cand->type != foundation->type)
+         goto next;
+       if(cand->type == SERVER_REFLEXIVE || cand->type == RELAYED) {
+-        if(nr_transport_addr_cmp(&cand->stun_server->addr, &foundation->stun_server_addr, NR_TRANSPORT_ADDR_CMP_MODE_ADDR))
++        if(nr_transport_addr_cmp(&server, &foundation->stun_server_addr, NR_TRANSPORT_ADDR_CMP_MODE_ADDR))
+           goto next;
+       }
+ 
+@@ -418,10 +458,10 @@ static int nr_ice_get_foundation(nr_ice_ctx *ctx,nr_ice_candidate *cand)
+ 
+     if(!(foundation=R_NEW(nr_ice_foundation)))
+       ABORT(R_NO_MEMORY);
+-    nr_transport_addr_copy(&foundation->addr,&cand->base);
++    nr_transport_addr_copy(&foundation->addr,&base);
+     foundation->type=cand->type;
+     if(cand->type == SERVER_REFLEXIVE || cand->type == RELAYED) {
+-      nr_transport_addr_copy(&foundation->stun_server_addr, &cand->stun_server->addr);
++      nr_transport_addr_copy(&foundation->stun_server_addr, &server);
+     }
+     STAILQ_INSERT_TAIL(&ctx->foundations,foundation,entry);
+ 
+@@ -460,7 +500,8 @@ int nr_ice_candidate_compute_priority(nr_ice_candidate *cand)
+         stun_priority=0;
+         break;
+       case RELAYED:
+-        if(cand->local_protocol == IPPROTO_UDP) {
++        /* AliasMode: a relay that stands for one over UDP ranks as one. */
++        if(cand->local_protocol == IPPROTO_UDP || nr_ice_candidate_relays_for_udp(cand)) {
+           if(r=NR_reg_get_uchar(NR_ICE_REG_PREF_TYPE_RELAYED,&type_preference))
+             ABORT(r);
+         } else if(cand->local_protocol == IPPROTO_TCP) {
+diff --git a/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_candidate.h b/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_candidate.h
+index ffbcd27795..6c3904663f 100644
+--- a/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_candidate.h
++++ b/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_candidate.h
+@@ -137,6 +137,13 @@ int nr_ice_peer_candidate_from_attribute(nr_ice_ctx *ctx,const char *attr,nr_ice
+ int nr_ice_parse_candidate_attribute(const char *attr, const char *resolved_address, struct nr_ice_candidate_parsedbits *bits);
+ int nr_ice_peer_peer_rflx_candidate_create(nr_ice_ctx *ctx, const char *label, nr_ice_component *comp,nr_transport_addr *addr, nr_ice_candidate **candp);
+ int nr_ice_candidate_compute_priority(nr_ice_candidate *cand);
++/* AliasMode: whether cand is a relay through a TURN server given over UDP and
++   reached over TCP behind a proxy that relays no UDP, which shows as a relay
++   over UDP (ice_component.cpp). */
++int nr_ice_candidate_relays_for_udp(const nr_ice_candidate *cand);
++/* The server the configuration named for cand: for such a relay, the TURN
++   server given over UDP. */
++const nr_ice_stun_server *nr_ice_candidate_configured_server(const nr_ice_candidate *cand);
+ 
+ #endif
+ 
+diff --git a/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_component.cpp b/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_component.cpp
+index 7c29cbbfcd..df47f9d76a 100644
+--- a/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_component.cpp
++++ b/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_component.cpp
+@@ -201,6 +201,72 @@ static int nr_ice_component_create_stun_server_ctx(nr_ice_component *component,
+     return(_status);
+   }
+ 
++#ifdef USE_TURN
++/* A relayed candidate from local address addr (TCP) through TURN server
++   server, reached over a TCP connection of its own. */
++static int nr_ice_component_create_turn_tcp_candidate(struct nr_ice_ctx_ *ctx, nr_ice_component *component, nr_transport_addr *addr, nr_ice_turn_server *server, char *lufrag, Data *pwd)
++  {
++    nr_socket *local_sock;
++    nr_socket *buffered_sock;
++    nr_socket *turn_sock;
++    nr_ice_socket *turn_isock;
++    nr_ice_candidate *cand=0;
++    int r,_status;
++
++    if ((r=nr_transport_addr_fmt_addr_string(addr)))
++      ABORT(r);
++
++    r_log(LOG_ICE, LOG_DEBUG,
++          "ICE-STREAM(%s): Creating socket for address %s (turn server %s)",
++          component->stream->label, addr->as_string,
++          server->turn_server.addr.as_string);
++
++    /* Create a local socket */
++    if((r=nr_socket_factory_create_socket(ctx->socket_factory,addr,&local_sock))){
++      r_log(LOG_ICE,LOG_DEBUG,"ICE-STREAM(%s): couldn't create socket for address %s",component->stream->label,addr->as_string);
++      return(0);
++    }
++
++    r_log(LOG_ICE,LOG_DEBUG,"nr_ice_component_initialize_tcp creating TURN TCP wrappers");
++
++    /* The TCP buffered socket */
++    if((r=nr_socket_buffered_stun_create(local_sock, NR_STUN_MAX_MESSAGE_SIZE, TURN_TCP_FRAMING, &buffered_sock)))
++      ABORT(r);
++
++    /* The TURN socket */
++    if(r=nr_socket_turn_create(&turn_sock))
++      ABORT(r);
++
++    /* Create an ICE socket */
++    if((r=nr_ice_socket_create(ctx, component, buffered_sock, NR_ICE_SOCKET_TYPE_STREAM_TURN, &turn_isock)))
++      ABORT(r);
++
++
++    /* Create a STUN server context for this socket */
++    if ((r=nr_ice_component_create_stun_server_ctx(component,turn_isock,addr,lufrag,pwd)))
++      ABORT(r);
++
++    /* Make sure we don't leak this. Failures might result in it being
++     * unused, but we hand off references to this in enough places below
++     * that unwinding it all becomes impractical. */
++    STAILQ_INSERT_TAIL(&component->sockets,turn_isock,entry);
++
++    /* Attach ourselves to it */
++    if(r=nr_ice_candidate_create(ctx,component,
++      turn_isock,turn_sock,RELAYED,TCP_TYPE_NONE,
++      &server->turn_server,component->component_id,&cand))
++      ABORT(r);
++    cand->u.relayed.srvflx_candidate=NULL;
++    cand->u.relayed.server=server;
++    TAILQ_INSERT_TAIL(&component->candidates,cand,entry_comp);
++    component->candidate_ct++;
++
++    _status=0;
++  abort:
++    return(_status);
++  }
++#endif /* USE_TURN */
++
+ static int nr_ice_component_initialize_udp(struct nr_ice_ctx_ *ctx,nr_ice_component *component, nr_local_addr *addrs, int addr_ct, char *lufrag, Data *pwd)
+   {
+     nr_socket *sock;
+@@ -294,6 +360,8 @@ static int nr_ice_component_initialize_udp(struct nr_ice_ctx_ *ctx,nr_ice_compon
+       for(j=0;j<component->stream->turn_server_ct;j++){
+         nr_socket *turn_sock;
+         nr_ice_candidate *srvflx_cand=0;
++        const int over_tcp = (ctx->flags & NR_ICE_CTX_FLAGS_NO_UDP_SERVERS) &&
++                             component->stream->turn_servers_over_tcp;
+ 
+         r_log(LOG_ICE,LOG_DEBUG,"ICE-STREAM(%s): Checking TURN server %s %s", component->stream->label, component->stream->turn_servers[j].turn_server.addr.fqdn, component->stream->turn_servers[j].turn_server.addr.as_string);
+ 
+@@ -315,15 +383,35 @@ static int nr_ice_component_initialize_udp(struct nr_ice_ctx_ *ctx,nr_ice_compon
+             isock,sock,SERVER_REFLEXIVE,TCP_TYPE_NONE,
+             &component->stream->turn_servers[j].turn_server,component->component_id,&cand))
+             ABORT(r);
+-          cand->state=NR_ICE_CAND_STATE_INITIALIZING; /* Don't start */
+-          cand->done_cb=nr_ice_gather_finished_cb;
+-          cand->cb_arg=cand;
++          if (!over_tcp) {
++            cand->state=NR_ICE_CAND_STATE_INITIALIZING; /* Don't start */
++            cand->done_cb=nr_ice_gather_finished_cb;
++            cand->cb_arg=cand;
++            srvflx_cand=cand;
++          }
+ 
+           TAILQ_INSERT_TAIL(&component->candidates,cand,entry_comp);
+           component->candidate_ct++;
+-          srvflx_cand=cand;
+           cand=0;
+         }
++        /* AliasMode: behind a proxy that relays no UDP the server is asked
++           over TCP through the proxy, where stock asks it over UDP. The
++           allocation takes the place of the relay over UDP and ranks as one
++           (nr_ice_candidate_relays_for_udp). Its srflx starts on its own and
++           ends as one asked over UDP: the ICE agent behind the proxy gives
++           it (PeerConnectionImpl). */
++        if (over_tcp) {
++          nr_ice_turn_server *server = &component->stream->turn_servers_over_tcp[j];
++          nr_transport_addr addr;
++
++          server->turn_server.id = component->stream->turn_servers[j].turn_server.id;
++          if ((r=nr_transport_addr_copy(&addr, &addrs[i].addr)))
++            ABORT(r);
++          addr.protocol = IPPROTO_TCP;
++          if ((r=nr_ice_component_create_turn_tcp_candidate(ctx, component, &addr, server, lufrag, pwd)))
++            ABORT(r);
++          continue;
++        }
+         /* relayed*/
+         if(r=nr_socket_turn_create(&turn_sock))
+           ABORT(r);
+@@ -527,10 +615,6 @@ static int nr_ice_component_initialize_tcp(struct nr_ice_ctx_ *ctx,nr_ice_compon
+       /* Create a new relayed candidate for each addr/TURN server pair */
+       for(j=0;j<component->stream->turn_server_ct;j++){
+         nr_transport_addr addr;
+-        nr_socket *local_sock;
+-        nr_socket *buffered_sock;
+-        nr_socket *turn_sock;
+-        nr_ice_socket *turn_isock;
+ 
+         r_log(LOG_ICE,LOG_DEBUG,"ICE-STREAM(%s): Checking TURN server %s %s", component->stream->label, component->stream->turn_servers[j].turn_server.addr.fqdn, component->stream->turn_servers[j].turn_server.addr.as_string);
+ 
+@@ -577,54 +661,9 @@ static int nr_ice_component_initialize_tcp(struct nr_ice_ctx_ *ctx,nr_ice_compon
+           addr.tls = component->stream->turn_servers[j].turn_server.addr.tls;
+         }
+ 
+-        if ((r=nr_transport_addr_fmt_addr_string(&addr)))
+-          ABORT(r);
+-
+-        r_log(LOG_ICE, LOG_DEBUG,
+-              "ICE-STREAM(%s): Creating socket for address %s (turn server %s)",
+-              component->stream->label, addr.as_string,
+-              component->stream->turn_servers[j].turn_server.addr.as_string);
+-
+-        /* Create a local socket */
+-        if((r=nr_socket_factory_create_socket(ctx->socket_factory,&addr,&local_sock))){
+-          r_log(LOG_ICE,LOG_DEBUG,"ICE-STREAM(%s): couldn't create socket for address %s",component->stream->label,addr.as_string);
+-          continue;
+-        }
+-
+-        r_log(LOG_ICE,LOG_DEBUG,"nr_ice_component_initialize_tcp creating TURN TCP wrappers");
+-
+-        /* The TCP buffered socket */
+-        if((r=nr_socket_buffered_stun_create(local_sock, NR_STUN_MAX_MESSAGE_SIZE, TURN_TCP_FRAMING, &buffered_sock)))
++        if ((r=nr_ice_component_create_turn_tcp_candidate(ctx, component, &addr,
++          &component->stream->turn_servers[j], lufrag, pwd)))
+           ABORT(r);
+-
+-        /* The TURN socket */
+-        if(r=nr_socket_turn_create(&turn_sock))
+-          ABORT(r);
+-
+-        /* Create an ICE socket */
+-        if((r=nr_ice_socket_create(ctx, component, buffered_sock, NR_ICE_SOCKET_TYPE_STREAM_TURN, &turn_isock)))
+-          ABORT(r);
+-
+-
+-        /* Create a STUN server context for this socket */
+-        if ((r=nr_ice_component_create_stun_server_ctx(component,turn_isock,&addr,lufrag,pwd)))
+-          ABORT(r);
+-
+-        /* Make sure we don't leak this. Failures might result in it being
+-         * unused, but we hand off references to this in enough places below
+-         * that unwinding it all becomes impractical. */
+-        STAILQ_INSERT_TAIL(&component->sockets,turn_isock,entry);
+-
+-        /* Attach ourselves to it */
+-        if(r=nr_ice_candidate_create(ctx,component,
+-          turn_isock,turn_sock,RELAYED,TCP_TYPE_NONE,
+-          &component->stream->turn_servers[j].turn_server,component->component_id,&cand))
+-          ABORT(r);
+-        cand->u.relayed.srvflx_candidate=NULL;
+-        cand->u.relayed.server=&component->stream->turn_servers[j];
+-        TAILQ_INSERT_TAIL(&component->candidates,cand,entry_comp);
+-        component->candidate_ct++;
+-        cand=0;
+       }
+ #endif /* USE_TURN */
+     }
+diff --git a/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_media_stream.cpp b/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_media_stream.cpp
+index 9dc9a38f69..fa4721745a 100644
+--- a/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_media_stream.cpp
++++ b/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_media_stream.cpp
+@@ -104,6 +104,16 @@ int nr_ice_media_stream_create(nr_ice_ctx *ctx,const char *label,const char *ufr
+         r_data_create(&dst->password, src->password->data, src->password->len);
+       }
+       stream->turn_server_ct = ctx->turn_server_ct_cfg;
++
++      if(!(stream->turn_servers_over_tcp=R_NEW_CNT(nr_ice_turn_server, ctx->turn_server_ct_cfg)))
++        ABORT(R_NO_MEMORY);
++      for(int i = 0; i < ctx->turn_server_ct_cfg; ++i) {
++        nr_ice_turn_server *dst = &stream->turn_servers_over_tcp[i];
++        *dst = stream->turn_servers[i];
++        dst->turn_server.addr.protocol = IPPROTO_TCP;
++        if ((r=nr_transport_addr_fmt_addr_string(&dst->turn_server.addr)))
++          ABORT(r);
++      }
+     }
+ 
+     r_log(LOG_ICE,LOG_DEBUG,"ICE-STREAM(%s): flags %d",stream->label,stream->flags);
+@@ -155,6 +165,7 @@ int nr_ice_media_stream_destroy(nr_ice_media_stream **streamp)
+         r_data_destroy(&stream->turn_servers[i].password);
+     }
+     free(stream->turn_servers);
++    free(stream->turn_servers_over_tcp);
+ 
+     if(stream->timer)
+       NR_async_timer_cancel(stream->timer);
+diff --git a/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_media_stream.h b/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_media_stream.h
+index baca6ea0c6..08d27b1026 100644
+--- a/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_media_stream.h
++++ b/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_media_stream.h
+@@ -91,6 +91,10 @@ struct nr_ice_media_stream_ {
+   int stun_server_ct;
+   nr_ice_turn_server *turn_servers;           /* The list of turn servers */
+   int turn_server_ct;
++  /* AliasMode: for each TURN server given over UDP, the same server over
++     TCP, which a proxy that relays no UDP reaches instead (ice_component.cpp).
++     Its credentials are the server's. */
++  nr_ice_turn_server *turn_servers_over_tcp;
+ 
+   nr_ice_cand_pair_head check_list;
+   nr_ice_cand_pair_head trigger_check_queue;

@@ -75,10 +75,40 @@ jobs:
           path: browser/dist/*
           compression-level: 0
 
+  macos-fonts:
+    # Apple's Hiragino faces, which the macOS pack's source set lacks. Only the
+    # copy runs on a Mac: the packs are built on Linux as before, so the Windows
+    # and Linux zips stay byte-identical.
+    if: ${{ inputs.font_packs }}
+    runs-on: macos-15
+    outputs:
+      source: ${{ steps.copy.outputs.source }}
+    steps:
+      - name: Copy the Hiragino faces
+        id: copy
+        # Compared in NFC: the file system may keep the Japanese names decomposed.
+        run: |
+          python3 -c 'import os, shutil, unicodedata
+          fonts = "/System/Library/Fonts"
+          os.mkdir("hiragino")
+          for name in os.listdir(fonts):
+              if unicodedata.normalize("NFC", name).startswith("ヒラギノ"):
+                  shutil.copy(os.path.join(fonts, name), "hiragino")'
+          ls -l hiragino
+          echo "source=macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion)), runner image $ImageOS $ImageVersion" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the faces
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: MacosHiraginoFaces
+          path: hiragino/
+          retention-days: 1
+
   font-packs:
     # One zip of fonts per OS family (scripts/package-font-packs.py). The engine
     # packages carry none; the app downloads the pack a profile needs.
     if: ${{ inputs.font_packs }}
+    needs: macos-fonts
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -86,9 +116,24 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: MacosHiraginoFaces
+          path: ${{ runner.temp }}/hiragino
+
+      - name: Install fontTools
+        # It rewrites the cmap of the macOS faces Firefox off macOS cannot read.
+        # A venv of the system python3, whose zlib built the revision 1 zips.
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install fonttools==4.69.1
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+
       - name: Build font packs
         working-directory: browser
-        run: make font-packs
+        env:
+          MACOS_EXTRA_SOURCE: ${{ needs.macos-fonts.outputs.source }}
+        run: make font-packs macos_extra="$RUNNER_TEMP/hiragino" macos_extra_source="$MACOS_EXTRA_SOURCE"
 
       - name: Upload font packs
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

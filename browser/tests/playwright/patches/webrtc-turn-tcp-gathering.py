@@ -19,10 +19,25 @@ The guard runs its own HTTP proxy, which serves the page and carries CONNECT
 to a TURN server of its own (Allocate with long-term credentials). No STUN
 server exists: a request that left this machine over UDP would reach nothing.
 
+A TURN server given over UDP gave no relay candidate behind such a proxy,
+where stock Firefox has one: stock reaches it over UDP, and nothing leaves
+behind the proxy over UDP. The real agent now asks it over TCP through the
+proxy, and shows the allocation as stock shows one made over UDP: in the UDP
+relay's place among the candidates (its foundation), ranked as a relay over
+UDP (its priority), with relayProtocol "udp" in getStats(), and as the
+offer's default address. Measured on stock Firefox 159.0.1 on Linux with this
+guard's servers reached directly: TURN over UDP gives "candidate:2 1 UDP
+92217343 ... typ relay" (relayProtocol udp); given over UDP and TCP, that and
+"candidate:4 1 UDP 8331263 ... typ relay" (relayProtocol tcp); a STUN server
+and TURN over TCP, "candidate:3 1 UDP 8331263 ... typ relay" (tcp).
+
 What PASS means, behind an HTTP proxy with the app's prefs, for a STUN server
-with a TURN server over TCP, and for one TURN server given over UDP and TCP:
+with a TURN server over TCP, for one TURN server given over UDP and TCP, and
+for one given over UDP only:
     * the page gets the host candidates, a srflx at the identity's address and
-      the relay candidate the TURN server allocated through the proxy;
+      the relay candidates the TURN server allocated through the proxy, with
+      stock's foundations, priorities and relayProtocol, and the offer's
+      default address is the first of them;
     * end-of-candidates comes less than 5 s after the relay candidate (the
       retransmissions took 11 s; the bound is on what the browser did between
       two of its own events);
@@ -74,8 +89,16 @@ GATHER = """async (servers) => {
   const done = await ended;
   // Anything late would arrive in this time.
   await new Promise(resolve => setTimeout(resolve, 500));
+  const relays = [];
+  (await pc.getStats()).forEach(s => {
+    if (s.type === 'local-candidate' && s.candidateType === 'relay') {
+      relays.push([s.foundation, s.priority, s.relayProtocol, s.address, s.port]);
+    }
+  });
+  const sdp = pc.localDescription.sdp;
+  const defaultAddress = [(sdp.match(/^c=IN IP4 (\\S+)/m) || [])[1], Number((sdp.match(/^m=\\S+ (\\d+)/m) || [])[1])];
   pc.close();
-  return {done, events, errors};
+  return {done, events, errors, relays, defaultAddress};
 }"""
 
 
@@ -127,8 +150,25 @@ class TurnServer:
             await writer.drain()
 
 
+# Stock Firefox's relay candidates per case: foundation, priority, relayProtocol.
+STOCK_RELAYS = {
+    "STUN and TURN over TCP": [("3", 8331263, "tcp")],
+    "TURN over UDP and TCP": [("2", 92217343, "udp"), ("4", 8331263, "tcp")],
+    "TURN over UDP": [("2", 92217343, "udp")],
+}
+
+
 def check(label: str, r: dict) -> list:
     failures = []
+    relays = sorted(r["relays"], key=lambda relay: -relay[1])
+    if [tuple(relay[:3]) for relay in relays] != STOCK_RELAYS[label]:
+        failures.append(f"relay candidates {relays} in getStats(), stock has {STOCK_RELAYS[label]}")
+    lines = {line.split()[0][len("candidate:"):] + " " + line.split()[3]
+             for _, line in r["events"] if line and " typ relay" in line}
+    if lines != {f"{f} {p}" for f, p, _ in STOCK_RELAYS[label]}:
+        failures.append(f"relay candidate lines {sorted(lines)} do not match stock's {STOCK_RELAYS[label]}")
+    if relays and r["defaultAddress"] != [relays[0][3], relays[0][4]]:
+        failures.append(f"the offer's default address {r['defaultAddress']} is not the first relay {relays[0][3:]}")
     lines = [line for _, line in r["events"] if line]
     kinds = [(line.split()[7], line.split()[2].lower()) for line in lines]
     if not r["done"]:
@@ -188,18 +228,19 @@ async def main() -> int:
          [{"urls": f"stun:{SERVER}"}, {"urls": f"turn:{SERVER}?transport=tcp", **credentials}]),
         ("TURN over UDP and TCP",
          [{"urls": [f"turn:{SERVER}", f"turn:{SERVER}?transport=tcp"], **credentials}]),
+        ("TURN over UDP", [{"urls": f"turn:{SERVER}", **credentials}]),
     ]
     proxy = await asyncio.start_server(serve_proxy, "127.0.0.1", 0)
     port = proxy.sockets[0].getsockname()[1]
     results = {}
     async with AsyncCamoufox(headless=True, os="linux", config={"webrtc:ipv4": SPOOFED_IP},
                              proxy={"server": f"http://127.0.0.1:{port}"}, geoip=False,
-                             firefox_user_prefs=APP_PREFS, i_know_what_im_doing=True,
+                             firefox_user_prefs=APP_PREFS, main_world_eval=True, i_know_what_im_doing=True,
                              executable_path=str(resolve_binary())) as browser:
         page = await browser.new_page()
         await page.goto("http://parity.test/")
         for label, servers in cases:
-            results[label] = await page.evaluate(GATHER, servers)
+            results[label] = await page.evaluate("mw:" + GATHER, servers)
     proxy.close()
 
     failures = []
@@ -211,7 +252,7 @@ async def main() -> int:
         print(f"FAIL: {failure}")
     if failures:
         return 1
-    print("PASS: with a TURN server over TCP, gathering behind the proxy ends with the relay candidate")
+    print("PASS: behind the proxy, gathering ends with the relay candidates, which match stock's for TURN over TCP and over UDP")
     return 0
 
 

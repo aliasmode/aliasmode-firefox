@@ -204,7 +204,14 @@ function keepInsideClaimedScreen(win, holding = () => false) {
   const fitMaximized = () => {
     const real = realAvailRect(win);
     // On a screen no larger than the claimed one the window stays maximized.
-    if (real.width <= avail.width && real.height <= avail.height) {
+    // Not a macOS identity's on Windows: a maximized window there reaches past
+    // the screen by its resize border on every side (screenX -8, and an outer
+    // size 16 more than the available area), and a Mac's zoomed window is its
+    // available area. It gets that area as a normal window, as below.
+    const borderShows =
+      Services.appinfo.OS === "WINNT" &&
+      (ChromeUtils.camouGetString("navigator.platform") || "").startsWith("Mac");
+    if (!borderShows && real.width <= avail.width && real.height <= avail.height) {
       return;
     }
     // On a larger screen it gets what a maximize gives on the claimed screen,

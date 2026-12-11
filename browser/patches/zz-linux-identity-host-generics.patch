@@ -1,8 +1,38 @@
 diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFontList.cpp
-index ae82b4be8d..8f5474a196 100644
+index ae82b4b..da22afa 100644
 --- a/gfx/thebes/gfxFcPlatformFontList.cpp
 +++ b/gfx/thebes/gfxFcPlatformFontList.cpp
-@@ -2811,6 +2811,20 @@ gfxPlatformFontList::PrefFontList* gfxFcPlatformFontList::FindGenericFamilies(
+@@ -2541,6 +2541,19 @@ bool gfxFcPlatformFontList::FindAndAddFamiliesLocked(
+                  : FontVisibility::User;
+   cacheKey.Append(':');
+   cacheKey.AppendInt(int(vis));
++
++  // AliasMode: a CSS generic's name in quotes ("serif") names no family:
++  // fontconfig's aliases for it give the host's families, as for the generic
++  // itself (FindGenericFamilies), so for a Linux identity the spoofed font list
++  // does not filter them either. Held to the list they resolved to nothing,
++  // and the text drew in the default font where stock draws the alias's.
++  const bool hostAlias =
++      (aFlags & FindFamiliesFlags::eQuotedFamilyName) &&
++      mozilla::StyleSingleFontFamily::Parse(familyName).IsGeneric() &&
++      IsLinuxIdentity(aFontVisibilityProvider);
++  if (hostAlias) {
++    cacheKey.AppendLiteral("/host");
++  }
+   if (const auto& cached = mFcSubstituteCache.Lookup(cacheKey)) {
+     if (cached->IsEmpty()) {
+       return false;
+@@ -2598,7 +2611,8 @@ bool gfxFcPlatformFontList::FindAndAddFamiliesLocked(
+     }
+     gfxPlatformFontList::FindAndAddFamiliesLocked(
+         aFontVisibilityProvider, aGeneric,
+-        nsDependentCString(ToCharPtr(substName)), &cachedFamilies, aFlags,
++        nsDependentCString(ToCharPtr(substName)), &cachedFamilies,
++        hostAlias ? aFlags | FindFamiliesFlags::eHostGenericFamily : aFlags,
+         aStyle, aLanguage);
+   }
+ 
+@@ -2811,6 +2825,20 @@ gfxPlatformFontList::PrefFontList* gfxFcPlatformFontList::FindGenericFamilies(
      }
    }
  
@@ -23,7 +53,7 @@ index ae82b4be8d..8f5474a196 100644
    // try to get the family from the cache
    return mGenericMappings.WithEntryHandle(
        cacheKey, [&](auto&& entry) -> PrefFontList* {
-@@ -2860,7 +2874,8 @@ gfxPlatformFontList::PrefFontList* gfxFcPlatformFontList::FindGenericFamilies(
+@@ -2860,7 +2888,8 @@ gfxPlatformFontList::PrefFontList* gfxFcPlatformFontList::FindGenericFamilies(
                if (gfxPlatformFontList::FindAndAddFamiliesLocked(
                        aFontVisibilityProvider, StyleGenericFontFamily::None,
                        mappedGenericName, &genericFamilies,
@@ -34,7 +64,7 @@ index ae82b4be8d..8f5474a196 100644
                             "expected a single family");
                  if (!prefFonts->Contains(genericFamilies[0].mFamily)) {
 diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList.cpp
-index 52cef3184f..428b76fd5d 100644
+index 52cef31..428b76f 100644
 --- a/gfx/thebes/gfxPlatformFontList.cpp
 +++ b/gfx/thebes/gfxPlatformFontList.cpp
 @@ -1839,7 +1839,8 @@ bool gfxPlatformFontList::FindAndAddFamiliesLocked(
@@ -62,7 +92,7 @@ index 52cef3184f..428b76fd5d 100644
      FontVisibilityProvider* aFontVisibilityProvider,
      [[maybe_unused]] nsAtom* aLangGroup, nsTArray<nsCString>& aFamilies) {
 diff --git a/gfx/thebes/gfxPlatformFontList.h b/gfx/thebes/gfxPlatformFontList.h
-index dd1680b280..ae52bcd422 100644
+index dd1680b..ae52bcd 100644
 --- a/gfx/thebes/gfxPlatformFontList.h
 +++ b/gfx/thebes/gfxPlatformFontList.h
 @@ -370,6 +370,11 @@ class gfxPlatformFontList : public gfxFontInfoLoader {
