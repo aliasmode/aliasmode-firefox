@@ -44,7 +44,9 @@ def ensure_commit(ref):
 
 def font_files(ref, os_name):
     """(basename, bytes) for every file under bundle/fonts/<os>/ at ref, sorted by name."""
-    archive = subprocess.Popen(['git', 'archive', '--format=tar', ref, f'bundle/fonts/{os_name}'],
+    # From the top level: run in browser/, git archive takes paths below browser/ only.
+    top = subprocess.run(['git', 'rev-parse', '--show-toplevel'], check=True, capture_output=True, text=True).stdout.strip()
+    archive = subprocess.Popen(['git', '-C', top, 'archive', '--format=tar', ref, f'bundle/fonts/{os_name}'],
                                stdout=subprocess.PIPE)
     files = {}
     with tarfile.open(fileobj=archive.stdout, mode='r|') as tar:
