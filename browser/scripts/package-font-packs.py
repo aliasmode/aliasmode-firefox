@@ -12,21 +12,42 @@ flattened, because DirectWrite and CoreText activate one flat directory. Names
 are unique within a set (checked here). The zip is reproducible: entries are
 sorted, with a fixed date and mode, so the same source gives the same pack.
 
-    python3 scripts/package-font-packs.py --out dist
+Revision 2 changes the macOS pack only; the Windows and Linux packs are
+byte-identical to revision 1. Both changes keep docs/FONTS.md's first invariant
+(every family the app reports must be drawable) on a host that is not a Mac:
+- Apple's Hiragino faces, which the r4 set lacks, are added from a Mac
+  (--macos-extra). The app's macOS lists name Hiragino Sans and the other
+  Hiragino families every Mac has.
+- A face whose only full-Unicode cmap is a Unicode-platform format 12 subtable
+  (Geneva, Apple Symbols, Big Caslon, STHeiti) gets a (3,10) copy of it.
+  Firefox reads that subtable only on macOS (gfxFontUtils.cpp,
+  FindPreferredSubtable), so on Linux and Windows those faces mapped no
+  character and measured as not installed. The mapping itself is unchanged.
+
+    python3 scripts/package-font-packs.py --out dist \
+        --macos-extra <folder of /System/Library/Fonts/ヒラギノ*> --macos-extra-source "<macOS version>"
 """
 
 import argparse
 import hashlib
+import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import zipfile
+
+from fontTools.ttLib import TTCollection, TTFont
+from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
+
+from package import ascii_file_names
 
 # aliasmode-runtime-152.0.4-beta.30-r4: the last tree that kept the fonts in git.
 SOURCE_REF = 'ab1519b7caef2c32c83c59f5028745ae71bb9478'
-PACK_REVISION = '1'
+PACK_REVISION = '2'
 OSES = ('windows', 'macos', 'linux')
 
 
@@ -64,6 +85,73 @@ def font_files(ref, os_name):
     return sorted(files.items())
 
 
+def extra_files(directory):
+    """(basename, bytes) for every face in `directory`, under the ASCII names the app's unzip needs."""
+    if not os.path.isdir(directory) or not os.listdir(directory):
+        raise SystemExit(f'--macos-extra {directory!r}: no faces to add to the macOS pack')
+    with tempfile.TemporaryDirectory() as temp:
+        for name in os.listdir(directory):
+            shutil.copyfile(os.path.join(directory, name), os.path.join(temp, name))
+        ascii_file_names(temp)
+        files = []
+        for name in sorted(os.listdir(temp)):
+            with open(os.path.join(temp, name), 'rb') as fh:
+                files.append((name, fh.read()))
+    return files
+
+
+def readable_off_mac(cmap):
+    """Whether Firefox on Linux or Windows finds a cmap subtable it reads (FindPreferredSubtable)."""
+    for t in cmap.tables:
+        p, e, f = t.platformID, t.platEncID, t.format
+        if (p == 3 and e == 0) or (f == 4 and (p == 0 or (p == 3 and e == 1))) \
+                or (f in (10, 12) and p == 3 and e == 10) or (f == 13 and p in (0, 3)):
+            return True
+    return False
+
+
+def with_windows_ucs4_cmap(data):
+    """The face with a (3,10) copy of its Unicode-platform format 12 cmap when only macOS Firefox
+    could read it, else `data` unchanged."""
+    def add(face):
+        if 'cmap' not in face or readable_off_mac(face['cmap']):
+            return False
+        unicode12 = next((t for t in face['cmap'].tables
+                          if t.platformID == 0 and t.format == 12 and t.platEncID not in (5, 6)), None)
+        if unicode12 is None:
+            return False
+        copy = CmapSubtable.newSubtable(12)
+        copy.platformID, copy.platEncID, copy.language, copy.cmap = 3, 10, 0, dict(unicode12.cmap)
+        face['cmap'].tables.append(copy)
+        face['cmap'].tables.sort(key=lambda t: (t.platformID, t.platEncID, t.language))
+        return True
+
+    if data[:4] not in (b'ttcf', b'\x00\x01\x00\x00', b'true', b'OTTO'):
+        return data
+    collection = data[:4] == b'ttcf'
+    # The head table keeps its date, so the same source gives the same pack.
+    font = (TTCollection(io.BytesIO(data), recalcTimestamp=False) if collection
+            else TTFont(io.BytesIO(data), recalcTimestamp=False))
+    if not any([add(face) for face in (font.fonts if collection else [font])]):
+        return data
+    out = io.BytesIO()
+    font.save(out)
+    return out.getvalue()
+
+
+def macos_files(ref, extra):
+    files = []
+    for name, data in font_files(ref, 'macos') + extra_files(extra):
+        fixed = with_windows_ucs4_cmap(data)
+        if fixed is not data:
+            print(f'macos: {name}: added a (3,10) cmap')
+        files.append((name, fixed))
+    names = [name for name, _ in files]
+    if len(set(names)) != len(names):
+        raise SystemExit('macos: a face of --macos-extra has the name of a face of the r4 set')
+    return sorted(files)
+
+
 def write_pack(path, files):
     with zipfile.ZipFile(path, 'w') as pack:
         for name, data in files:
@@ -86,13 +174,17 @@ def main():
     parser.add_argument('--ref', default=SOURCE_REF, help='commit whose bundle/fonts/<os>/ is packed')
     parser.add_argument('--revision', default=PACK_REVISION, help='pack revision in the file name')
     parser.add_argument('--out', default='dist', help='output directory')
+    parser.add_argument('--macos-extra', required=True, help="folder of Apple's Hiragino faces for the macOS pack")
+    parser.add_argument('--macos-extra-source', required=True,
+                        help='the macOS release the faces were copied from, recorded in the manifest')
     args = parser.parse_args()
 
     ensure_commit(args.ref)
     os.makedirs(args.out, exist_ok=True)
-    manifest = {'sourceRef': args.ref, 'revision': args.revision, 'packs': {}}
+    manifest = {'sourceRef': args.ref, 'revision': args.revision, 'macosExtraSource': args.macos_extra_source,
+                'packs': {}}
     for os_name in OSES:
-        files = font_files(args.ref, os_name)
+        files = macos_files(args.ref, args.macos_extra) if os_name == 'macos' else font_files(args.ref, os_name)
         name = f'aliasmode-fonts-{os_name}-{args.revision}.zip'
         path = os.path.join(args.out, name)
         write_pack(path, files)

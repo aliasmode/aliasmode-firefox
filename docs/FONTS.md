@@ -24,6 +24,21 @@ GPU process as font data (`macos-font-pack-gpu.patch`). `make font-packs`
 (`browser/scripts/package-font-packs.py`) builds the packs from the per-OS sets
 of the 152.0.4-beta.30 r4 packages, the fonts the app's font lists were made for.
 
+Revision 2 changes the macOS pack only (the Windows and Linux zips are
+byte-identical to revision 1), so that every family the app reports for a macOS
+identity draws on Linux and Windows hosts too (invariant 1 below):
+
+- It adds Apple's Hiragino faces (`/System/Library/Fonts/ヒラギノ*`), which the r4
+  set lacks. The build workflow's `macos-fonts` job copies them on a `macos-15`
+  runner; the manifest (`aliasmode-fonts-<rev>.json`, `macosExtraSource`) records
+  that macOS release. Locally: `make font-packs macos_extra=<folder>
+  macos_extra_source=<macOS version>`.
+- A face whose only full-Unicode cmap is a Unicode-platform format 12 subtable
+  (Geneva, Apple Symbols, Big Caslon, STHeiti) gets a (3,10) copy of it, written
+  with fontTools. Firefox reads the Unicode-platform record only on macOS
+  (`gfxFontUtils.cpp`, `FindPreferredSubtable`); elsewhere those faces mapped no
+  character and measured as the fallback.
+
 ## Getting the bundle
 
 The bundle is **a release asset, not repo content** — 1513 faces, 2.16 GB
