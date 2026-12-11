@@ -10,12 +10,18 @@ family of the host's font list, as if the page had named it: serif, sans-serif
 and monospace had one width (monospace 423 px where stock measures 313 px), and
 U+1F600 drew that family's outline glyph (706 inked pixels, none coloured, 41.7
 px wide) where stock draws Twemoji Mozilla (1324 inked, 1300 coloured, 40 px).
+A generic's name in quotes ("serif", "sans-serif", "monospace") is no family
+either: fontconfig's aliases for it name the host's families. The list filtered
+those too, so all three drew in the default font, where stock draws the alias's
+(measured on Ubuntu 24.04: stock 199.7, 195.55 and 211.93 px for 16 px
+'Cwm fjordbank gly 0123'; ours 199.7 for all three).
 
 The reference is the same binary with the same identity and no font list, which
 resolves fonts as stock Firefox does on this host. The launch under test adds a
-list that names Twemoji Mozilla and no family of the host. The generics, a
-family that does not exist and the emoji must measure and draw the same in
-both, and a family of the host that a page names must stay hidden.
+list that names Twemoji Mozilla and no family of the host. The generics, their
+names in quotes, a family that does not exist and the emoji must measure and
+draw the same in both, and a family of the host that a page names must stay
+hidden.
 
     python browser/tests/playwright/patches/linux-identity-host-generics.py
 """
@@ -41,7 +47,8 @@ const text = 'mmmmmmmmmmlli1WQ@#';
 const ctx = document.createElement('canvas').getContext('2d');
 const width = (font, sample = text) => { ctx.font = font; return ctx.measureText(sample).width; };
 const generics = {};
-for (const family of ['serif', 'sans-serif', 'monospace', 'system-ui', '"font that does not exist"']) {
+for (const family of ['serif', 'sans-serif', 'monospace', 'system-ui', '"serif"', '"sans-serif"', '"monospace"',
+                      '"font that does not exist"']) {
   const span = document.createElement('span');
   span.style.cssText = `position:absolute;white-space:nowrap;font-size:72px;font-family:${family}`;
   span.textContent = text;
@@ -102,8 +109,9 @@ async def main() -> int:
 
     if not host["named"]:
         failures.append(f"the host has none of {', '.join(HOST_FAMILIES)}: the guard cannot see a named family stay hidden")
-    if host["generics"]["serif"] == host["generics"]["monospace"]:
-        failures.append("the host draws serif and monospace alike: the guard cannot tell the generics apart")
+    for serif, monospace in (("serif", "monospace"), ('"serif"', '"monospace"')):
+        if host["generics"][serif] == host["generics"][monospace]:
+            failures.append(f"the host draws {serif} and {monospace} alike: the guard cannot tell them apart")
     for family, size in listed["generics"].items():
         print(f"  {family}: {size} with the font list, {host['generics'][family]} host")
         if size != host["generics"][family]:
