@@ -7,6 +7,10 @@
 // can load that file and read its functions back, so it must stay byte-identical
 // to stock. Registered by category entries in camoufox-window-module.patch.
 
+import { AppConstants } from "resource://gre/modules/AppConstants.sys.mjs";
+
+const HTML_NS = "http://www.w3.org/1999/xhtml";
+
 const lazy = {};
 ChromeUtils.defineESModuleGetters(lazy, {
   AddonManager: "resource://gre/modules/AddonManager.sys.mjs",
@@ -417,9 +421,11 @@ function applyWindowSize(win) {
 }
 
 function applyWindowLabel(win) {
-  // The label leads the OS window title (taskbar, window switcher), so a user
-  // can tell profiles apart. Only the browser window's own title changes; a
-  // page's document.title is untouched.
+  // The label leads the OS window title (taskbar, window switcher) and shows
+  // in a pill next to the address bar, so a user can tell profiles apart.
+  // Only browser chrome changes: a page's document.title is untouched, and the
+  // pill is shorter than the toolbar's buttons, so the toolbar and the content
+  // area below it keep their size.
   const label = ChromeUtils.camouGetString("aliasmode:windowLabel");
   if (!label) {
     return;
@@ -430,6 +436,131 @@ function applyWindowLabel(win) {
     return label + " — " + stockTitle.call(this, browser);
   };
   gBrowser.updateTitlebar();
+
+  const pill = win.document.createXULElement("label");
+  pill.id = "aliasmode-profile-label";
+  pill.textContent = label;
+  pill.setAttribute("tooltiptext", label);
+  // Hidden in popups with the toolbar's other extras; toolbar customization
+  // and overflow leave it where it is.
+  pill.className = "chromeclass-toolbar-additional";
+  pill.setAttribute("skipintoolbarset", "true");
+  pill.setAttribute("overflows", "false");
+  pill.style.cssText = `
+    align-self: center; flex: 0 1 auto; min-width: 0; max-width: 240px;
+    box-sizing: border-box; max-height: 24px; margin: 0 4px; padding: 4px 10px;
+    border-radius: 8px; line-height: 16px; white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis; color: inherit;
+    background-color: color-mix(in srgb, var(--color-accent-primary, AccentColor) 18%, transparent);
+  `;
+  win.document.getElementById("urlbar-container")?.after(pill);
+}
+
+// The profile's number on the window's icon (Windows, Linux) or the Dock icon
+// (macOS), so the icons of different profiles' windows differ. On Windows each
+// profile has its own taskbar button (taskbar.grouping.useprofile in
+// camoufox.cfg), which shows the window's icon. None of it reaches a page.
+function applyWindowBadge(win) {
+  const badge = ChromeUtils.camouGetString("aliasmode:windowBadge");
+  if (!badge || Services.env.get("MOZ_HEADLESS")) {
+    return;
+  }
+  const failed = e => debug(`CamoufoxWindow applyWindowBadge failed: ${e}`);
+  if (AppConstants.platform == "macosx") {
+    // The process has one Dock icon. Its badge sits in the icon's top corner.
+    dockBadge ??= decodedImage(badgeCanvas(win, 64, badge, roundBadge))
+      .then(image => Cc["@mozilla.org/widget/macdocksupport;1"].getService(Ci.nsIMacDockSupport).setBadgeImage(image))
+      .catch(failed);
+  } else if (AppConstants.platform == "win") {
+    windowIcon ??= bandedIcon(win, badge).then(decodedImage);
+    windowIcon
+      .then(image => Cc["@mozilla.org/windows-ui-utils;1"].getService(Ci.nsIWindowsUIUtils).setWindowIcon(win, image, image))
+      .catch(failed);
+  } else {
+    windowIcon ??= bandedIcon(win, badge).then(writeIcon);
+    windowIcon.then(path => win.document.documentElement.setAttribute("icon", path)).catch(failed);
+  }
+}
+
+let dockBadge = null;
+let windowIcon = null;
+
+// The Dock badge: the text in white on a dark round badge, as Chrome draws its
+// taskbar badge.
+function roundBadge(ctx, size, text) {
+  ctx.fillStyle = "#26252d";
+  ctx.beginPath();
+  ctx.arc(size / 2, size / 2, size / 2, 0, 2 * Math.PI);
+  ctx.fill();
+  drawText(ctx, text, size / 2, size / 2, size * 0.66, size * 0.62);
+}
+
+// The app's 128 px icon with the text on a dark band across its bottom. The
+// icon is the one GTK loads from chrome/icons/default; on Windows, where the
+// window icon is a resource of the executable, the logo of the Start tile.
+async function bandedIcon(win, text) {
+  const chrome = Services.dirsvc.get("AChrom", Ci.nsIFile).path;
+  const icon = new win.Image();
+  icon.src = PathUtils.toFileURI(
+    AppConstants.platform == "win"
+      ? PathUtils.join(PathUtils.parent(chrome), "VisualElements", "VisualElements_150.png")
+      : PathUtils.join(chrome, "icons", "default", "default128.png")
+  );
+  await icon.decode();
+  return badgeCanvas(win, 128, text, (ctx, size) => {
+    ctx.drawImage(icon, 0, 0, size, size);
+    const inset = size / 16;
+    const top = size * 0.56;
+    ctx.fillStyle = "rgba(24, 24, 28, 0.9)";
+    ctx.beginPath();
+    ctx.roundRect(inset, top, size - 2 * inset, size - inset - top, size / 10);
+    ctx.fill();
+    drawText(ctx, text, size / 2, (top + size - inset) / 2, size - 4 * inset, (size - inset - top) * 0.78);
+  });
+}
+
+// White bold text centred on x,y, as large as fits the width and the height.
+function drawText(ctx, text, x, y, width, height) {
+  let px = Math.floor(height);
+  do {
+    ctx.font = `bold ${px}px system-ui, sans-serif`;
+  } while (ctx.measureText(text).width > width && --px > 6);
+  ctx.fillStyle = "white";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, x, y, width);
+}
+
+// A size x size canvas drawn in the browser window's own document.
+function badgeCanvas(win, size, text, draw) {
+  const canvas = win.document.createElementNS(HTML_NS, "canvas");
+  canvas.width = canvas.height = size;
+  draw(canvas.getContext("2d"), size, text);
+  return canvas;
+}
+
+// Windows and macOS take an icon only once its frames are decoded
+// (NS_ERROR_NOT_AVAILABLE before), so the image is fetched decoded.
+function decodedImage(canvas) {
+  const uri = Services.io.newURI(canvas.toDataURL("image/png"));
+  const channel = Services.io.newChannelFromURI(
+    uri,
+    null,
+    Services.scriptSecurityManager.getSystemPrincipal(),
+    null,
+    Ci.nsILoadInfo.SEC_ALLOW_CROSS_ORIGIN_SEC_CONTEXT_IS_NULL,
+    Ci.nsIContentPolicy.TYPE_IMAGE
+  );
+  return ChromeUtils.fetchDecodedImage(uri, channel);
+}
+
+// GTK loads a window icon from a file (window-icon-attribute.patch). It is
+// kept in the profile, one per profile, and rewritten at each launch.
+async function writeIcon(canvas) {
+  const png = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+  const path = PathUtils.join(PathUtils.profileDir, "aliasmode-window-icon.png");
+  await IOUtils.write(path, new Uint8Array(await png.arrayBuffer()));
+  return path;
 }
 
 function addDebugListeners(win) {
@@ -490,7 +621,7 @@ export const CamoufoxWindow = {
   // Called from gBrowserInit.onLoad() with the window. The category's jsGlobal
   // is consumed by BrowserUtils.callModulesFromCategory, not passed on.
   onWindowLoad(win) {
-    for (const step of [applyWindowSize, applyWindowLabel, addDebugListeners, addCursorFollower]) {
+    for (const step of [applyWindowSize, applyWindowLabel, applyWindowBadge, addDebugListeners, addCursorFollower]) {
       try {
         step(win);
       } catch (e) {

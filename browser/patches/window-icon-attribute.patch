@@ -1,0 +1,63 @@
+diff --git a/dom/xul/ChromeObserver.cpp b/dom/xul/ChromeObserver.cpp
+index 3b380b5..30f5798 100644
+--- a/dom/xul/ChromeObserver.cpp
++++ b/dom/xul/ChromeObserver.cpp
+@@ -94,6 +94,20 @@ void ChromeObserver::AttributeChanged(dom::Element* aElement,
+   if (aName == nsGkAtoms::title && aModType != AttrModType::Removal) {
+     mDocument->NotifyPossibleTitleChange(false);
+   }
++  // An icon set after the window opened applies at once (backport of bug
++  // 2089069).
++  if (aName == nsGkAtoms::icon) {
++    RecomputeIcon(*aElement);
++  }
++}
++
++void ChromeObserver::RecomputeIcon(Element& aElement) {
++  if (nsCOMPtr<nsIWidget> mainWidget = GetWindowWidget()) {
++    nsAutoString value;
++    if (aElement.GetAttr(nsGkAtoms::icon, value)) {
++      mainWidget->SetIcon(value);
++    }
++  }
+ }
+ 
+ void ChromeObserver::NodeWillBeDestroyed(nsINode* aNode) {
+diff --git a/dom/xul/ChromeObserver.h b/dom/xul/ChromeObserver.h
+index 5f8c3bf..b9ff106 100644
+--- a/dom/xul/ChromeObserver.h
++++ b/dom/xul/ChromeObserver.h
+@@ -28,6 +28,7 @@ class ChromeObserver final : public nsStubMutationObserver {
+   void HideWindowChrome(bool aShouldHide);
+   void SetCustomTitlebar(bool);
+   void SetMica(bool);
++  void RecomputeIcon(Element& aElement);
+   ~ChromeObserver() = default;
+   // A weak pointer cleared when the element will be destroyed.
+   Document* MOZ_NON_OWNING_REF mDocument;
+diff --git a/widget/gtk/nsWindow.cpp b/widget/gtk/nsWindow.cpp
+index 8b8fc44..6ec9940 100644
+--- a/widget/gtk/nsWindow.cpp
++++ b/widget/gtk/nsWindow.cpp
+@@ -1925,6 +1925,21 @@ void nsWindow::SetIcon(const nsAString& aIconSpec) {
+     return;
+   }
+ 
++  // An absolute path names the image file itself (backport of bug 2027947).
++  if (StringBeginsWith(aIconSpec, u"/"_ns)) {
++    GError* error = nullptr;
++    RefPtr<GdkPixbuf> icon = dont_AddRef(gdk_pixbuf_new_from_file(
++        NS_ConvertUTF16toUTF8(aIconSpec).get(), &error));
++    if (icon) {
++      gtk_window_set_icon(GTK_WINDOW(mShell), icon.get());
++    } else {
++      LOG("nsWindow::SetIcon() failed to load %s: %s",
++          NS_ConvertUTF16toUTF8(aIconSpec).get(), error->message);
++      g_error_free(error);
++    }
++    return;
++  }
++
+   nsAutoCString iconName;
+   if (aIconSpec.EqualsLiteral("default")) {
+     nsAutoString brandName;

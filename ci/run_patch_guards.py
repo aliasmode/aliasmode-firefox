@@ -137,6 +137,7 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
         "popup-blocker-parity",
         "popup-covered-click",
         "popup-window-size",
+        "profile-badge",
         "release-rollouts",
         "screenshot-leaves-page",
         "search-service-init",
