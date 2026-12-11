@@ -258,10 +258,23 @@ index 61bef716f0..c41c4fd475 100644
  
    NrIceCandidate::Type type;
 diff --git a/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_candidate.cpp b/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_candidate.cpp
-index 1c7f3455d2..58cb8db677 100644
+index 1c7f3455d2..ccda2b48a3 100644
 --- a/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_candidate.cpp
 +++ b/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_candidate.cpp
-@@ -384,6 +384,30 @@ void nr_ice_candidate_stop_gathering(nr_ice_candidate *cand)
+@@ -107,8 +107,11 @@ static const char *nr_tcp_type_name(nr_socket_tcp_type tcp_type) {
+ static int nr_ice_candidate_format_stun_label(char *label, size_t size, nr_ice_candidate *cand)
+   {
+   *label = 0;
++  /* AliasMode: a relay over TCP that stands for one over UDP names the server
++     the page gave, so its codeword (the stats id) is not that of a relay
++     through the same server given over TCP. */
+   snprintf(label, size, "%s(%s|%s)", nr_ctype_name(cand->type),
+-           cand->base.as_string, cand->stun_server->addr.as_string);
++           cand->base.as_string, nr_ice_candidate_configured_server(cand)->addr.as_string);
+ 
+   return (0);
+   }
+@@ -384,6 +387,30 @@ void nr_ice_candidate_stop_gathering(nr_ice_candidate *cand)
      }
    }
  
@@ -292,7 +305,7 @@ index 1c7f3455d2..58cb8db677 100644
  /* This algorithm is not super-fast, but I don't think we need a hash
     table just yet and it produces a small foundation string */
  static int nr_ice_get_foundation(nr_ice_ctx *ctx,nr_ice_candidate *cand)
-@@ -393,16 +417,29 @@ static int nr_ice_get_foundation(nr_ice_ctx *ctx,nr_ice_candidate *cand)
+@@ -393,16 +420,29 @@ static int nr_ice_get_foundation(nr_ice_ctx *ctx,nr_ice_candidate *cand)
      char fnd[20];
      int _status;
  
@@ -324,7 +337,7 @@ index 1c7f3455d2..58cb8db677 100644
            goto next;
        }
  
-@@ -418,10 +455,10 @@ static int nr_ice_get_foundation(nr_ice_ctx *ctx,nr_ice_candidate *cand)
+@@ -418,10 +458,10 @@ static int nr_ice_get_foundation(nr_ice_ctx *ctx,nr_ice_candidate *cand)
  
      if(!(foundation=R_NEW(nr_ice_foundation)))
        ABORT(R_NO_MEMORY);
@@ -337,7 +350,7 @@ index 1c7f3455d2..58cb8db677 100644
      }
      STAILQ_INSERT_TAIL(&ctx->foundations,foundation,entry);
  
-@@ -460,7 +497,8 @@ int nr_ice_candidate_compute_priority(nr_ice_candidate *cand)
+@@ -460,7 +500,8 @@ int nr_ice_candidate_compute_priority(nr_ice_candidate *cand)
          stun_priority=0;
          break;
        case RELAYED:
