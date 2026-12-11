@@ -19,6 +19,10 @@ queries for a peer's .local name onto the LAN. Now:
       server knows it never received);
     * a page in its proxy's bypass list is still behind a proxy: neither its UDP
       nor a TURN connection over TCP leaves, though a direct context's do;
+    * a TURN server given over UDP is never asked over UDP around the proxy:
+      behind a proxy that carries no UDP it is asked over TCP through the
+      proxy (zzzz-webrtc-ice-4-udp-turn-relay.patch), and behind one that
+      relays UDP through the relay;
     * a system proxy counts, on about:blank too, where no load has shown it;
     * only datagrams that stay on this host go direct: to loopback, or to the
       socket's own address (the other end of a page's loopback connection,
@@ -434,6 +438,8 @@ async def judge(lan: str, stun: "StunServer") -> int:
         "HTTP proxy": f"http://127.0.0.1:{http.sockets[0].getsockname()[1]}",
     }
     stun_url = f"stun:{stun.host}:{stun.port}"
+    # The same server given as a TURN server over UDP: it logs every datagram.
+    turn_udp_url = f"turn:{stun.host}:{stun.port}"
     results = {}
     launch = dict(headless=True, os="linux", geoip=False, i_know_what_im_doing=True, main_world_eval=True,
                   executable_path=str(resolve_binary()))
@@ -466,9 +472,14 @@ async def judge(lan: str, stun: "StunServer") -> int:
             gather = await page.evaluate(GATHER, stun_url)
             await asyncio.sleep(0.5)
             sources = stun.sources[before_stun:]
+            before_turn = len(stun.sources)
+            await page.evaluate(GATHER, turn_udp_url)
+            await asyncio.sleep(0.5)
+            turn_sources = stun.sources[before_turn:]
             loopback = await page.evaluate(LOOPBACK)
             await asyncio.sleep(1.0)
-            results[label] = {"gather": gather, "sources": sources, "loopback": loopback,
+            results[label] = {"gather": gather, "sources": sources, "turn_sources": turn_sources,
+                              "loopback": loopback,
                               "mdns": mdns.seen[before_mdns:]}
             await context.close()
 
@@ -502,6 +513,7 @@ async def judge(lan: str, stun: "StunServer") -> int:
         cands = [parse_cand(c) for c in r["gather"]["cands"]]
         srflx = [c for c in cands if c["type"] == "srflx"]
         around = [s for s in r["sources"] if s[1] not in relaying.outer_ports]
+        turn_around = [s for s in r["turn_sources"] if s[1] not in relaying.outer_ports]
         if label == "SOCKS5 with UDP ASSOCIATE":
             checks += [
                 (f"{label}: the proxy granted an association", relaying.associations > 0, relaying.associations),
@@ -509,6 +521,8 @@ async def judge(lan: str, stun: "StunServer") -> int:
                  len(r["sources"]) > len(around), f"{len(r['sources']) - len(around)} via the relay"),
                 (f"{label}: no datagram reached it from a host socket around the proxy",
                  not around, around),
+                (f"{label}: a TURN server over UDP: no datagram reached it from a host socket around the proxy",
+                 not turn_around, turn_around),
                 (f"{label}: the srflx carries the relay's mapped port",
                  len(srflx) == 1 and srflx[0]["port"] in relaying.outer_ports,
                  f"{[(c['address'], c['port']) for c in srflx]} relay ports {sorted(relaying.outer_ports)}"),
@@ -516,6 +530,7 @@ async def judge(lan: str, stun: "StunServer") -> int:
         else:
             checks += [
                 (f"{label}: no UDP reached the LAN STUN server", not r["sources"], r["sources"]),
+                (f"{label}: no UDP reached it as a TURN server over UDP", not r["turn_sources"], r["turn_sources"]),
                 (f"{label}: gathering ends without it", r["gather"]["elapsed"] is not None, r["gather"]["elapsed"]),
                 (f"{label}: no srflx without a STUN answer (UDP blocked)",
                  not srflx and not r["gather"]["stats"],
