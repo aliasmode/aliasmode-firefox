@@ -343,7 +343,7 @@ rules:
 
   - id: no-made-up-srflx
     title: "AliasMode: behind a proxy without UDP, the page sees the ICE agent of the identity's network"
-    check: manual   # browser/tests/playwright/patches/webrtc-socks5-udp.py, webrtc-proxy-no-udp-around.py, webrtc-proxy-local-network.py
+    check: manual   # browser/tests/playwright/patches/webrtc-socks5-udp.py, webrtc-proxy-no-udp-around.py, webrtc-proxy-local-network.py, webrtc-turn-tcp-gathering.py
     evidence:
       - "AliasMode decision, 2026-11-26 (zzz-webrtc-ice-fallback.patch): a machine whose UDP is blocked is rarer on the sites AliasMode profiles visit than a srflx a page's STUN server never answered; the app's HTTP relay carries no UDP, so every proxied profile would read as UDP-blocked"
       - "daijro/camoufox#997 removed Camoufox's fabricated srflx; its guards ran against a STUN server that answers"
@@ -357,13 +357,16 @@ rules:
       timings for one that could not (loopback, a special-use name, a private
       address), and checks that fail. Nothing is sent. The choice follows the
       context's proxy only, so every peer connection of a context shows the
-      same network; with a TURN server over TCP or TLS the real agent also
-      gathers and checks through the proxy, for the relay a call needs, and
-      the agent behind the proxy adds the srflx and errors of the UDP
-      servers. Known gaps: a page that runs its own STUN server can tell no
-      Binding Request reached it; behind such a proxy a page's own two peer
-      connections do not connect, where stock's do over this host's address;
-      and a TURN server over UDP gives a srflx but no relay candidate.
+      same network; with a TURN server the real agent also gathers and checks
+      through the proxy, for the relay a call needs, and the agent behind the
+      proxy adds the srflx and errors of the UDP servers. A TURN server given
+      over UDP is asked over TCP through the proxy, and its relay shows as
+      stock's over UDP: foundation, priority, relayProtocol "udp"
+      (zzzz-webrtc-ice-4-udp-turn-relay.patch). Known gaps: a page that runs
+      its own STUN or TURN server can tell no Binding Request reached it and
+      the allocation came over TCP; a server that takes no TCP gives no
+      relay; and behind such a proxy a page's own two peer connections do
+      not connect, where stock's do over this host's address.
       aliasmode:webrtcFakeIce
       false gives Camoufox's UDP-blocked machine instead. Behind a SOCKS5
       proxy that relays UDP the real agent works through the relay and a
