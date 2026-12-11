@@ -30,6 +30,9 @@ class SimpleChannel {
     // This way, the other end can distinguish between the old peer with a new transport and a new peer.
     this._uid = uid;
     this._connectedToUID = undefined;
+    // Runs before this end sends a message or a reply, so an owner that holds
+    // events back (a page's console messages) sends them first, in order.
+    this.beforeSend = () => {};
   }
 
   bindToActor(actor) {
@@ -150,6 +153,7 @@ class SimpleChannel {
   async _send(namespace, connectorId, methodName, ...params) {
     if (this._disposed)
       throw new Error(`ERROR: channel ${this._name} is already disposed! Cannot send "${methodName}" to "${namespace}"`);
+    this.beforeSend();
     const id = ++this._messageId;
     const message = {requestId: id, methodName, params, namespace};
     const promise = new Promise((resolve, reject) => {
@@ -239,6 +243,7 @@ class SimpleChannel {
       } catch (error) {
         response = {responseId: data.requestId, error: `error in channel "${this._name}": exception while running method "${data.methodName}" in namespace "${namespace}": ${error.message} ${error.stack}`};
       }
+      this.beforeSend();
       // The connection might have changed during the ASYNCHRONOUS handler execution.
       // We only need to buffer & send response if we are connected to the same
       // end.

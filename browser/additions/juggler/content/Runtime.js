@@ -332,6 +332,7 @@ class Runtime {
     this._executionContexts = new Map();
     this._windowToExecutionContext = new Map();
     this._eventListeners = [];
+    this._consoleQueue = [];
     if (isWorker) {
       this._registerWorkerConsoleHandler();
     } else {
@@ -496,7 +497,35 @@ class Runtime {
     const Ci = Components.interfaces;
     const Cc = Components.classes;
     const ConsoleAPIStorage = Cc["@mozilla.org/consoleAPI-storage;1"].getService(Ci.nsIConsoleAPIStorage);
+    // Camoufox: this runs inside the page's console call, so it only queues
+    // the message; sending it from the call is a cost a page times
+    // (juggler-console-sent-after-the-call in ci/tribal-rules.yml).
     const onMessage = ({ wrappedJSObject }) => {
+      this._consoleQueue.push(wrappedJSObject);
+      if (this._consoleQueue.length === 1)
+        this._scheduleConsoleFlush();
+    }
+    ConsoleAPIStorage.addLogEventListener(
+      onMessage,
+      Cc["@mozilla.org/systemprincipal;1"].createInstance(Ci.nsIPrincipal)
+    );
+    this._eventListeners.push(() => ConsoleAPIStorage.removeLogEventListener(onMessage));
+  }
+
+  _scheduleConsoleFlush() {
+    ChromeUtils.idleDispatch(deadline => this.flushConsoleQueue(deadline), {timeout: 100});
+  }
+
+  // From an idle task it stops when the idle period ends, so it never holds up
+  // the page's next timer or frame; the rest waits for the next one.
+  flushConsoleQueue(deadline) {
+    const messages = this._consoleQueue;
+    this._consoleQueue = [];
+    let i = 0;
+    for (; i < messages.length; i++) {
+      if (deadline && !deadline.didTimeout && deadline.timeRemaining() <= 0)
+        break;
+      const message = messages[i];
       const executionContext = Array.from(this._executionContexts.values()).find(context => {
         // There is no easy way to determine isolated world context and we normally don't write
         // objects to console from utility worlds so we always return main world context here.
@@ -506,20 +535,25 @@ class Runtime {
         try {
           // `windowGlobalChild` might be dead already; accessing it will throw an error, message in a console,
           // and infinite recursion.
-          return domWindow && domWindow.windowGlobalChild.innerWindowId === wrappedJSObject.innerID;
+          return domWindow && domWindow.windowGlobalChild.innerWindowId === message.innerID;
         } catch (e) {
           return false;
         }
       });
       if (!executionContext)
-        return;
-      this._onConsoleMessage(executionContext, wrappedJSObject);
+        continue;
+      // An object of a window that has closed since the call is dead now. Its
+      // message is lost, but the send this flush runs ahead of must not be.
+      try {
+        this._onConsoleMessage(executionContext, message);
+      } catch (e) {
+        dump(`WARNING: ${e.message}\n`);
+      }
     }
-    ConsoleAPIStorage.addLogEventListener(
-      onMessage,
-      Cc["@mozilla.org/systemprincipal;1"].createInstance(Ci.nsIPrincipal)
-    );
-    this._eventListeners.push(() => ConsoleAPIStorage.removeLogEventListener(onMessage));
+    if (i < messages.length) {
+      this._consoleQueue = messages.slice(i).concat(this._consoleQueue);
+      this._scheduleConsoleFlush();
+    }
   }
 
   _registerWorkerConsoleHandler() {
@@ -551,6 +585,7 @@ class Runtime {
     for (const tearDown of this._eventListeners)
       tearDown.call(null);
     this._eventListeners = [];
+    this._consoleQueue = [];
   }
 
   async _awaitPromise(executionContext, obj, exceptionDetails = {}) {
@@ -647,6 +682,8 @@ class Runtime {
   }
 
   destroyExecutionContext(destroyedContext) {
+    // Its queued messages go out before it is gone, as they did when sent from the call.
+    this.flushConsoleQueue();
     if (destroyedContext._mainWorldContext) {
       this._destroyMainWorldContext(destroyedContext._mainWorldContext);
       destroyedContext._mainWorldContext = null;

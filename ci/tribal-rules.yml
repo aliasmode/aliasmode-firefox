@@ -1021,6 +1021,37 @@ rules:
       which every Firefox registers. contentaccessible-parity.py compares the
       registered names with a stock release and runs the Worker probe.
 
+  - id: juggler-console-sent-after-the-call
+    title: A page's console call only queues its message; Juggler sends it when the thread is idle, or first when it sends anything else
+    check: manual   # browser/tests/playwright/patches/driven-console-cost.py
+    evidence:
+      - "measured 2026-12-10, 159.0-beta.43 on Linux under Playwright: console.debug() took 37-63 us against stock 159.0.1's 5-9 us and the same build's 5-8 us with no driver; with Juggler's listener returning at once it took 4-8 us, and converting the arguments without sending them 8-11 us, so the cost was the send from inside the call"
+      - "a public checker that times 40 console.debug() calls in a loop reported a debugger attached to this build at 50-75 us per call"
+      - "measured 2026-12-10, sending from a microtask: 25-45 us per call when the page awaits after each call (stock 2.5-5); from a normal task: a MessageChannel reply queued after 400 calls waited 25-30 us per call (stock 2.5-7.5); from an idle task: 5-10 us"
+      - "measured 2026-12-10: after 600 console.debug() calls, the longest gap between a page's 0 ms timers was 22-34 ms with the whole queue sent in one idle task, 6 ms when the send stops at the end of each idle period, 5 ms in stock"
+      - "measured 2026-12-10: an argument of a window that closed before the send is a dead object, and converting it throws"
+    rationale: >-
+      Juggler's ConsoleAPIStorage listener runs synchronously inside the
+      page's console call. Turning the arguments into remote objects and
+      sending them to the parent there made every call cost several times
+      a stock one, which a page measures with no reference machine. The
+      call now only queues the raw message. The queue is sent from idle
+      tasks (at most 100 ms later on a page that never goes idle),
+      stopping when each idle period ends, because a page that awaits
+      after logging sees a microtask's work, one that waits for a message
+      event sees a normal task's, and one that times its timers sees an
+      idle task that runs past its period. Order is kept by the channel
+      instead: SimpleChannel runs the flush before it sends any event or
+      reply, and Runtime before it destroys an execution context, so the
+      client still gets console messages in order and before the reply to
+      an evaluate that logged them, before a binding call or page error
+      that followed them, and before their context goes away. One case is
+      lost: a message logged just before a window closes itself in the
+      same task, because the close reaches the parent first; sending from
+      a microtask loses it too. Worker consoles still send from the call:
+      the parent drops the page's copy of a worker message by matching it
+      against the worker's copy, which has to arrive first.
+
   # -------------------------------------------------------------------------
   # Releases
   # -------------------------------------------------------------------------

@@ -58,6 +58,7 @@ export class PageAgent {
     this._browserPage = browserChannel.connect('page');
     this._frameTree = frameTree;
     this._runtime = frameTree.runtime();
+    browserChannel.beforeSend = () => this._runtime.flushConsoleQueue();
 
     this._workerData = new Map();
 

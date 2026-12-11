@@ -1,0 +1,238 @@
+r"""
+Verify a profile's canvas varies only what a machine rasterizes, and reads back
+the same through every path.
+
+aliasmode:canvasSeed gives each profile its own anti-aliased edges, lines and
+gradients (canvas-readback-noise.patch, zz-webgl-readback-noise.patch), as
+another GPU or rasterizer would. Data a page writes or decodes is the same on
+every machine, so a page that round-trips it and finds a change has found a
+modified browser. With a seed:
+
+  - putImageData then getImageData, toDataURL decoded through an <img>, and
+    toBlob decoded through createImageBitmap give back every byte written;
+  - solid pixel-aligned rectangles next to text read back as filled, and a
+    gradient filling whole pixels within half a level of its exact blend;
+  - pixels written after text was drawn read back as written;
+  - a canvas with text reads back alike through getImageData, a second read,
+    drawImage into another canvas, createImageBitmap and toDataURL;
+  - WebGL scissored clears read back as cleared, and after a draw call
+    readPixels agrees with drawImage into a 2D canvas and createImageBitmap;
+  - the same seed reads the same text pixels on a second launch, and another
+    seed other ones (no cross-profile link).
+
+    python tests/patches/canvas-readback-round-trips.py
+"""
+
+import copy
+import http.server
+import json
+import os
+import sys
+import threading
+
+PROBE = """(async () => {
+  const diff = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) n++; return n; };
+  const ctx2d = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h;
+    return [c, c.getContext('2d', { willReadFrequently: true })]; };
+  const read = (c) => c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+  const drawn = async (source, w, h) => { const [c, x] = ctx2d(w, h); x.drawImage(source, 0, 0); return read(c); };
+  const decoded = (url) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
+  const out = {};
+
+  // Data the page wrote, round-tripped through the encoders and decoders.
+  const [put, px] = ctx2d(64, 64);
+  const want = px.createImageData(64, 64);
+  for (let i = 0; i < want.data.length; i += 4) {
+    want.data[i] = (i * 7) & 255; want.data[i + 1] = (i * 13) & 255; want.data[i + 2] = (i * 29) & 255; want.data[i + 3] = 255;
+  }
+  px.putImageData(want, 0, 0);
+  out.put = [
+    diff(read(put), want.data),
+    diff(await drawn(await decoded(put.toDataURL('image/png')), 64, 64), want.data),
+    diff(await drawn(await createImageBitmap(await new Promise((r) => put.toBlob(r, 'image/png'))), 64, 64), want.data),
+  ];
+
+  // Text over solid rectangles, then data written after the text.
+  const [text, tx] = ctx2d(256, 64);
+  tx.fillStyle = 'rgb(97,113,131)'; tx.fillRect(0, 0, 256, 64);
+  tx.fillStyle = 'rgb(201,102,53)'; tx.fillRect(8, 24, 60, 30);
+  tx.font = '14px sans-serif'; tx.fillStyle = '#123456';
+  tx.fillText('Cwm fjordbank glyphs vext quiz', 4, 14);
+  tx.beginPath(); tx.arc(200, 40, 15, 0, Math.PI * 2); tx.strokeStyle = '#a0f'; tx.stroke();
+  const tile = tx.createImageData(16, 16);
+  for (let i = 0; i < tile.data.length; i += 4) {
+    tile.data[i] = (i * 11) & 255; tile.data[i + 1] = (i * 5) & 255; tile.data[i + 2] = (i * 3) & 255; tile.data[i + 3] = 255;
+  }
+  tx.putImageData(tile, 100, 40);
+  const first = read(text);
+  let rects = 0;
+  for (let y = 20; y < 64; y++) for (let x = 0; x < 160; x++) {
+    if (x >= 100 && x < 116 && y >= 40 && y < 56) continue;
+    const i = (y * 256 + x) * 4, inside = x >= 8 && x < 68 && y >= 24 && y < 54;
+    const e = inside ? [201, 102, 53] : [97, 113, 131];
+    if (first[i] !== e[0] || first[i + 1] !== e[1] || first[i + 2] !== e[2] || first[i + 3] !== 255) rects++;
+  }
+  out.rects = rects;
+  out.tile = diff(tx.getImageData(100, 40, 16, 16).data, tile.data);
+  out.text = [
+    diff(read(text), first),
+    diff(await drawn(text, 256, 64), first),
+    diff(await drawn(await createImageBitmap(text), 256, 64), first),
+    diff(await drawn(await decoded(text.toDataURL()), 256, 64), first),
+  ];
+  let h = 0x811c9dc5;
+  for (let y = 0; y < 20; y++) for (let x = 0; x < 256 * 4; x++) h = Math.imul(h ^ first[y * 1024 + x], 16777619) >>> 0;
+  out.textHash = h.toString(16);
+
+  // A gradient filling whole pixels, and text drawn after it whose ink starts
+  // on the row below: a known answer, within half a level of the exact blend
+  // on every machine.
+  const [grad, gx] = ctx2d(96, 48);
+  const g = gx.createLinearGradient(0, 0, 96, 0);
+  g.addColorStop(0, 'rgb(20,200,90)'); g.addColorStop(1, 'rgb(230,40,160)');
+  gx.fillStyle = g; gx.fillRect(0, 20, 96, 8);
+  gx.fillStyle = '#000'; gx.font = '13px serif';
+  gx.fillText('Cwm fjordbank', 2, 28 + Math.ceil(gx.measureText('Cwm fjordbank').actualBoundingBoxAscent));
+  gx.beginPath(); gx.arc(80, 8, 6, 0, Math.PI * 2); gx.fill();
+  const gd = read(grad);
+  let blendOff = 0;
+  for (let y = 20; y < 28; y++) for (let x = 0; x < 96; x++) {
+    const at = (y * 96 + x) * 4, t = (x + 0.5) / 96;
+    const e = [20 + 210 * t, 200 - 160 * t, 90 + 70 * t];
+    for (let c = 0; c < 3; c++) if (Math.abs(gd[at + c] - e[c]) >= 1.5) { blendOff++; break; }
+  }
+  out.gradient = blendOff;
+
+  // WebGL: scissored clears, then a draw call.
+  const gc = document.createElement('canvas'); gc.width = gc.height = 64;
+  const gl = gc.getContext('webgl', { preserveDrawingBuffer: true, antialias: false });
+  const pixels = () => { const p = new Uint8Array(64 * 64 * 4); gl.readPixels(0, 0, 64, 64, gl.RGBA, gl.UNSIGNED_BYTE, p); return p; };
+  const quads = [[0, 0, 51, 102, 153], [32, 0, 201, 60, 90], [0, 32, 90, 201, 60], [32, 32, 17, 34, 68]];
+  gl.enable(gl.SCISSOR_TEST);
+  for (const q of quads) { gl.scissor(q[0], q[1], 32, 32); gl.clearColor(q[2] / 255, q[3] / 255, q[4] / 255, 1); gl.clear(gl.COLOR_BUFFER_BIT); }
+  gl.disable(gl.SCISSOR_TEST);
+  const flat = pixels();
+  let cleared = 0;
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) {
+    const q = quads[(y >= 32 ? 2 : 0) + (x >= 32 ? 1 : 0)], i = (y * 64 + x) * 4;
+    if (flat[i] !== q[2] || flat[i + 1] !== q[3] || flat[i + 2] !== q[4] || flat[i + 3] !== 255) cleared++;
+  }
+  out.cleared = cleared;
+  const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); return o; };
+  const p = gl.createProgram();
+  gl.attachShader(p, sh(gl.VERTEX_SHADER, 'attribute vec2 a;varying vec2 v;void main(){v=a;gl_Position=vec4(a,0.,1.);}'));
+  gl.attachShader(p, sh(gl.FRAGMENT_SHADER, 'precision mediump float;varying vec2 v;void main(){gl_FragColor=vec4(v*.5+.5,sin(v.x*9.)*.5+.5,1.);}'));
+  gl.bindAttribLocation(p, 0, 'a'); gl.linkProgram(p); gl.useProgram(p);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, 0, 1]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  const full = pixels();
+  const flipped = new Uint8Array(full.length);
+  for (let y = 0; y < 64; y++) flipped.set(full.subarray((63 - y) * 256, (64 - y) * 256), y * 256);
+  out.gl = [
+    diff(pixels(), full),
+    diff(await drawn(gc, 64, 64), flipped),
+    diff(await drawn(await createImageBitmap(gc), 64, 64), flipped),
+  ];
+  return out;
+})().then((out) => { document.documentElement.dataset.out = JSON.stringify(out); },
+          (e) => { document.documentElement.dataset.out = JSON.stringify({ error: String(e) }); });"""
+
+
+def identity(seed: int) -> dict:
+    """Launch options with one identity drawn once, as a profile keeps it."""
+    from camoufox.utils import launch_options
+    # The host's own OS: an identity of another OS gets the launcher's canvas
+    # placeholder, not the seed's pixels.
+    host = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
+    kwargs = dict(headless=True, os=host, config={"aliasmode:canvasSeed": seed},
+                  i_know_what_im_doing=True)
+    if os.environ.get("CAMOUFOX_EXECUTABLE_PATH"):
+        kwargs["executable_path"] = os.environ["CAMOUFOX_EXECUTABLE_PATH"]
+    return launch_options(**kwargs)
+
+
+def with_seed(options: dict, seed: int) -> dict:
+    """The same identity with another canvas seed."""
+    options = copy.deepcopy(options)
+    env = options["env"]
+    keys = sorted((k for k in env if k.startswith("CAMOU_CONFIG_")), key=lambda k: int(k.rsplit("_", 1)[1]))
+    config = json.loads("".join(env.pop(k) for k in keys))
+    config["aliasmode:canvasSeed"] = seed
+    env["CAMOU_CONFIG_1"] = json.dumps(config)
+    return options
+
+
+def probe(port: int, options: dict) -> dict:
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        browser = p.firefox.launch(**options)
+        try:
+            page = browser.new_page()
+            page.goto(f"http://127.0.0.1:{port}/")
+            # The probe runs as the page's own script: canvas pixels are read in
+            # the page's world, as a site reads them.
+            page.wait_for_function("() => document.documentElement.dataset.out")
+            out = json.loads(page.evaluate("() => document.documentElement.dataset.out"))
+            if "error" in out:
+                raise RuntimeError(out["error"])
+            return out
+        finally:
+            browser.close()
+
+
+def main() -> int:
+    class Page(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(b"<!doctype html><title>canvas</title><script>" + PROBE.encode() + b"</script>")
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+    try:
+        options = identity(1234567)
+        first, second = probe(port, options), probe(port, options)
+        other = probe(port, with_seed(options, 7654321))
+    finally:
+        server.shutdown()
+    print(f"  seed 1234567, launch 1: {json.dumps(first)}")
+    print(f"  seed 1234567, launch 2: text {second['textHash']}")
+    print(f"  seed 7654321          : text {other['textHash']}")
+    failures = []
+    for run in (first, other):
+        if any(run["put"]):
+            failures.append(f"written pixels changed (direct, via <img>, via ImageBitmap): {run['put']}")
+        if run["rects"]:
+            failures.append(f"{run['rects']} pixels of solid rectangles next to text read back changed")
+        if run["gradient"]:
+            failures.append(f"{run['gradient']} pixels of a gradient fill read back off its exact blend")
+        if run["tile"]:
+            failures.append(f"{run['tile']} bytes written after the text read back changed")
+        if any(run["text"]):
+            failures.append(f"text reads back differently by path (again, drawImage, ImageBitmap, toDataURL): {run['text']}")
+        if run["cleared"]:
+            failures.append(f"{run['cleared']} pixels of WebGL clears read back changed")
+        if any(run["gl"]):
+            failures.append(f"a WebGL draw reads back differently by path (again, drawImage, ImageBitmap): {run['gl']}")
+    if first["textHash"] != second["textHash"]:
+        failures.append("the same seed read other text pixels on its second launch")
+    if first["textHash"] == other["textHash"]:
+        failures.append("two seeds read the same text pixels: profiles are linkable")
+    print()
+    if failures:
+        for f in sorted(set(failures)):
+            print(f"FAIL: {f}")
+        return 1
+    print("PASS: written data round-trips exactly, rasterized pixels are the seed's on every path.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

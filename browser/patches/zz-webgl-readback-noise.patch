@@ -17,7 +17,7 @@ diff --git a/dom/canvas/ClientWebGLContext.cpp b/dom/canvas/ClientWebGLContext.c
  #include "mozilla/gfx/Swizzle.h"
  #include "mozilla/gfx/gfxVars.h"
  #include "mozilla/ipc/Shmem.h"
-@@ -1372,6 +1374,29 @@ ClientWebGLContext::BackBufferSnapshotAsync() {
+@@ -1372,6 +1374,47 @@ ClientWebGLContext::BackBufferSnapshotAsync() {
    return DoReadPixelsAsync();
  }
  
@@ -44,10 +44,28 @@ diff --git a/dom/canvas/ClientWebGLContext.cpp b/dom/canvas/ClientWebGLContext.c
 +  return copy;
 +}
 +
++bool ClientWebGLContext::HasReadbackVariation() const {
++  return mRasterized && readback_noise::Seed();
++}
++
++already_AddRefed<gfx::SourceSurface> ClientWebGLContext::AsReadBack(
++    gfx::SourceSurface* aSnapshot, gfxAlphaType aAlphaType) {
++  if (!HasReadbackVariation()) {
++    return do_AddRef(aSnapshot);
++  }
++  RefPtr<gfx::DataSourceSurface> data = aSnapshot->GetDataSurface();
++  if (!data) {
++    return nullptr;
++  }
++  RefPtr<gfx::SourceSurface> varied =
++      WithReadbackNoise(data, aAlphaType != gfxAlphaType::NonPremult);
++  return varied.forget();
++}
++
  UniquePtr<uint8_t[]> ClientWebGLContext::GetImageBuffer(
      mozilla::CanvasUtils::ImageExtraction aExtractionBehavior,
      int32_t* out_format, gfx::IntSize* out_imageSize) {
-@@ -1389,8 +1414,11 @@ UniquePtr<uint8_t[]> ClientWebGLContext::GetImageBuffer(
+@@ -1389,8 +1432,11 @@ UniquePtr<uint8_t[]> ClientWebGLContext::GetImageBuffer(
    if (!snapshot) return nullptr;
  
    RefPtr<gfx::DataSourceSurface> dataSurface = snapshot->GetDataSurface();
@@ -60,7 +78,7 @@ diff --git a/dom/canvas/ClientWebGLContext.cpp b/dom/canvas/ClientWebGLContext.c
    *out_imageSize = dataSurface->GetSize();
  
    nsRFPService::PotentiallyDumpImage(PrincipalOrNull(), dataSurface);
-@@ -1420,6 +1448,9 @@ ClientWebGLContext::GetInputStream(
+@@ -1420,6 +1466,9 @@ ClientWebGLContext::GetInputStream(
  
    RefPtr<gfx::DataSourceSurface> dataSurface = snapshot->GetDataSurface();
    const auto& premultAlpha = notLost->info.options.premultipliedAlpha;
@@ -70,7 +88,23 @@ diff --git a/dom/canvas/ClientWebGLContext.cpp b/dom/canvas/ClientWebGLContext.c
  
    nsRFPService::PotentiallyDumpImage(PrincipalOrNull(), dataSurface);
    if (extractionBehavior == CanvasUtils::ImageExtraction::Randomize) {
-@@ -5732,6 +5763,7 @@ void ClientWebGLContext::ReadPixels(GLint x, GLint y, GLsizei width,
+@@ -5647,6 +5696,7 @@ void ClientWebGLContext::VertexAttribPointerImpl(bool isFuncInt, GLuint index,
+ void ClientWebGLContext::DrawArraysInstanced(GLenum mode, GLint first,
+                                              GLsizei count, GLsizei primcount) {
+   Run<RPROC(DrawArraysInstanced)>(mode, first, count, primcount);
++  mRasterized = true;
+   AfterDrawCall();
+ }
+ 
+@@ -5654,6 +5704,7 @@ void ClientWebGLContext::DrawElementsInstanced(GLenum mode, GLsizei count,
+                                                GLenum type, WebGLintptr offset,
+                                                GLsizei primcount) {
+   Run<RPROC(DrawElementsInstanced)>(mode, count, type, offset, primcount);
++  mRasterized = true;
+   AfterDrawCall();
+ }
+ 
+@@ -5732,6 +5783,7 @@ void ClientWebGLContext::ReadPixels(GLint x, GLint y, GLsizei width,
        } else {
          RecordCanvasUsage(CanvasExtractionAPI::ReadPixels,
                            CSSIntSize(width, height));
@@ -78,7 +112,7 @@ diff --git a/dom/canvas/ClientWebGLContext.cpp b/dom/canvas/ClientWebGLContext.c
          if (extraction == CanvasUtils::ImageExtraction::Randomize) {
            const auto pii = webgl::PackingInfoInfo::For(desc.pi);
            // DoReadPixels() requres pii to be Some().
-@@ -5758,6 +5790,55 @@ void ClientWebGLContext::ReadPixels(GLint x, GLint y, GLsizei width,
+@@ -5758,6 +5810,55 @@ void ClientWebGLContext::ReadPixels(GLint x, GLint y, GLsizei width,
    });
  }
  
@@ -137,7 +171,18 @@ diff --git a/dom/canvas/ClientWebGLContext.cpp b/dom/canvas/ClientWebGLContext.c
 diff --git a/dom/canvas/ClientWebGLContext.h b/dom/canvas/ClientWebGLContext.h
 --- a/dom/canvas/ClientWebGLContext.h
 +++ b/dom/canvas/ClientWebGLContext.h
-@@ -1137,6 +1137,8 @@ class ClientWebGLContext final : public nsICanvasRenderingContextInternal,
+@@ -1018,6 +1018,10 @@ class ClientWebGLContext final : public nsICanvasRenderingContextInternal,
+   already_AddRefed<mozilla::gfx::SourceSurface> GetSurfaceSnapshot(
+       gfxAlphaType* out_alphaType) override;
+ 
++  bool HasReadbackVariation() const override;
++  already_AddRefed<mozilla::gfx::SourceSurface> AsReadBack(
++      mozilla::gfx::SourceSurface* aSnapshot, gfxAlphaType aAlphaType) override;
++
+   bool SupportAsyncSnapshot() override;
+ 
+   RefPtr<dom::HTMLCanvasElement::SurfaceSnapshotPromise>
+@@ -1137,6 +1141,8 @@ class ClientWebGLContext final : public nsICanvasRenderingContextInternal,
    RefPtr<gfx::DataSourceSurface> BackBufferSnapshot();
    [[nodiscard]] bool DoReadPixels(const webgl::ReadPixelsDesc&,
                                    Span<uint8_t>) const;
@@ -146,21 +191,13 @@ diff --git a/dom/canvas/ClientWebGLContext.h b/dom/canvas/ClientWebGLContext.h
  
    RefPtr<dom::HTMLCanvasElement::SurfaceSnapshotPromise>
    BackBufferSnapshotAsync();
-@@ -1149,6 +1151,9 @@ class ClientWebGLContext final : public nsICanvasRenderingContextInternal,
+@@ -1149,6 +1155,9 @@ class ClientWebGLContext final : public nsICanvasRenderingContextInternal,
    // -
  
    mutable bool mAutoFlushPending = false;
-+  // Whether anything has been drawn: a context that only cleared reads back
-+  // as cleared.
++  // Whether a draw call has rendered anything: a context that only cleared,
++  // blitted or uploaded reads back as written.
 +  bool mRasterized = false;
  
    void AutoEnqueueFlush() const {
      if (mAutoFlushPending) [[likely]] {
-@@ -1179,6 +1184,7 @@ class ClientWebGLContext final : public nsICanvasRenderingContextInternal,
-   // -
- 
-   void AfterDrawCall() {
-+    mRasterized = true;
-     if (!mNotLost) return;
-     const auto& state = State();
-     if (!state.mBoundDrawFb) {

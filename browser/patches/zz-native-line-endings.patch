@@ -1,0 +1,306 @@
+diff --git a/dom/base/NavigatorManager.cpp b/dom/base/NavigatorManager.cpp
+--- a/dom/base/NavigatorManager.cpp
++++ b/dom/base/NavigatorManager.cpp
+@@ -1,6 +1,11 @@
+ /* Camoufox: Per-context navigator property manager */
+ #include "NavigatorManager.h"
+ #include "MaskConfig.hpp"
++#include "mozilla/dom/WorkerPrivate.h"
++#include "nsCRT.h"
++#include "nsIDocumentEncoder.h"
++#include "nsIGlobalObject.h"
++#include "nsThreadUtils.h"
+ 
+ namespace mozilla {
+ namespace dom {
+@@ -44,5 +49,39 @@ bool NavigatorManager::IsAppVersionFunctionEnabledForWebIDL(JSContext* aCx,
+   return RoverfoxStorageManager::IsSetterOffered(aObj, "nav_appver");
+ }
+ 
++static bool LineBreakIsCRLF(uint32_t aUserContextId) {
++  switch (NavigatorManager::GetSpoofedOS(aUserContextId)) {
++    case MaskConfig::SpoofedOS::Windows:
++      return true;
++    case MaskConfig::SpoofedOS::MacOS:
++    case MaskConfig::SpoofedOS::Linux:
++      return false;
++    default:
++      return NS_LINEBREAK_LEN == 2;
++  }
++}
++
++/* static */
++bool NavigatorManager::NativeLineBreakIsCRLF(nsIGlobalObject* aGlobal) {
++  // A worker thread cannot read its global's principal; its WorkerPrivate
++  // carries the same origin attributes.
++  if (NS_IsMainThread()) {
++    return LineBreakIsCRLF(
++        RoverfoxStorageManager::UserContextId(aGlobal->PrincipalOrNull()));
++  }
++  WorkerPrivate* worker = GetCurrentThreadWorkerPrivate();
++  return LineBreakIsCRLF(worker ? worker->GetOriginAttributes().mUserContextId
++                                : 0);
++}
++
++/* static */
++uint32_t NavigatorManager::NativeLineBreakEncoderFlags(const nsINode& aNode) {
++  uint32_t flags = nsIDocumentEncoder::OutputLFLineBreak;
++  if (LineBreakIsCRLF(RoverfoxStorageManager::UserContextId(&aNode))) {
++    flags |= nsIDocumentEncoder::OutputCRLineBreak;
++  }
++  return flags;
++}
++
+ }  // namespace dom
+ }  // namespace mozilla
+diff --git a/dom/base/NavigatorManager.h b/dom/base/NavigatorManager.h
+--- a/dom/base/NavigatorManager.h
++++ b/dom/base/NavigatorManager.h
+@@ -9,6 +9,8 @@ namespace MaskConfig {
+ enum class SpoofedOS;
+ }
+ 
++class nsIGlobalObject;
++
+ namespace mozilla {
+ namespace dom {
+ 
+@@ -33,6 +35,15 @@ class NavigatorManager {
+   // else the launch's, as Navigator::GetPlatform answers.
+   static MaskConfig::SpoofedOS GetSpoofedOS(uint32_t aId);
+ 
++  // The line break a page reads as native (Blob endings "native",
++  // Selection.toString(), XMLSerializer, a dragged selection's text) is its
++  // context's OS's: CRLF for Windows, LF for macOS and Linux, and the build's
++  // when it presents none of them. aGlobal is a window's, or a worker's on
++  // its own thread.
++  static bool NativeLineBreakIsCRLF(nsIGlobalObject* aGlobal);
++  // The nsIDocumentEncoder flags that write it for aNode's context.
++  static uint32_t NativeLineBreakEncoderFlags(const nsINode& aNode);
++
+   // Oscpu (e.g. "Windows NT 10.0; Win64; x64")
+   static void SetOscpu(uint32_t aId, const nsAString& aValue) {
+     nsAutoString key;
+diff --git a/dom/base/Selection.cpp b/dom/base/Selection.cpp
+--- a/dom/base/Selection.cpp
++++ b/dom/base/Selection.cpp
+@@ -37,6 +37,7 @@
+ #include "mozilla/dom/ChildIterator.h"
+ #include "mozilla/dom/Document.h"
+ #include "mozilla/dom/Element.h"
++#include "mozilla/dom/NavigatorManager.h"
+ #include "mozilla/dom/Range.h"
+ #include "mozilla/dom/SelectionBinding.h"
+ #include "mozilla/dom/ShadowRoot.h"
+@@ -580,6 +581,10 @@ void Selection::Stringify(nsAString& aResult, CallerType aCallerType,
+ 
+   IgnoredErrorResult rv;
+   uint32_t flags = nsIDocumentEncoder::SkipInvisibleContent;
++  // AliasMode: the line breaks of the page's OS, not the build's.
++  if (Document* doc = GetDocument()) {
++    flags |= NavigatorManager::NativeLineBreakEncoderFlags(*doc);
++  }
+   if (StaticPrefs::dom_selection_mimic_chrome_tostring_enabled() &&
+       Type() == SelectionType::eNormal &&
+       aCallerType == CallerType::NonSystem) {
+diff --git a/dom/base/nsCopySupport.cpp b/dom/base/nsCopySupport.cpp
+--- a/dom/base/nsCopySupport.cpp
++++ b/dom/base/nsCopySupport.cpp
+@@ -10,6 +10,7 @@
+ #include "mozilla/dom/BrowsingContext.h"
+ #include "mozilla/dom/DataTransfer.h"
+ #include "mozilla/dom/Document.h"
++#include "mozilla/dom/NavigatorManager.h"
+ #include "mozilla/dom/Range.h"
+ #include "nsComponentManagerUtils.h"
+ #include "nsFocusManager.h"
+@@ -148,7 +149,9 @@ static nsresult EncodeForTextPlain(nsIDocumentEncoder& aEncoder,
+           (aAdditionalEncoderFlags &
+            (nsIDocumentEncoder::OutputNoScriptContent |
+             nsIDocumentEncoder::OutputRubyAnnotation |
+-            nsIDocumentEncoder::AllowCrossShadowBoundary));
++            nsIDocumentEncoder::AllowCrossShadowBoundary |
++            nsIDocumentEncoder::OutputCRLineBreak |
++            nsIDocumentEncoder::OutputLFLineBreak));
+ 
+   mimeType.AssignLiteral(kTextMime);
+   rv = aEncoder.Init(&aDocument, mimeType, flags);
+@@ -425,8 +428,13 @@ nsresult nsCopySupport::GetTransferableForSelection(
+   NS_ENSURE_TRUE(aDoc, NS_ERROR_NULL_POINTER);
+   NS_ENSURE_TRUE(aTransferable, NS_ERROR_NULL_POINTER);
+ 
+-  const uint32_t additionalFlags = nsIDocumentEncoder::SkipInvisibleContent |
+-                                   nsIDocumentEncoder::AllowCrossShadowBoundary;
++  // AliasMode: a drag's data reaches the page as it is, so it carries the
++  // page's OS's line breaks. The clipboard's keep the host's: a paste reaches
++  // a page with LF on every OS.
++  const uint32_t additionalFlags =
++      nsIDocumentEncoder::SkipInvisibleContent |
++      nsIDocumentEncoder::AllowCrossShadowBoundary |
++      NavigatorManager::NativeLineBreakEncoderFlags(*aDoc);
+ 
+   return EncodeDocumentWithContextAndCreateTransferable(
+       *aDoc, aSel, additionalFlags, aTransferable);
+@@ -454,7 +462,8 @@ nsresult nsCopySupport::GetTransferableForNode(
+     return result.StealNSResult();
+   }
+   // It's not the primary selection - so don't skip invisible content.
+-  uint32_t additionalFlags = 0;
++  uint32_t additionalFlags =
++      NavigatorManager::NativeLineBreakEncoderFlags(*aDoc);
+   return EncodeDocumentWithContextAndCreateTransferable(
+       *aDoc, selection, additionalFlags, aTransferable);
+ }
+diff --git a/dom/file/Blob.cpp b/dom/file/Blob.cpp
+--- a/dom/file/Blob.cpp
++++ b/dom/file/Blob.cpp
+@@ -13,6 +13,7 @@
+ #include "js/Object.h"
+ #include "mozilla/HoldDropJSObjects.h"
+ #include "mozilla/dom/BlobBinding.h"
++#include "mozilla/dom/NavigatorManager.h"
+ #include "mozilla/dom/ReadableStream.h"
+ #include "mozilla/dom/WorkerCommon.h"
+ #include "mozilla/dom/WorkerPrivate.h"
+@@ -235,9 +236,11 @@ already_AddRefed<Blob> Blob::Constructor(
+   if (aData.WasPassed()) {
+     nsAutoString type(aBag.mType);
+     MakeValidBlobType(type);
+-    impl->InitializeBlob(aData.Value(), type,
+-                         aBag.mEndings == EndingType::Native,
+-                         global->GetRTPCallerType(), aRv);
++    const bool nativeEOL = aBag.mEndings == EndingType::Native;
++    impl->InitializeBlob(
++        aData.Value(), type, nativeEOL,
++        nativeEOL && NavigatorManager::NativeLineBreakIsCRLF(global),
++        global->GetRTPCallerType(), aRv);
+   } else {
+     impl->InitializeBlob(global->GetRTPCallerType(), aRv);
+   }
+diff --git a/dom/file/BlobSet.cpp b/dom/file/BlobSet.cpp
+--- a/dom/file/BlobSet.cpp
++++ b/dom/file/BlobSet.cpp
+@@ -36,7 +36,7 @@ nsresult BlobSet::AppendVector(Vector<uint8_t>&& aData) {
+ }
+ 
+ nsresult BlobSet::AppendUTF8String(const nsACString& aUTF8String,
+-                                   bool nativeEOL) {
++                                   bool nativeEOL, bool aCRLF) {
+   nsCString utf8Str;
+   if (NS_WARN_IF(!utf8Str.Assign(aUTF8String, mozilla::fallible))) {
+     return NS_ERROR_OUT_OF_MEMORY;
+@@ -50,12 +50,10 @@ nsresult BlobSet::AppendUTF8String(const nsACString& aUTF8String,
+         return NS_ERROR_OUT_OF_MEMORY;
+       }
+     }
+-#ifdef XP_WIN
+-    if (NS_WARN_IF(
+-            !utf8Str.ReplaceSubstring("\n", "\r\n", mozilla::fallible))) {
++    if (aCRLF && NS_WARN_IF(!utf8Str.ReplaceSubstring("\n", "\r\n",
++                                                      mozilla::fallible))) {
+       return NS_ERROR_OUT_OF_MEMORY;
+     }
+-#endif
+   }
+ 
+   RefPtr<StringBlobImpl> blobImpl = StringBlobImpl::Create(utf8Str, u""_ns);
+diff --git a/dom/file/BlobSet.h b/dom/file/BlobSet.h
+--- a/dom/file/BlobSet.h
++++ b/dom/file/BlobSet.h
+@@ -20,8 +20,10 @@ class BlobSet final {
+ 
+   [[nodiscard]] nsresult AppendVector(Vector<uint8_t>&& aData);
+ 
++  // With nativeEOL, the string's line breaks become LF, or CRLF with aCRLF.
++  // AliasMode: aCRLF is the calling context's OS's, not the build's.
+   [[nodiscard]] nsresult AppendUTF8String(const nsACString& aUTF8String,
+-                                          bool nativeEOL);
++                                          bool nativeEOL, bool aCRLF);
+ 
+   [[nodiscard]] nsresult AppendBlobImpl(BlobImpl* aBlobImpl);
+ 
+diff --git a/dom/file/File.cpp b/dom/file/File.cpp
+--- a/dom/file/File.cpp
++++ b/dom/file/File.cpp
+@@ -12,6 +12,7 @@
+ #include "mozilla/dom/FileBinding.h"
+ #include "mozilla/dom/FileCreatorHelper.h"
+ #include "mozilla/dom/FileSystemUtils.h"
++#include "mozilla/dom/NavigatorManager.h"
+ #include "mozilla/dom/Promise.h"
+ #include "nsContentUtils.h"
+ #include "nsIFile.h"
+@@ -146,8 +147,11 @@ already_AddRefed<File> File::Constructor(const GlobalObject& aGlobal,
+ 
+   nsAutoString type(aBag.mType);
+   MakeValidBlobType(type);
+-  impl->InitializeBlob(aData, type, aBag.mEndings == EndingType::Native,
+-                       global->GetRTPCallerType(), aRv);
++  const bool nativeEOL = aBag.mEndings == EndingType::Native;
++  impl->InitializeBlob(
++      aData, type, nativeEOL,
++      nativeEOL && NavigatorManager::NativeLineBreakIsCRLF(global),
++      global->GetRTPCallerType(), aRv);
+   if (aRv.Failed()) {
+     return nullptr;
+   }
+diff --git a/dom/file/MultipartBlobImpl.cpp b/dom/file/MultipartBlobImpl.cpp
+--- a/dom/file/MultipartBlobImpl.cpp
++++ b/dom/file/MultipartBlobImpl.cpp
+@@ -186,7 +186,7 @@ void MultipartBlobImpl::InitializeBlob(RTPCallerType aRTPCallerType,
+ 
+ void MultipartBlobImpl::InitializeBlob(const Sequence<Blob::BlobPart>& aData,
+                                        const nsAString& aContentType,
+-                                       bool aNativeEOL,
++                                       bool aNativeEOL, bool aCRLF,
+                                        RTPCallerType aRTPCallerType,
+                                        ErrorResult& aRv) {
+   mContentType = aContentType;
+@@ -204,7 +204,8 @@ void MultipartBlobImpl::InitializeBlob(const Sequence<Blob::BlobPart>& aData,
+     }
+ 
+     else if (data.IsUTF8String()) {
+-      aRv = blobSet.AppendUTF8String(data.GetAsUTF8String(), aNativeEOL);
++      aRv = blobSet.AppendUTF8String(data.GetAsUTF8String(), aNativeEOL,
++                                     aCRLF);
+       if (aRv.Failed()) {
+         return;
+       }
+diff --git a/dom/file/MultipartBlobImpl.h b/dom/file/MultipartBlobImpl.h
+--- a/dom/file/MultipartBlobImpl.h
++++ b/dom/file/MultipartBlobImpl.h
+@@ -50,7 +50,8 @@ class MultipartBlobImpl final : public BaseBlobImpl {
+ 
+   void InitializeBlob(const Sequence<Blob::BlobPart>& aData,
+                       const nsAString& aContentType, bool aNativeEOL,
+-                      RTPCallerType aRTPCallerType, ErrorResult& aRv);
++                      bool aCRLF, RTPCallerType aRTPCallerType,
++                      ErrorResult& aRv);
+ 
+   already_AddRefed<BlobImpl> CreateSlice(uint64_t aStart, uint64_t aLength,
+                                          const nsAString& aContentType,
+diff --git a/dom/serializers/nsDOMSerializer.cpp b/dom/serializers/nsDOMSerializer.cpp
+--- a/dom/serializers/nsDOMSerializer.cpp
++++ b/dom/serializers/nsDOMSerializer.cpp
+@@ -6,6 +6,7 @@
+ 
+ #include "mozilla/Encoding.h"
+ #include "mozilla/dom/Document.h"
++#include "mozilla/dom/NavigatorManager.h"
+ #include "nsComponentManagerUtils.h"
+ #include "nsContentUtils.h"
+ #include "nsError.h"
+@@ -29,10 +30,12 @@ static already_AddRefed<nsIDocumentEncoder> SetUpEncoder(
+   bool entireDocument = (doc == &aRoot);
+ 
+   // This method will fail if no document
++  // AliasMode: the line breaks between top-level nodes are the page's OS's.
+   nsresult rv = encoder->Init(
+       doc, u"application/xhtml+xml"_ns,
+       nsIDocumentEncoder::OutputRaw |
+-          nsIDocumentEncoder::OutputDontRewriteEncodingDeclaration);
++          nsIDocumentEncoder::OutputDontRewriteEncodingDeclaration |
++          dom::NavigatorManager::NativeLineBreakEncoderFlags(*doc));
+ 
+   if (NS_FAILED(rv)) {
+     aRv.Throw(rv);
