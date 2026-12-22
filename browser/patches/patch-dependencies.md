@@ -76,6 +76,7 @@ upstream patches because their context is the fully patched tree.
 | `webgl-stated-limits.patch` | `webGl:parameters`, `webGl2:parameters` (read where the WebGL context runs, so a stated limit binds, MAX_SAMPLES included; takes the limits it binds out of `webgl-spoofing.patch`'s table, so `getParameter` reports the bound value) |
 | `focus-events-stock.patch` | (no key; Playwright's focus events in an inactive window only with the pref `aliasmode.focus.emulate_active_window`) |
 | `tab-layout-repair.patch` | (CustomizableUI migration step 29) |
+| `mac-dock-badge-size.patch` | (no key; a Dock badge image at least 512 px wide covers the whole Dock tile. `CamoufoxWindow.sys.mjs` draws `aliasmode:windowBadge` in one) |
 | `window-icon-attribute.patch` | (no key; backports bugs 2089069 and 2027947: a chrome window's `icon` attribute applies when it changes, and on GTK an absolute path loads that image file. `CamoufoxWindow.sys.mjs` sets it for `aliasmode:windowBadge`) |
 | `zz-audio-fingerprint-manager.patch` | `audio:seed` (AliasMode's copy of the Camoufox patch upstream dropped in 159) |
 | `zz-audio-noise-on-copy.patch` | `audio:seed` (needs `zz-audio-fingerprint-manager.patch`) |
