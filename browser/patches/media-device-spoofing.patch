@@ -1,5 +1,5 @@
 diff --git a/dom/media/MediaManager.cpp b/dom/media/MediaManager.cpp
-index 07725888a4..043d67c750 100644
+index a3d6a13aa5..24af803a15 100644
 --- a/dom/media/MediaManager.cpp
 +++ b/dom/media/MediaManager.cpp
 @@ -44,6 +44,7 @@
@@ -10,7 +10,49 @@ index 07725888a4..043d67c750 100644
  #include "mozilla/media/MediaTaskUtils.h"
  #include "nsAppDirectoryServiceDefs.h"
  #include "nsArray.h"
-@@ -1205,6 +1206,12 @@ LocalMediaDevice::GetMediaSource(nsAString& aMediaSource) {
+@@ -1180,11 +1181,40 @@ void LocalMediaDevice::GetCapabilities(
+ 
+ MediaEngineSource* LocalMediaDevice::Source() {
+   if (!mSource) {
+-    mSource = mRawDevice->mEngine->CreateSource(mRawDevice);
++    // AliasMode: identity camera i opens host camera i; one beyond the host's
++    // count stays synthetic, since one camera cannot be opened twice. Identity
++    // microphone i opens host microphone i, or else the host's default one.
++    if (IsIdentityDevice() && !NS_IsMainThread()) {
++      nsresult rv;
++      const int32_t index =
++          Substring(RawID(), RawID().RFindChar('-') + 1).ToInteger(&rv);
++      auto hosts = MediaManager::HostDevices(GetMediaSource());
++      if (NS_SUCCEEDED(rv) && index >= 0 && size_t(index) < hosts.Length()) {
++        mHostDevice = hosts[index];
++      } else if (GetMediaSource() == MediaSourceEnum::Microphone &&
++                 !hosts.IsEmpty()) {
++        mHostDevice = hosts[0];
++      }
++    }
++    const MediaDevice* device =
++        mHostDevice ? mHostDevice.get() : mRawDevice.get();
++    mSource = device->mEngine->CreateSource(device);
+   }
+   return mSource;
+ }
+ 
++/* static */
++nsTArray<RefPtr<MediaDevice>> MediaManager::HostDevices(
++    MediaSourceEnum aMediaSource) {
++  MOZ_ASSERT(IsInMediaThread());
++  nsTArray<RefPtr<MediaDevice>> devices;
++  if (MediaManager* manager = GetIfExists()) {
++    manager->GetBackend()->EnumerateDevices(aMediaSource, MediaSinkEnum::Other,
++                                            &devices);
++  }
++  return devices;
++}
++
+ const TrackingId& LocalMediaDevice::GetTrackingId() const {
+   return mSource->GetTrackingId();
+ }
+@@ -1205,6 +1235,12 @@ LocalMediaDevice::GetMediaSource(nsAString& aMediaSource) {
    return NS_OK;
  }
  
@@ -23,7 +65,29 @@ index 07725888a4..043d67c750 100644
  nsresult LocalMediaDevice::Allocate(const MediaTrackConstraints& aConstraints,
                                      const MediaEnginePrefs& aPrefs,
                                      uint64_t aWindowID,
-@@ -2138,7 +2145,11 @@ MediaManager::CreateEnumerationParams(dom::MediaSourceEnum aVideoInputType,
+@@ -1294,8 +1330,10 @@ nsresult LocalMediaDevice::Deallocate() {
+ already_AddRefed<LocalMediaDevice> LocalMediaDevice::Clone() const {
+   MOZ_ASSERT(NS_IsMainThread());
+   auto device = MakeRefPtr<LocalMediaDevice>(mRawDevice, mID, mGroupID, mName);
+-  device->mSource =
+-      mRawDevice->mEngine->CreateSourceFrom(mSource, device->mRawDevice);
++  device->mHostDevice = mHostDevice;
++  const MediaDevice* opened =
++      mHostDevice ? mHostDevice.get() : mRawDevice.get();
++  device->mSource = opened->mEngine->CreateSourceFrom(mSource, opened);
+ #ifdef MOZ_THREAD_SAFETY_OWNERSHIP_CHECKS_SUPPORTED
+   // The source is normally created on the MediaManager thread. But for cloning,
+   // it ends up being created on main thread. Make sure its owning event target
+@@ -1809,7 +1847,7 @@ void GetUserMediaStreamTask::PrepareDOMStream() {
+       const nsString& audioDeviceName = mAudioDevice->mName;
+       RefPtr<MediaTrack> track;
+ #ifdef MOZ_WEBRTC
+-      if (mAudioDevice->IsFake()) {
++      if (mAudioDevice->HasFakeSource()) {
+         track = mtg->CreateSourceTrack(MediaSegment::AUDIO);
+       } else {
+         track = AudioProcessingTrack::Create(mtg);
+@@ -2174,7 +2212,11 @@ MediaManager::CreateEnumerationParams(dom::MediaSourceEnum aVideoInputType,
    MOZ_ASSERT_IF(!MediaEngineSource::IsAudio(aAudioInputType),
                  aAudioInputType == dom::MediaSourceEnum::Other);
    const bool forceFakes = aFlags.contains(EnumerationFlag::ForceFakes);
@@ -36,7 +100,7 @@ index 07725888a4..043d67c750 100644
    Maybe<VideoDeviceEnumerationParams> videoParams;
    Maybe<DeviceEnumerationParams> audioParams;
    nsAutoCString audioDev;
-@@ -2335,7 +2346,10 @@ MediaManager::EnumerateRawDevices(EnumerationParams aParams) {
+@@ -2371,7 +2413,10 @@ MediaManager::EnumerateRawDevices(EnumerationParams aParams) {
    // Only enumerate what's asked for, and only fake cams and mics.
    RefPtr<MediaEngine> fakeBackend, realBackend;
    if (aParams.HasFakeCams() || aParams.HasFakeMics()) {
@@ -48,7 +112,7 @@ index 07725888a4..043d67c750 100644
    }
    if (aParams.RealDeviceRequested()) {
      MediaManager* manager = MediaManager::GetIfExists();
-@@ -2376,9 +2390,17 @@ MediaManager::EnumerateRawDevices(EnumerationParams aParams) {
+@@ -2412,9 +2457,17 @@ MediaManager::EnumerateRawDevices(EnumerationParams aParams) {
    }
    if (aParams.mFlags.contains(EnumerationFlag::EnumerateAudioOutputs)) {
      MediaDeviceSet outputs;
@@ -69,7 +133,16 @@ index 07725888a4..043d67c750 100644
      speakers = Some(MediaDeviceSet());
      speakers->AppendElements(outputs);
      devices->AppendElements(std::move(outputs));
-@@ -4907,7 +4929,7 @@ bool DeviceListener::CapturingVideo() const {
+@@ -4525,7 +4578,7 @@ already_AddRefed<DeviceListener> DeviceListener::Clone() const {
+   if (const auto source = thisDevice->GetMediaSource();
+       source == dom::MediaSourceEnum::Microphone) {
+ #ifdef MOZ_WEBRTC
+-    if (thisDevice->IsFake()) {
++    if (thisDevice->HasFakeSource()) {
+       track = mtg->CreateSourceTrack(MediaSegment::AUDIO);
+     } else {
+       track = AudioProcessingTrack::Create(mtg);
+@@ -4942,7 +4995,7 @@ bool DeviceListener::CapturingVideo() const {
    MOZ_ASSERT(NS_IsMainThread());
    return Activated() && mDeviceState && !mDeviceState->mStopped &&
           MediaEngineSource::IsVideo(GetDevice()->GetMediaSource()) &&
@@ -78,7 +151,7 @@ index 07725888a4..043d67c750 100644
            Preferences::GetBool("media.navigator.permission.fake"));
  }
  
-@@ -4915,7 +4937,7 @@ bool DeviceListener::CapturingAudio() const {
+@@ -4950,7 +5003,7 @@ bool DeviceListener::CapturingAudio() const {
    MOZ_ASSERT(NS_IsMainThread());
    return Activated() && mDeviceState && !mDeviceState->mStopped &&
           MediaEngineSource::IsAudio(GetDevice()->GetMediaSource()) &&
@@ -87,7 +160,7 @@ index 07725888a4..043d67c750 100644
            Preferences::GetBool("media.navigator.permission.fake"));
  }
  
-@@ -4933,7 +4955,7 @@ CaptureState DeviceListener::CapturingSource(MediaSourceEnum aSource) const {
+@@ -4968,7 +5021,7 @@ CaptureState DeviceListener::CapturingSource(MediaSourceEnum aSource) const {
  
    if ((aSource == MediaSourceEnum::Camera ||
         aSource == MediaSourceEnum::Microphone) &&
@@ -97,20 +170,44 @@ index 07725888a4..043d67c750 100644
      // Fake Camera and Microphone only count if there is no fake permission
      return CaptureState::Off;
 diff --git a/dom/media/MediaManager.h b/dom/media/MediaManager.h
-index 3dac2943b3..8f6b3f363d 100644
+index 3dac2943b3..d4bf0027bd 100644
 --- a/dom/media/MediaManager.h
 +++ b/dom/media/MediaManager.h
-@@ -166,6 +166,8 @@ class LocalMediaDevice final : public nsIMediaDevice {
+@@ -166,6 +166,11 @@ class LocalMediaDevice final : public nsIMediaDevice {
    }
    dom::MediaDeviceKind Kind() const { return mRawDevice->mKind; }
    bool IsFake() const { return mRawDevice->mIsFake; }
 +  // Camoufox: a fake device that stands in for the identity's real hardware.
 +  bool IsIdentityDevice() const;
++  // AliasMode: an identity device whose source is a real camera or microphone
++  // is not fake to the media graph.
++  bool HasFakeSource() const { return mSource ? mSource->IsFake() : IsFake(); }
    const nsString& RawID() { return mRawDevice->mRawID; }
    const dom::MediaTrackConstraints& Constraints() const;
  
+@@ -190,6 +195,9 @@ class LocalMediaDevice final : public nsIMediaDevice {
+ 
+  private:
+   RefPtr<MediaEngineSource> mSource;
++  // AliasMode: the host's device that an identity device opens. Set with
++  // mSource. Null when the synthetic device serves.
++  RefPtr<const MediaDevice> mHostDevice;
+   // Currently applied constraints. Media thread only.
+   dom::MediaTrackConstraints mConstraints;
+ };
+@@ -210,6 +218,10 @@ class MediaManager final : public nsIMediaManagerService,
+   // to MainThread from MediaManager thread.
+   static MediaManager* Get();
+   static MediaManager* GetIfExists();
++  // AliasMode: the host's own cameras or microphones, which the identity's
++  // devices open. Their names and ids never reach a page. Media thread only.
++  static nsTArray<RefPtr<MediaDevice>> HostDevices(
++      dom::MediaSourceEnum aMediaSource);
+   static void Dispatch(already_AddRefed<Runnable> task);
+ 
+   /**
 diff --git a/dom/media/webrtc/MediaEngineFake.cpp b/dom/media/webrtc/MediaEngineFake.cpp
-index b87d8c5659..a1a73bfa62 100644
+index dd825ff699..e9d0c9cbf0 100644
 --- a/dom/media/webrtc/MediaEngineFake.cpp
 +++ b/dom/media/webrtc/MediaEngineFake.cpp
 @@ -4,6 +4,9 @@
@@ -123,7 +220,7 @@ index b87d8c5659..a1a73bfa62 100644
  #include "AudioSegment.h"
  #include "FakeVideoSource.h"
  #include "ImageContainer.h"
-@@ -577,7 +580,12 @@ void AudioSourcePullListener::NotifyPull(MediaTrackGraph* aGraph,
+@@ -580,7 +583,12 @@ void AudioSourcePullListener::NotifyPull(MediaTrackGraph* aGraph,
    mTrack->AppendData(&segment);
  }
  
@@ -137,7 +234,7 @@ index b87d8c5659..a1a73bfa62 100644
  MediaEngineFake::~MediaEngineFake() = default;
  
  void MediaEngineFake::EnumerateDevices(
-@@ -587,6 +595,70 @@ void MediaEngineFake::EnumerateDevices(
+@@ -590,6 +598,92 @@ void MediaEngineFake::EnumerateDevices(
    using IsScary = MediaDevice::IsScary;
    using OsPromptable = MediaDevice::OsPromptable;
  
@@ -158,6 +255,24 @@ index b87d8c5659..a1a73bfa62 100644
 +      nsString id;
 +      id.AppendPrintf("camou-%s-%u", kind, i);
 +      return id;
++    };
++    // AliasMode: a host with more cameras or microphones than the identity
++    // lists would hide them from the user, so the identity's spare devices (a
++    // name and a group each) stand in for them.
++    auto addSpares = [&](const char* labelsKey, const char* groupsKey,
++                         const char* kind, uint32_t listed) {
++      const auto labels = MaskConfig::GetStringList(labelsKey);
++      if (labels.empty()) {
++        return;
++      }
++      const auto groups = MaskConfig::GetStringList(groupsKey);
++      const size_t hosts = MediaManager::HostDevices(aMediaSource).Length();
++      for (uint32_t i = 0; i < labels.size() && listed + i < hosts; ++i) {
++        const nsString id = rawId(kind, listed + i);
++        aDevices->EmplaceBack(new MediaDevice(
++            this, aMediaSource, pick(labels, i, id), id, pick(groups, i, id),
++            IsScary::No, OsPromptable::No));
++      }
 +    };
 +    if (aMediaSink == MediaSinkEnum::Speaker) {
 +      const uint32_t n =
@@ -186,6 +301,8 @@ index b87d8c5659..a1a73bfa62 100644
 +            rawId("cam", i), pick(groups, i, rawId("video-group", i)),
 +            IsScary::No, OsPromptable::No));
 +      }
++      addSpares("mediaDevices:spareWebcamLabels",
++                "mediaDevices:spareWebcamGroups", "cam", n);
 +      return;
 +    }
 +    if (aMediaSource == MediaSourceEnum::Microphone) {
@@ -201,6 +318,8 @@ index b87d8c5659..a1a73bfa62 100644
 +            rawId("mic", i), pick(groups, i, rawId("audio-group", i)),
 +            IsScary::No, OsPromptable::No));
 +      }
++      addSpares("mediaDevices:spareMicrophoneLabels",
++                "mediaDevices:spareMicrophoneGroups", "mic", n);
 +      return;
 +    }
 +  }
