@@ -22,8 +22,17 @@ Camoufox reproduces exactly that for a spoofed machine:
   capture indicator and the camera/microphone `groupId` correlation all run
   unchanged.
 - `getUserMedia()` therefore succeeds iff the identity has the requested
-  device kind (a claimed camera captures the fake engine's test pattern; a
-  camera-less identity gets `NotFoundError`, like a real machine without one).
+  device kind; a camera-less identity gets `NotFoundError`, like a real machine
+  without one.
+- The picture and sound come from the host (`LocalMediaDevice::Source()`):
+  identity camera or microphone *i* opens host device *i*. A microphone beyond
+  the host's count opens the host's default one. A camera beyond it, or any
+  device on a host without one, captures the fake engine's test pattern or tone.
+  The page keeps seeing the identity's labels, ids and groups; resolutions and
+  frame rates are the opened camera's.
+- When the host has more cameras or microphones than the identity lists, the
+  identity's spare devices are listed for the extra ones, so every host camera
+  (a virtual one too) can be chosen.
 - The patch treats the identity's devices (`LocalMediaDevice::IsIdentityDevice()`)
   as real hardware, so they get the permission prompt, count as capturing
   and expose their labels after a grant. `media.navigator.permission.fake`
@@ -37,6 +46,7 @@ Camoufox reproduces exactly that for a spoofed machine:
 | `mediaDevices:micros` / `webcams` / `speakers` | counts |
 | `mediaDevices:microphoneLabels` / `webcamLabels` / `speakerLabels` | labels, aligned with the counts |
 | `mediaDevices:microphoneGroups` / `webcamGroups` / `speakerGroups` | raw group ids (same string = same `groupId`) |
+| `mediaDevices:spareWebcamLabels` / `spareWebcamGroups` / `spareMicrophoneLabels` / `spareMicrophoneGroups` | extra devices, listed only when the host has more than the counts |
 
 The Python package draws all of them from `media-devices.json`, seeded by the
 identity, unless the caller set any `mediaDevices:` key. Label styles follow
