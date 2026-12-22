@@ -474,17 +474,21 @@ function applyWindowBadge(win) {
   }
   const failed = e => debug(`CamoufoxWindow applyWindowBadge failed: ${e}`);
   if (AppConstants.platform == "macosx") {
-    // The process has one Dock icon. Its badge sits in the icon's top corner.
-    dockBadge ??= decodedImage(badgeCanvas(win, 64, badge, roundBadge))
+    // The process has one Dock icon. mac-dock-badge-size.patch lays a badge
+    // image this large over the whole of it.
+    dockBadge ??= decodedImage(badgeCanvas(win, 512, ctx => drawBadge(ctx, 512, badge, 0.52, 0.04)))
       .then(image => Cc["@mozilla.org/widget/macdocksupport;1"].getService(Ci.nsIMacDockSupport).setBadgeImage(image))
       .catch(failed);
   } else if (AppConstants.platform == "win") {
-    windowIcon ??= bandedIcon(win, badge).then(decodedImage);
+    // Drawn at the sizes Windows shows, so that it does not scale them.
+    windowIcon ??= Promise.all(
+      [16, 32].map(size => badgedIcon(win, Math.round(size * win.devicePixelRatio), badge).then(decodedImage))
+    );
     windowIcon
-      .then(image => Cc["@mozilla.org/windows-ui-utils;1"].getService(Ci.nsIWindowsUIUtils).setWindowIcon(win, image, image))
+      .then(([small, big]) => Cc["@mozilla.org/windows-ui-utils;1"].getService(Ci.nsIWindowsUIUtils).setWindowIcon(win, small, big))
       .catch(failed);
   } else {
-    windowIcon ??= bandedIcon(win, badge).then(writeIcon);
+    windowIcon ??= badgedIcon(win, 128, badge).then(writeIcon);
     windowIcon.then(path => win.document.documentElement.setAttribute("icon", path)).catch(failed);
   }
 }
@@ -492,20 +496,10 @@ function applyWindowBadge(win) {
 let dockBadge = null;
 let windowIcon = null;
 
-// The Dock badge: the text in white on a dark round badge, as Chrome draws its
-// taskbar badge.
-function roundBadge(ctx, size, text) {
-  ctx.fillStyle = "#26252d";
-  ctx.beginPath();
-  ctx.arc(size / 2, size / 2, size / 2, 0, 2 * Math.PI);
-  ctx.fill();
-  drawText(ctx, text, size / 2, size / 2, size * 0.66, size * 0.62);
-}
-
-// The app's 128 px icon with the text on a dark band across its bottom. The
-// icon is the one GTK loads from chrome/icons/default; on Windows, where the
-// window icon is a resource of the executable, the logo of the Start tile.
-async function bandedIcon(win, text) {
+// The app's icon with the badge on it. The icon is the one GTK loads from
+// chrome/icons/default; on Windows, where the window icon is a resource of the
+// executable, the logo of the Start tile.
+async function badgedIcon(win, size, text) {
   const chrome = Services.dirsvc.get("AChrom", Ci.nsIFile).path;
   const icon = new win.Image();
   icon.src = PathUtils.toFileURI(
@@ -514,35 +508,65 @@ async function bandedIcon(win, text) {
       : PathUtils.join(chrome, "icons", "default", "default128.png")
   );
   await icon.decode();
-  return badgeCanvas(win, 128, text, (ctx, size) => {
+  return badgeCanvas(win, size, ctx => {
+    ctx.imageSmoothingQuality = "high";
     ctx.drawImage(icon, 0, 0, size, size);
-    const inset = size / 16;
-    const top = size * 0.56;
-    ctx.fillStyle = "rgba(24, 24, 28, 0.9)";
-    ctx.beginPath();
-    ctx.roundRect(inset, top, size - 2 * inset, size - inset - top, size / 10);
-    ctx.fill();
-    drawText(ctx, text, size / 2, (top + size - inset) / 2, size - 4 * inset, (size - inset - top) * 0.78);
+    drawBadge(ctx, size, text, 0.62, 0);
   });
 }
 
-// White bold text centred on x,y, as large as fits the width and the height.
-function drawText(ctx, text, x, y, width, height) {
-  let px = Math.floor(height);
-  do {
-    ctx.font = `bold ${px}px system-ui, sans-serif`;
-  } while (ctx.measureText(text).width > width && --px > 6);
+// The badge: at most three characters, white and bold, on a dark plate in the
+// bottom right corner, `plateHeight` of the icon's side high and `inset` of it
+// from the edges. The plate is as wide as the text needs, at least a square; the
+// logo stays visible above it. Text too wide for the icon is drawn narrower,
+// down to 70%, and only then smaller. AliasMode Chromium draws the same
+// (aliasmode_profile_badge.h).
+function drawBadge(ctx, side, text, plateHeight, inset) {
+  text = [...text.trim()].slice(0, 3).join("");
+  const edge = side - Math.round(side * inset);
+  const widest = 2 * edge - side;
+  const height = Math.round(side * plateHeight);
+  const padding = height * 0.1;
+  const font = px => `bold ${px}px system-ui, sans-serif`;
+
+  // Measured large, because small sizes may be rounded to whole pixels.
+  ctx.font = font(100);
+  const ink = string => {
+    const m = ctx.measureText(string);
+    return [m.actualBoundingBoxLeft + m.actualBoundingBoxRight, m.actualBoundingBoxAscent + m.actualBoundingBoxDescent];
+  };
+  const [textWidth, textHeight] = ink(text);
+  // Text without a tall character is drawn at the size of the digits.
+  let px = (100 * height * 0.76) / Math.max(textHeight, ink("0")[1]);
+  let scaleX = Math.min(1, (widest - 2 * padding) / ((textWidth * px) / 100));
+  if (scaleX < 0.7) {
+    px *= scaleX / 0.7;
+    scaleX = 0.7;
+  }
+  const width = Math.min(widest, Math.max(height, Math.ceil((textWidth * px * scaleX) / 100 + 2 * padding)));
+
+  ctx.fillStyle = "#26252d";
+  ctx.beginPath();
+  ctx.roundRect(edge - width, edge - height, width, height, height * 0.24);
+  ctx.fill();
+
+  ctx.font = font(px);
   ctx.fillStyle = "white";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText(text, x, y, width);
+  const m = ctx.measureText(text);
+  ctx.translate(edge - width / 2, edge - height / 2);
+  ctx.scale(scaleX, 1);
+  ctx.fillText(
+    text,
+    (m.actualBoundingBoxLeft - m.actualBoundingBoxRight) / 2,
+    (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2
+  );
 }
 
 // A size x size canvas drawn in the browser window's own document.
-function badgeCanvas(win, size, text, draw) {
+function badgeCanvas(win, size, draw) {
   const canvas = win.document.createElementNS(HTML_NS, "canvas");
   canvas.width = canvas.height = size;
-  draw(canvas.getContext("2d"), size, text);
+  draw(canvas.getContext("2d"));
   return canvas;
 }
 

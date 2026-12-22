@@ -10,10 +10,10 @@ the two keys, on the same display:
            navigation toolbar and the content area below it keep their place
            and size; a popup shows no pill
   icon     on Linux each window's icon is the app icon with the number on a
-           dark band across its bottom (window-icon-attribute.patch)
+           dark plate in its bottom right corner (window-icon-attribute.patch)
 
-Windows sets the same icon through nsIWindowsUIUtils and macOS draws a Dock
-badge; this guard does not reach those.
+Windows sets the same icon through nsIWindowsUIUtils and macOS draws the plate
+on the Dock icon (mac-dock-badge-size.patch); this guard does not reach those.
 
     python tests/patches/profile-badge.py
 """
@@ -140,7 +140,7 @@ def window_icons(x11) -> list:
 
 
 def badged_icon(images) -> bool:
-    """One 128 px image with a dark band at the bottom left and the app icon above it."""
+    """One 128 px image with a dark plate at the bottom right, white text on it and the app icon above it."""
     if [(w, h) for w, h, _ in images] != [(128, 128)]:
         return False
     pixels = images[0][2]
@@ -148,8 +148,9 @@ def badged_icon(images) -> bool:
     def argb(x, y):
         return [(pixels[y * 128 + x] >> s) & 0xFF for s in (24, 16, 8, 0)]
 
-    a, r, g, b = argb(12, 100)
-    return a > 200 and max(r, g, b) < 60 and argb(64, 30) != argb(12, 100)
+    a, r, g, b = argb(124, 100)
+    text = sum(argb(x, 88)[1:] == [255, 255, 255] for x in range(128))
+    return a == 255 and max(r, g, b) < 60 and text > 10 and argb(64, 30) != argb(124, 100)
 
 
 def probe(binary, config, x11):
@@ -216,7 +217,7 @@ def main() -> int:
         print(f"icon: {len(icons)} windows with an icon, sizes {[[(w, h) for w, h, _ in i] for i in icons]}, "
               f"file {main_badged['icon']}")
         if len(icons) < 2 or not all(badged_icon(i) for i in icons):
-            failures.append("icon: not every window shows the app icon with the badge band")
+            failures.append("icon: not every window shows the app icon with the badge")
         path = Path(main_badged["icon"] or "/nonexistent")
         if not path.is_file() or struct.unpack(">II", path.read_bytes()[16:24]) != (128, 128):
             failures.append(f"icon: {path} is not a 128 px PNG")
