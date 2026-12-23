@@ -1,0 +1,38 @@
+name: Tmp two monitors
+on: { push: { branches: [tmp/two-monitors] } }
+permissions: { contents: read }
+jobs:
+  m:
+    name: ${{ matrix.os }} ${{ matrix.what }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-2022]
+        what: [cr-stock, cr-ours]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Second monitor
+        shell: powershell
+        run: |
+          $t = "$env:TEMP\vdd"; New-Item -ItemType Directory $t -Force | Out-Null
+          curl.exe -sSfL -o "$t\n.zip" https://github.com/nefarius/nefcon/releases/download/v1.14.0/nefcon_v1.14.0.zip
+          curl.exe -sSfL -o "$t\d.zip" https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/download/25.7.23/VirtualDisplayDriver-x86.Driver.Only.zip
+          Expand-Archive "$t\n.zip" $t -Force; Expand-Archive "$t\d.zip" $t -Force
+          $c = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2Collection
+          $c.Import([IO.File]::ReadAllBytes("$t\VirtualDisplayDriver\mttvdd.cat"))
+          foreach ($x in $c) { $f = "$t\$($x.Thumbprint).cer"; [IO.File]::WriteAllBytes($f, $x.Export('Cert')); Import-Certificate -FilePath $f -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null }
+          New-Item -ItemType Directory C:\VirtualDisplayDriver -Force | Out-Null; Copy-Item "$t\VirtualDisplayDriver\vdd_settings.xml" C:\VirtualDisplayDriver\
+          Push-Location $t; & "$t\x64\nefconw.exe" install .\VirtualDisplayDriver\MttVDD.inf "Root\MttVDD"; Pop-Location; Start-Sleep 12
+          Get-CimInstance Win32_VideoController | Select-Object Name, Status, CurrentHorizontalResolution | Format-Table
+      - shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          $w = "${{ matrix.what }}"
+          if ($w -eq "cr-stock") { $exe = "C:/Program Files/Google/Chrome/Application/chrome.exe" }
+          else {
+            gh release download v159.0.8154.34-aliasmode.1 -R aliasmode/aliasmode-chromium -p "*windows-x64.zip" -D dl
+            7z x (Get-ChildItem dl/*.zip)[0].FullName "-ob" -y | Select-Object -Last 1; $exe = (Get-ChildItem b -Recurse -Filter chrome.exe)[0].FullName
+          }
+          python multi.py $w (Resolve-Path $exe).Path
