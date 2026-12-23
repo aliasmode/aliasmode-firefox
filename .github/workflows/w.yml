@@ -1,0 +1,38 @@
+name: Tmp window geometry
+on: { push: { branches: [tmp/win-geometry] } }
+permissions: { contents: read, actions: read }
+jobs:
+  w:
+    name: ${{ matrix.os }} ${{ matrix.what }} ${{ matrix.claim }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-2022]
+        what: [ff-stock, ff-old, ff-new, cr-stock, cr-ours]
+        claim: [win]
+        include:
+          - { os: windows-2025, what: ff-old, claim: small }
+          - { os: windows-2025, what: ff-new, claim: small }
+          - { os: windows-2025, what: ff-old, claim: mac }
+          - { os: windows-2025, what: ff-new, claim: mac }
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          $w = "${{ matrix.what }}"
+          if ($w -eq "ff-stock") {
+            curl.exe -sSfL -o s.exe "https://archive.mozilla.org/pub/firefox/releases/159.0.1/win64/en-US/Firefox%20Setup%20159.0.1.exe"
+            7z x s.exe "-ob" -y | Select-Object -Last 1; $exe = "b/core/firefox.exe"
+          } elseif ($w -like "ff-*") {
+            gh run download 51247088392 -R aliasmode/aliasmode-firefox -n AliasModeBuilds-windows-x86_64 -D dl
+            7z x (Get-ChildItem dl/*.zip)[0].FullName "-ob" -y | Select-Object -Last 1; $exe = "b/aliasmode.exe"
+            if ($w -eq "ff-new") { python patch.py b/browser/omni.ja CamoufoxWindow.sys.mjs new.ja; if ($LASTEXITCODE) { exit 1 }; Move-Item new.ja b/browser/omni.ja -Force }
+          } elseif ($w -eq "cr-stock") { $exe = "C:/Program Files/Google/Chrome/Application/chrome.exe" }
+          else {
+            gh release download v159.0.8154.34-aliasmode.1 -R aliasmode/aliasmode-chromium -p "*windows-x64.zip" -D dl
+            7z x (Get-ChildItem dl/*.zip)[0].FullName "-ob" -y | Select-Object -Last 1; $exe = (Get-ChildItem b -Recurse -Filter chrome.exe)[0].FullName
+          }
+          python check.py $w (Resolve-Path $exe).Path ${{ matrix.claim }}
