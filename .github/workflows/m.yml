@@ -10,7 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2025, windows-2022]
-        what: [cr-stock, cr-ours]
+        what: [cr-stock, cr-new]
     steps:
       - uses: actions/checkout@v4
       - name: Second monitor
@@ -32,7 +32,8 @@ jobs:
           $w = "${{ matrix.what }}"
           if ($w -eq "cr-stock") { $exe = "C:/Program Files/Google/Chrome/Application/chrome.exe" }
           else {
-            gh release download v159.0.8154.34-aliasmode.1 -R aliasmode/aliasmode-chromium -p "*windows-x64.zip" -D dl
+            $tag = if ($w -eq "cr-new") { "gates-candidate-chromium-159-1" } else { "v159.0.8154.34-aliasmode.1" }
+            gh release download $tag -R aliasmode/aliasmode-chromium -p "*windows-x64.zip" -D dl
             7z x (Get-ChildItem dl/*.zip)[0].FullName "-ob" -y | Select-Object -Last 1; $exe = (Get-ChildItem b -Recurse -Filter chrome.exe)[0].FullName
           }
           python multi.py $w (Resolve-Path $exe).Path
