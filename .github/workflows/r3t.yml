@@ -5,7 +5,7 @@ env:
   PYTHON_VERSION: "3.12"
   CI_WORK_DIR: ${{ github.workspace }}/.ci-work
   CI_RESULTS_DIR: ${{ github.workspace }}/.ci-work/results
-  BUILD_RUN: "51339664211"
+  BUILD_RUN: "51373317649"
 jobs:
   pack:
     runs-on: ubuntu-24.04
@@ -33,6 +33,10 @@ jobs:
             for d in modules/juggler chrome/juggler/content; do [ -f "ox/$d/$f" ] && cp "browser/additions/juggler/$f" "ox/$d/$f"; done; done || true
           cmp browser/additions/juggler/NetworkObserver.js ox/modules/juggler/NetworkObserver.js
           rm pack/bin/omni.ja; (cd ox && zip -qr0XD ../pack/bin/omni.ja .)
+          # and its window module
+          mkdir bx; (cd bx && unzip -q ../pack/bin/browser/omni.ja || true)
+          cp browser/additions/browser/modules/CamoufoxWindow.sys.mjs bx/modules/CamoufoxWindow.sys.mjs
+          rm pack/bin/browser/omni.ja; (cd bx && zip -qr0XD ../pack/bin/browser/omni.ja .)
           python3 browser/scripts/fetch-ubo.py stage pack/bin || true
           ls pack/bin | head -60
           tar -C pack -chf - bin | zstd -3 -T0 -o camoufox-dist.tar.zst; ls -lh camoufox-dist.tar.zst
