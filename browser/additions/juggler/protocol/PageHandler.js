@@ -690,8 +690,9 @@ export class PageHandler {
     // process asks, as stock's own loads do (RemoteWebNavigation's
     // _speculativeConnect). Without it the page's navigation timing showed a
     // fresh lookup and connect after fetchStart, where a typed or clicked load
-    // in stock has them before it.
-    if (!browsingContext.parent && (navigationURI.schemeIs('http') || navigationURI.schemeIs('https'))) {
+    // in stock has them before it. Not when the caller's routes get the request
+    // first: a host whose page a route answers must hear nothing.
+    if (!browsingContext.parent && !this._pageNetwork.interceptsRequests() && (navigationURI.schemeIs('http') || navigationURI.schemeIs('https'))) {
       try {
         const principal = Services.scriptSecurityManager.createContentPrincipal(
             navigationURI, browsingContext.originAttributes);

@@ -114,6 +114,11 @@ export class PageNetwork {
     ];
   }
 
+  // Whether the page's requests go to the caller's routes first.
+  interceptsRequests() {
+    return this._requestInterceptionEnabled || !!this._target.browserContext().requestInterceptionEnabled;
+  }
+
   enableRequestInterception(bypassServiceWorker = false) {
     this._requestInterceptionEnabled = true;
     this._bypassServiceWorker = !!bypassServiceWorker;
@@ -551,15 +556,7 @@ class NetworkRequest {
     // to intercept subresource redirects, and it's unreliable for main requests.
     if (this.redirectedFromId)
       return false;
-    const pageNetwork = this._pageNetwork;
-    if (!pageNetwork)
-      return false;
-    if (pageNetwork._requestInterceptionEnabled)
-      return true;
-    const browserContext = pageNetwork._target.browserContext();
-    if (browserContext.requestInterceptionEnabled)
-      return true;
-    return false;
+    return !!this._pageNetwork?.interceptsRequests();
   }
 
   _shouldBypassServiceWorker() {

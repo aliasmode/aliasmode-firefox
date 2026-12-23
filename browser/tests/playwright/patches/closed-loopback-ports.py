@@ -22,6 +22,7 @@ What PASS means:
 """
 
 import asyncio
+import json
 import socket
 import sys
 from pathlib import Path
@@ -94,6 +95,11 @@ PROBE = """async ([name, url]) => {
   return [outcome, Math.round(performance.now() - start)];
 }"""
 
+# The page's own script runs the probes. An element that evaluate() fills loads for
+# the driver, not for the page, and the driver keeps its access.
+RUNNER = f"""<script>const probe = {PROBE};
+addEventListener('message', async e => document.body.dataset.result = JSON.stringify(await probe(e.data)));</script>"""
+
 PROBES = ("fetchCors", "fetchNoCors", "xhr", "img", "script", "stylesheet", "iframe", "webSocket", "webSocketTls",
           "fetchTls", "eventSource", "beacon", "preconnect", "turnTcp")
 
@@ -144,6 +150,12 @@ def closed_port(listed: int) -> int:
             return port
 
 
+async def as_page(page, args: list) -> list:
+    await page.evaluate("a => { delete document.body.dataset.result; postMessage(a, '*'); }", args)
+    result = await page.wait_for_function("() => document.body.dataset.result", timeout=20_000)
+    return json.loads(await result.json_value())
+
+
 async def main() -> int:
     from camoufox.async_api import AsyncCamoufox
 
@@ -156,14 +168,14 @@ async def main() -> int:
                                              config={"aliasmode:closedLoopbackPorts": f"1-2,{listed}"})) as browser:
         page = await browser.new_page()
         await page.route(SCANNER + "**", lambda route: route.fulfill(
-            status=200, content_type="text/html", body="<!doctype html><title>scanner</title><body>"))
+            status=200, content_type="text/html", body="<!doctype html><title>scanner</title><body>" + RUNNER))
         await page.goto(SCANNER)
         # The probes' own requests then go out as a page's do, with no route
         # in their way.
         await page.unroute(SCANNER + "**")
         for host in server.hosts:
             for name in PROBES:
-                results[(name, host)] = [await page.evaluate(PROBE, [name, f"http://{host}:{port}/"])
+                results[(name, host)] = [await as_page(page, [name, f"http://{host}:{port}/"])
                                          for port in (listed, closed)]
         heard = server.connections
 
