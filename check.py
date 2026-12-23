@@ -43,13 +43,14 @@ def window():
             if a > best[0]: best[:] = [a, h]
         return True
     u.EnumWindows(cb, 0); return best[1]
-def settled(limit=6):
+HOLD, LIMIT = (3.5, 14) if what == "cr-app" else (1.3, 6)  # the app reads each window every 2 s
+def settled(limit=LIMIT):
     """The value once it held still for 1.3 s: the engine's own correction comes within 0.5 s."""
     end, seen, since = time.time() + limit, None, time.time()
     while time.time() < end:
         v = last.get("v")
         if v != seen: seen, since = v, time.time()
-        elif time.time() - since > 1.3: break
+        elif time.time() - since > HOLD: break
         time.sleep(0.1)
     return seen
 def front(h):
@@ -64,6 +65,7 @@ def start(profile):
     if what.startswith("cr"):
         a = [exe, f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check", "--window-size=1500,900", "--window-position=40,30"]
         if what != "cr-stock": a += ["--fingerprint=12345", "--fingerprint-platform=windows", "--fingerprint-screen-width=1920", "--fingerprint-screen-height=1080"]
+        if what == "cr-app": a += ["--remote-debugging-port=9555"]
         return subprocess.Popen(a + [url], env=env)
     open(os.path.join(profile, "user.js"), "w").write("".join(f'user_pref("{k}", {json.dumps(v)});\n' for k, v in {
         "browser.aboutwelcome.enabled": False, "browser.preonboarding.enabled": False, "datareporting.policy.dataSubmissionEnabled": False,
@@ -81,6 +83,8 @@ for hidden in (False, True):
     h = window()
     if not h: print("NO WINDOW"); sys.exit(1)
     time.sleep(6)  # past the engine's 5 s startup hold
+    fit = subprocess.Popen(["bun", "fit.ts"], stdout=sys.stderr) if what == "cr-app" else None
+    if fit: time.sleep(5); print("watcher", "stopped" if fit.poll() is not None else "runs")
     def note(op):
         v = settled(); r = W.RECT(); u.GetWindowRect(h, ctypes.byref(r))
         row = {"what": what, "claim": claim if what in ("ff-old", "ff-new") else "-", "taskbar": 1080 - area[3], "op": op, "zoomed": bool(u.IsZoomed(h)), "rect": [r.left, r.top, r.right - r.left, r.bottom - r.top], **v}
@@ -90,6 +94,7 @@ for hidden in (False, True):
     front(h); keys(0x5B, 0x25); time.sleep(0.8); keys(0x1B); note("snap-left")
     u.ShowWindow(h, 3); note("maximize again"); u.ShowWindow(h, 9); u.SetWindowPos(h, 0, 60, 0, 1300, 1070, 0x14); note("tall 1070")
     front(h); keys(0x7A); time.sleep(1); note("fullscreen"); keys(0x7A)
+    if fit: fit.kill()
     for n in ("firefox.exe", "aliasmode.exe", "chrome.exe"): subprocess.run(["taskkill", "/F", "/T", "/IM", n], capture_output=True)
     time.sleep(1)
 taskbar(False)

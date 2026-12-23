@@ -10,10 +10,12 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2025, windows-2022]
-        what: [cr-stock, cr-new]
+        what: [cr-stock, cr-new, cr-app]
         claim: [win]
     steps:
       - uses: actions/checkout@v4
+      - if: matrix.what == 'cr-app'
+        uses: oven-sh/setup-bun@v2
       - shell: pwsh
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
@@ -33,7 +35,7 @@ jobs:
             }
           } elseif ($w -eq "cr-stock") { $exe = "C:/Program Files/Google/Chrome/Application/chrome.exe" }
           else {
-            $tag = if ($w -eq "cr-new") { "gates-candidate-chromium-159-1" } else { "v159.0.8154.34-aliasmode.1" }
+            $tag = if ($w -in "cr-new", "cr-app") { "gates-candidate-chromium-159-1" } else { "v159.0.8154.34-aliasmode.1" }
             gh release download $tag -R aliasmode/aliasmode-chromium -p "*windows-x64.zip" -D dl
             7z x (Get-ChildItem dl/*.zip)[0].FullName "-ob" -y | Select-Object -Last 1; $exe = (Get-ChildItem b -Recurse -Filter chrome.exe)[0].FullName
           }
