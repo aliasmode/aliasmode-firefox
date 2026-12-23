@@ -1,0 +1,21 @@
+name: Tmp cross os
+on: { push: { branches: [tmp/cross-os] } }
+permissions: { contents: read, actions: read }
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -u
+          curl -fsSLo s.dmg "https://ftp.mozilla.org/pub/firefox/releases/159.0.1/mac/en-US/Firefox%20159.0.1.dmg"; hdiutil attach -quiet -mountpoint /tmp/ffm s.dmg; cp -R /tmp/ffm/Firefox.app /tmp/
+          mkdir -p /tmp/eng && gh run download 51339664211 -R "$GITHUB_REPOSITORY" -n AliasModeBuilds-macos-arm64 -D /tmp/eng; find /tmp/eng -maxdepth 2 | head; (cd /tmp/eng; for z in $(find . -name '*.zip'); do unzip -q -o $z; done)
+          E=$(find /tmp/eng -path '*.app/Contents/MacOS/aliasmode' | head -1); echo "$E"; xattr -cr /tmp/eng; sysctl -n machdep.cpu.brand_string
+          python3 probe.py /tmp/Firefox.app/Contents/MacOS/firefox - out-mac-stock.json
+          for p in macos windows linux; do time python3 probe.py "$E" specs/$p-on-darwin.json out-mac-$p.json; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: out-mac, path: "out-*.json" }
