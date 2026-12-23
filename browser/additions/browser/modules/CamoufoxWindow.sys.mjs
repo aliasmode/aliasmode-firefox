@@ -20,6 +20,7 @@ ChromeUtils.defineESModuleGetters(lazy, {
 // Default-branch prefs are never written to prefs.js, so they reset every launch.
 const ADDONS_INSTALLED_PREF = "camoufox.addons.installed";
 const CERTS_IMPORTED_PREF = "camoufox.certificates.imported";
+const WINDOW_PLACED_PREF = "camoufox.window.placed";
 
 function debug(msg) {
   ChromeUtils.camouDebug(msg);
@@ -123,11 +124,20 @@ function applyWindowPosition(win) {
   if (x === UNSET && y === UNSET) {
     return;
   }
+  // The system places every later window, as in stock. The identity's position
+  // would put it exactly over the first one.
+  if (!onceThisLaunch(WINDOW_PLACED_PREF)) {
+    return;
+  }
   // The window manager places a window when it maps it, after load, so the
-  // position is held through startup as the size is. A move is only ever
-  // made to a normal window: moving a fullscreen or maximized one restores it.
-  const deadline = Date.now() + 5000;
-  const place = () => {
+  // position is held until a second after the first paint. A move after that
+  // is the user's. It is only ever made to a normal window: moving a
+  // fullscreen or maximized one restores it.
+  let deadline = Infinity;
+  const place = event => {
+    if (event) {
+      deadline = Math.min(deadline, Date.now() + 1000);
+    }
     if (Date.now() > deadline) {
       win.removeEventListener("MozAfterPaint", place);
       return;

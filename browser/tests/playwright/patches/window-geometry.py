@@ -3,9 +3,8 @@ Verify window geometry a page reads is the real window, inside the screen the
 identity claims (CamoufoxWindow.sys.mjs), with the config the AliasMode app
 sends: a Windows identity (fitDesktopPersona) whose available area is the
 screen less the 48 px taskbar, at 0,0, as Firefox's baseline protection reports
-it, a first window larger than that area, and no window position: the app
-drops window.screenX/Y (firefox-config.ts DROPPED_LAUNCH_KEYS). Read from the
-page's own world, a page must see:
+it, and a first window larger than that area. Read from the page's own world,
+a page must see:
 
   first     outerWidth/outerHeight no larger than screen.availWidth/availHeight,
             and never smaller than innerWidth/innerHeight
@@ -46,6 +45,11 @@ page's own world, a page must see:
             (zz-window-menu-bar.patch); chrome code reads the real position.
             It used to read screenY 0 under an availTop of 25, and 17 for a
             window 8 px above the screen.
+  placed    with window.screenX/Y, which the app draws for each profile, the
+            first window of a launch opens there, and a window the user opens
+            next where the system puts it, as in stock: it used to open
+            exactly over the first one. A window the user moves right after
+            startup stays there: it used to jump back for five seconds
 
 The headless screen is the real one: MOZ_HEADLESS_WIDTH x MOZ_HEADLESS_HEIGHT,
 1366x768 unless set. The last case runs on a private Xvfb display whose
@@ -250,6 +254,30 @@ def macos(binary, failures):
             m.close()
 
 
+def placed_window(binary, failures):
+    """The first window where the identity puts it until it is moved, and the next one elsewhere."""
+    profile = tempfile.mkdtemp(prefix="window-geometry-placed-")
+    config = {**CONFIG, "window.outerWidth": 900, "window.outerHeight": 600, "window.screenX": 120, "window.screenY": 40}
+    with launch(binary, profile, config=config):
+        m = marionette(profile)
+        try:
+            first = m.js(CHROME_WINDOW + " return [w.screenX, w.screenY];")
+            time.sleep(1.5)  # The hold ends a second after the first paint.
+            m.js(CHROME_WINDOW + " w.moveTo(200, 90); return true;")
+            m.js(CHROME_WINDOW + " w.OpenBrowserWindow(); return true;")
+            time.sleep(4)
+            windows = m.js("return [...Services.wm.getEnumerator('navigator:browser')].map(w => [w.screenX, w.screenY]);")
+        finally:
+            m.close()
+    print(f"placed: the first window at {first}, then at {windows[0]}, the second at {windows[1:]}")
+    if first != [120, 40]:
+        failures.append(f"placed: the first window opens at {first}, not at 120,40")
+    if windows[0] != [200, 90]:
+        failures.append(f"placed: a window moved to 200,90 right after startup is at {windows[0]}")
+    if len(windows) != 2 or windows[1] == [120, 40]:
+        failures.append(f"placed: the second window opens at {windows[1:]}, not where the system puts it")
+
+
 def macos_at(m, page, y, failures):
     """The macOS case with the real window at 40,y; True when it never got there."""
     where = f"macos at y={y}"
@@ -362,6 +390,7 @@ def main() -> int:
     own_system(binary, failures)
     elsewhere(binary, failures)
     macos(binary, failures)
+    placed_window(binary, failures)
 
     print(f"label:  window title {chrome_title!r}, page title {first['title']!r}")
     if not chrome_title.startswith("Profile 7 — "):
