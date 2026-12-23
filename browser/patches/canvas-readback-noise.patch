@@ -865,44 +865,44 @@ diff --git a/dom/html/HTMLCanvasElement.cpp b/dom/html/HTMLCanvasElement.cpp
 diff --git a/layout/base/nsLayoutUtils.cpp b/layout/base/nsLayoutUtils.cpp
 --- a/layout/base/nsLayoutUtils.cpp
 +++ b/layout/base/nsLayoutUtils.cpp
-@@ -7081,6 +7081,21 @@ bool nsLayoutUtils::IsInPositionFixedSubtree(const nsIFrame* aFrame) {
+@@ -7081,6 +7081,20 @@ bool nsLayoutUtils::IsInPositionFixedSubtree(const nsIFrame* aFrame) {
    return false;
  }
  
-+// AliasMode: turns the snapshot of a canvas in aResult into the pixels a page
-+// reads back there, unless the caller takes the canvas as drawn. False if they
-+// cannot be read, with no surface in aResult.
++// AliasMode: turns the snapshot of a canvas into the pixels a page reads back
++// there, unless the caller takes the canvas as drawn. False if they cannot be
++// read, with no surface left.
 +static bool CanvasAsReadBack(nsICanvasRenderingContextInternal* aContext,
-+                             uint32_t aSurfaceFlags,
-+                             SurfaceFromElementResult& aResult) {
-+  if (!aContext || !aResult.mSourceSurface ||
++                             uint32_t aSurfaceFlags, gfxAlphaType aAlphaType,
++                             RefPtr<SourceSurface>& aSurface) {
++  if (!aContext || !aSurface ||
 +      (aSurfaceFlags & nsLayoutUtils::SFE_CANVAS_AS_DRAWN)) {
 +    return true;
 +  }
-+  aResult.mSourceSurface =
-+      aContext->AsReadBack(aResult.mSourceSurface, aResult.mAlphaType);
-+  return !!aResult.mSourceSurface;
++  aSurface = aContext->AsReadBack(aSurface, aAlphaType);
++  return !!aSurface;
 +}
 +
  SurfaceFromElementResult nsLayoutUtils::SurfaceFromOffscreenCanvas(
      OffscreenCanvas* aOffscreenCanvas, uint32_t aSurfaceFlags,
      RefPtr<DrawTarget>& aTarget) {
-@@ -7093,6 +7108,10 @@ SurfaceFromElementResult nsLayoutUtils::SurfaceFromOffscreenCanvas(
+@@ -7093,6 +7107,10 @@ SurfaceFromElementResult nsLayoutUtils::SurfaceFromOffscreenCanvas(
  
    result.mSourceSurface =
        aOffscreenCanvas->GetSurfaceSnapshot(&result.mAlphaType);
 +  if (!CanvasAsReadBack(aOffscreenCanvas->GetContext(), aSurfaceFlags,
-+                        result)) {
++                        result.mAlphaType, result.mSourceSurface)) {
 +    return result;
 +  }
    if (!result.mSourceSurface) {
      // If the element doesn't have a context then we won't get a snapshot. The
      // canvas spec wants us to not error and just draw nothing, so return an
-@@ -7491,6 +7510,9 @@ SurfaceFromElementResult nsLayoutUtils::SurfaceFromElement(
+@@ -7491,6 +7509,10 @@ SurfaceFromElementResult nsLayoutUtils::SurfaceFromElement(
          nullptr;  // Coersce GetSurfaceSnapshot to give us Opaque/Premult only.
    }
    result.mSourceSurface = aElement->GetSurfaceSnapshot(pAlphaType, aTarget);
-+  if (!CanvasAsReadBack(aElement->GetCurrentContext(), aSurfaceFlags, result)) {
++  if (!CanvasAsReadBack(aElement->GetCurrentContext(), aSurfaceFlags,
++                        result.mAlphaType, result.mSourceSurface)) {
 +    return result;
 +  }
    if (!result.mSourceSurface) {
