@@ -33,7 +33,7 @@ jobs:
           set -eu
           cd angle; export PATH=$PWD/../depot_tools:$PATH DEPOT_TOOLS_UPDATE=0
           if [ "$RUNNER_OS" = macOS ]; then A='target_cpu="arm64" mac_sdk_min="15.0" angle_enable_gl=false'; X=dylib; else A='target_cpu="x64" angle_enable_gl=true use_sysroot=true'; X=so; fi
-          gn gen out/r --args="$A"' is_debug=false is_component_build=false symbol_level=0 use_siso=false use_remoteexec=false angle_build_tests=false angle_enable_vulkan=false angle_enable_wgpu=false angle_enable_null=false angle_enable_cl=false angle_enable_swiftshader=false angle_enable_perfetto=false dcheck_always_on=false treat_warnings_as_errors=false' || exit 1
+          gn gen out/r --args="$A"' is_debug=false is_component_build=false symbol_level=0 use_siso=false use_remoteexec=false angle_build_tests=false angle_enable_vulkan=false angle_enable_wgpu=false angle_enable_null=false angle_enable_cl=false angle_enable_swiftshader=false angle_enable_perfetto=false angle_use_wayland=false dcheck_always_on=false treat_warnings_as_errors=false' || exit 1
           ninja -C out/r -n libGLESv2 libEGL | tail -1
           time ninja -C out/r libGLESv2 libEGL > ../ninja.log 2>&1 || { grep -A12 -E "FAILED|error:" ../ninja.log | head -80; exit 1; }
           tail -2 ../ninja.log; mkdir ../lib && cp out/r/libGLESv2.$X out/r/libEGL.$X ../lib/ && cp -r include ../lib/include
