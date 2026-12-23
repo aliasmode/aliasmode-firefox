@@ -14,6 +14,9 @@ machine. With a seed:
   - solid pixel-aligned rectangles next to text read back as filled, and a
     gradient filling whole pixels within half a level of its exact blend;
   - pixels written after text was drawn read back as written;
+  - text and shapes in one colour on an empty canvas read back in that colour,
+    black as black, and only their cover varies; on a rectangle they keep the
+    channel that both colours share;
   - a canvas with text reads back alike through getImageData, a second read,
     drawImage into another canvas, createImageBitmap, toDataURL, a pattern, a
     VideoFrame, a WebGL texture, a captured stream and a canvas a worker or the
@@ -145,6 +148,30 @@ PROBE = """(async () => {
   }
   out.gradient = blendOff;
 
+  // One colour on an empty canvas is that colour in every pixel, and a blend of
+  // two colours keeps the channel they share. Stock rounds values between 0 and
+  // 255 to two levels off in the first and one in the second.
+  const ink = (x, colour) => { x.fillStyle = colour; x.font = '15px sans-serif';
+    x.fillText('Cwm fjordbank glyphs vext quiz', 4, 22); x.beginPath(); x.arc(234, 20, 12, 0, 7); x.fill(); };
+  const hashed = (d) => { let h = 0x811c9dc5; for (const v of d) h = Math.imul(h ^ v, 16777619) >>> 0; return h.toString(16); };
+  out.colours = {};
+  for (const [name, want] of Object.entries({ black: [0, 0, 0], white: [255, 255, 255], red: [255, 0, 0], blue: [0, 102, 153] })) {
+    const [c, x] = ctx2d(256, 40);
+    ink(x, `rgb(${want})`);
+    const d = read(c);
+    let off = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] >= 128 && want.some((v, k) => Math.abs(d[i + k] - v) > (v % 255 ? 2 : 0))) off++;
+    }
+    out.colours[name] = [off, hashed(d)];
+  }
+  { const [c, x] = ctx2d(256, 40);
+    x.fillStyle = '#f60'; x.fillRect(0, 0, 256, 40); ink(x, '#069');
+    const d = read(c);
+    let off = 0;
+    for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i + 1] - 102) > 1 || d[i + 3] !== 255) off++;
+    out.colours.blend = [off, hashed(d)]; }
+
   // WebGL: scissored clears, then a draw call.
   const gc = document.createElement('canvas'); gc.width = gc.height = 64;
   const gl = gc.getContext('webgl', { preserveDrawingBuffer: true, antialias: false });
@@ -262,6 +289,9 @@ def main() -> int:
         raw = {name: count for name, count in run["via"].items() if count}
         if raw:
             failures.append(f"text reads back differently where the canvas is a source: {raw}")
+        for name, (off, _) in run["colours"].items():
+            if off:
+                failures.append(f"{off} pixels of {name} text and shapes read back in another colour")
         if run["cleared"]:
             failures.append(f"{run['cleared']} pixels of WebGL clears read back changed")
         if any(run["gl"]):
@@ -270,6 +300,9 @@ def main() -> int:
         failures.append("the same seed read other text pixels on its second launch")
     if first["textHash"] == other["textHash"]:
         failures.append("two seeds read the same text pixels: profiles are linkable")
+    for name, (_, pixels) in first["colours"].items():
+        if pixels == other["colours"][name][1]:
+            failures.append(f"two seeds read the same pixels of {name} text: profiles are linkable")
     print()
     if failures:
         for f in sorted(set(failures)):

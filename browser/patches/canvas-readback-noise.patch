@@ -2,7 +2,7 @@ diff --git a/dom/canvas/AliasModeReadbackNoise.h b/dom/canvas/AliasModeReadbackN
 new file mode 100644
 --- /dev/null
 +++ b/dom/canvas/AliasModeReadbackNoise.h
-@@ -0,0 +1,377 @@
+@@ -0,0 +1,449 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -37,28 +37,33 @@ new file mode 100644
 +// drawn into another 2D canvas takes the pixels as drawn, and varies there
 +// alike.
 +//
-+// With a seed, each colour channel of an eligible pixel falls in a band of
-+// values whose position is the profile's own, and reads back as the band
-+// member drawn from the seed and the pixel's 3x3 neighbourhood of bands:
++// With a seed, an eligible pixel moves as another rasterizer's would. A partly
++// transparent pixel holds a colour at some cover: its cover moves, and the
++// colour a page reads there stays, so black text is black in every pixel. An
++// opaque pixel holds a blend: its channels move, but not at 0 or 255, and not
++// a channel that the opaque pixels around it share, as a blend of two colours
++// keeps a channel they have in common. What moves falls in a band of values
++// whose position is the profile's own, and reads back as the band member drawn
++// from the seed and the pixel's 3x3 neighbourhood of bands:
 +//
 +// - The answer depends on content only, never on position or on the call, so
 +//   every read path, every sub-rectangle and every pixel-aligned copy of the
 +//   same pixels agrees, and a profile reads the same bytes on every launch.
 +// - Reading, writing back and reading again changes nothing: a value never
 +//   leaves its band, and the bands are the key.
-+// - A channel moves by at most 3 (5 in a grey pixel), but no fixed rounding
-+//   of the values hides the move: the bands straddle the boundaries of every
-+//   power-of-two bucket.
++// - A channel moves by at most 3 (5 in a grey pixel, as a cover does), but no
++//   fixed rounding of the values hides the move: the bands straddle the
++//   boundaries of every power-of-two bucket.
 +// - Only pixels at least half opaque that differ from all four direct
 +//   neighbours, or from two of them among three or more values, are
 +//   eligible: anti-aliased edges, lines, blends and gradients, where
 +//   rasterizers and GPUs differ between machines. Flat fills, the edges and
 +//   corners of flat shapes, flat pixels beside other content, cleared pixels
 +//   and images under 16 pixels on a side read back as drawn.
-+// - Red, green and blue of a coloured pixel have bands of four of their own.
-+//   A grey pixel stays grey: its channels share a band of the profile's grey
-+//   bands and one step, as greyscale anti-aliasing is grey on every machine.
-+//   A coloured pixel stays coloured.
++// - Red, green and blue of a coloured opaque pixel have bands of four of their
++//   own. A grey one stays grey: its channels share a band of the profile's
++//   grey bands and one step, as greyscale anti-aliasing is grey on every
++//   machine. A coloured pixel stays coloured. A cover has the grey bands.
 +namespace mozilla::readback_noise {
 +
 +inline uint64_t Mix(uint64_t aValue) {
@@ -90,10 +95,9 @@ new file mode 100644
 +  return (aValue + 4 - aOffset) >> 2;
 +}
 +
-+// The bands of grey values. The k-th band starts 1, 2 or 3 past 4k, drawn from
-+// the seed for each k, so the bands hold 2 to 6 values, straddle every
-+// power-of-two bucket and differ between profiles in many places. The band of
-+// 0 holds 2 or 3 values, so black on a transparent canvas moves too.
++// The bands of grey values and of covers. The k-th band starts 1, 2 or 3 past
++// 4k, drawn from the seed for each k, so the bands hold 2 to 6 values, straddle
++// every power-of-two bucket and differ between profiles in many places.
 +struct GreyBands {
 +  uint8_t band[256];
 +  uint16_t start[66];  // band b holds start[b] to start[b + 1] - 1
@@ -104,7 +108,7 @@ new file mode 100644
 +    GreyBands bands{};
 +    for (uint32_t k = 0; k < 64; ++k) {
 +      const uint64_t pick = Mix(Seed() + (k + 1) * 0x9e3779b97f4a7c15ull);
-+      bands.start[k + 1] = uint16_t(4 * k + (k ? 1 + pick % 3 : 2 + pick % 2));
++      bands.start[k + 1] = uint16_t(4 * k + 1 + pick % 3);
 +    }
 +    bands.start[65] = 256;
 +    for (uint32_t b = 0; b < 65; ++b) {
@@ -156,26 +160,32 @@ new file mode 100644
 +    return origin + aY * stride + ptrdiff_t(aX) * 4;
 +  }
 +
-+  // The bands of the pixel and its alpha; outside the image, the value of a
-+  // cleared pixel.
++  // The bands of an opaque pixel's channels over 0xFF; of any other pixel, the
++  // cover: as it is below one half, where nothing moves, and its band above,
++  // from 0x80. Outside the image, the value of a cleared pixel.
 +  uint32_t Coarse(int32_t aX, int32_t aY) const {
 +    if (aX < 0 || aY < 0 || aX >= width || aY >= height) {
 +      return 0;
 +    }
 +    const uint8_t* p = At(aX, aY);
++    const uint32_t alpha = Alpha(p, layout);
++    if (alpha != 0xFF) {
++      return alpha < 0x80 ? alpha : 0x60 + Grey().band[alpha];
++    }
 +    if (IsGrey(p, layout)) {
 +      const uint32_t band = Grey().band[p[layout.r]];
-+      return band << 24 | band << 16 | band << 8 | Alpha(p, layout);
++      return band << 24 | band << 16 | band << 8 | alpha;
 +    }
 +    return Band(p[layout.r], offsets[0]) << 24 |
 +           Band(p[layout.g], offsets[1]) << 16 |
-+           Band(p[layout.b], offsets[2]) << 8 | Alpha(p, layout);
++           Band(p[layout.b], offsets[2]) << 8 | alpha;
 +  }
 +};
 +
 +// Six bits for the pixel at column aI of aRow, between aAbove and aBelow, or
 +// -1 to keep it as drawn: two each for red, green and blue (bits 0-1, 2-3,
-+// 4-5) of a coloured pixel, all six for a grey one.
++// 4-5) of a coloured opaque pixel, all six for any other. Bits 6-8 name the
++// channels of an opaque pixel that move.
 +inline int32_t Bits(const uint32_t* aAbove, const uint32_t* aRow,
 +                    const uint32_t* aBelow, size_t aI, uint64_t aSeed) {
 +  const uint32_t around[9] = {aAbove[aI - 1], aAbove[aI], aAbove[aI + 1],
@@ -206,25 +216,82 @@ new file mode 100644
 +  if (!varied) {
 +    return -1;
 +  }
++  // Rounding alone can put a channel into the next band, so one is shared
++  // unless an opaque pixel around has it further away.
++  int32_t moving = 0;
++  if ((centre & 0xFF) == 0xFF) {
++    for (const uint32_t near : around) {
++      for (int c = 0; (near & 0xFF) == 0xFF && c < 3; ++c) {
++        const int shift = 24 - 8 * c;
++        const int32_t bands =
++            int32_t(near >> shift & 0xFF) - int32_t(centre >> shift & 0xFF);
++        moving |= bands < -1 || bands > 1 ? 0x40 << c : 0;
++      }
++    }
++    if (!moving) {
++      return -1;
++    }
++  }
 +  const uint64_t hash =
 +      aSeed + around[0] * 0xc4ceb9fe1a85ec53ull +
 +      around[1] * 0xc2b2ae3d27d4eb4full + around[2] * 0x87c37b91114253d5ull +
 +      around[3] * 0x165667b19e3779f9ull + around[4] * 0x9e3779b97f4a7c15ull +
 +      around[5] * 0xd6e8feb86659fd93ull + around[6] * 0x4cf5ad432745937full +
 +      around[7] * 0xff51afd7ed558ccdull + around[8] * 0x94d049bb133111ebull;
-+  return int32_t(Mix(hash) >> 58);
++  return int32_t(Mix(hash) >> 58) | moving;
++}
++
++// Moves the cover of a partly transparent pixel within its band. Only covers
++// that hold the pixel's colour exactly count, and they are the same for all of
++// them, so the pixel reads back as this one again.
++inline void MoveCover(uint8_t* aPixel, const Layout& aLayout, uint32_t aPick,
++                      bool aPremultiplied) {
++  const uint32_t alpha = Alpha(aPixel, aLayout);
++  const int8_t channels[3] = {aLayout.r, aLayout.g, aLayout.b};
++  uint32_t colour[3];
++  for (int c = 0; c < 3; ++c) {
++    const uint32_t value = aPixel[channels[c]];
++    if (aPremultiplied && value > alpha) {
++      return;
++    }
++    colour[c] = aPremultiplied ? (value * 255 + alpha / 2) / alpha : value;
++  }
++  const auto premultiplied = [](uint32_t aColour, uint32_t aCover) {
++    return (aColour * aCover + 127) / 255;
++  };
++  const GreyBands& bands = Grey();
++  const uint32_t band = bands.band[alpha];
++  const uint32_t first = std::max<uint32_t>(bands.start[band], 0x80);
++  const uint32_t end = std::min<uint32_t>(bands.start[band + 1], 0xFF);
++  uint32_t covers[6];
++  uint32_t count = 0;
++  for (uint32_t cover = first; cover < end; ++cover) {
++    if (std::all_of(colour, colour + 3, [&](uint32_t aColour) {
++          return (premultiplied(aColour, cover) * 255 + cover / 2) / cover ==
++                 aColour;
++        })) {
++      covers[count++] = cover;
++    }
++  }
++  if (!count) {
++    return;
++  }
++  const uint32_t cover = covers[aPick % count];
++  for (int c = 0; aPremultiplied && c < 3; ++c) {
++    aPixel[channels[c]] = uint8_t(premultiplied(colour[c], cover));
++  }
++  aPixel[aLayout.a] = uint8_t(cover);
 +}
 +
 +// Moves one channel to the member of its band, aFirst to aLast, that aPick
-+// selects. A premultiplied colour never exceeds its alpha; one that already
-+// does is kept.
++// selects. 0 and 255 are full colours: they stay, and nothing else gets there.
 +inline uint8_t Step(uint32_t aValue, int32_t aFirst, int32_t aLast,
-+                    uint32_t aPick, uint32_t aCap) {
-+  if (aValue > aCap) {
++                    uint32_t aPick) {
++  if (aValue == 0 || aValue == 0xFF) {
 +    return uint8_t(aValue);
 +  }
-+  const int32_t low = aFirst < 0 ? 0 : aFirst;
-+  const int32_t high = aLast > int32_t(aCap) ? int32_t(aCap) : aLast;
++  const int32_t low = std::max(aFirst, 1);
++  const int32_t high = std::min(aLast, 0xFE);
 +  return uint8_t(low + int32_t(aPick % uint32_t(high - low + 1)));
 +}
 +
@@ -233,7 +300,10 @@ new file mode 100644
 +inline void SetBits(uint8_t* aPixel, const Layout& aLayout,
 +                    const uint32_t* aOffsets, int32_t aBits,
 +                    bool aPremultiplied) {
-+  const uint32_t cap = aPremultiplied ? Alpha(aPixel, aLayout) : 0xFF;
++  if (Alpha(aPixel, aLayout) != 0xFF) {
++    MoveCover(aPixel, aLayout, uint32_t(aBits), aPremultiplied);
++    return;
++  }
 +  const int8_t channels[3] = {aLayout.r, aLayout.g, aLayout.b};
 +  uint8_t values[3];
 +  if (IsGrey(aPixel, aLayout)) {
@@ -241,14 +311,16 @@ new file mode 100644
 +    const uint32_t band = grey.band[aPixel[aLayout.r]];
 +    values[0] = values[1] = values[2] =
 +        Step(aPixel[aLayout.r], grey.start[band], grey.start[band + 1] - 1,
-+             uint32_t(aBits), cap);
++             uint32_t(aBits) & 0x3F);
 +  } else {
 +    for (int c = 0; c < 3; ++c) {
 +      const uint32_t value = aPixel[channels[c]];
 +      const int32_t first =
 +          int32_t(Band(value, aOffsets[c])) * 4 - 4 + int32_t(aOffsets[c]);
-+      values[c] = Step(value, first, first + 3,
-+                       uint32_t(aBits >> (2 * c)) & 3, cap);
++      values[c] = aBits & (0x40 << c)
++                      ? Step(value, first, first + 3,
++                             uint32_t(aBits >> (2 * c)) & 3)
++                      : uint8_t(value);
 +    }
 +    if (values[0] == values[1] && values[1] == values[2]) {
 +      return;
