@@ -62,6 +62,7 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
         "system-ui-font-spoofing",
         "timezone-stable",
         "touchscreen-digitizer",
+        "webgl-geometry-per-profile",
         "webgl-live-state",
         "webgl-renderer-pair",
         "webgl-spoofed-limit-cost",

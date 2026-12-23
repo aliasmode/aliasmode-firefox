@@ -1,0 +1,193 @@
+diff --git a/dom/canvas/WebGLContextDraw.cpp b/dom/canvas/WebGLContextDraw.cpp
+--- a/dom/canvas/WebGLContextDraw.cpp
++++ b/dom/canvas/WebGLContextDraw.cpp
+@@ -671,6 +671,21 @@ static bool HasInstancedDrawing(const WebGLContext& webgl) {
+ 
+ ////////////////////////////////////////
+ 
++// AliasMode: tells the program in use the size of a pixel in clip space, by
++// which its vertex shader places geometry for this profile (WebGLShader.cpp).
++static void SetPixelSize(gl::GLContext& gl,
++                         const webgl::LinkedProgramInfo& link,
++                         const GLsizei width, const GLsizei height) {
++  const auto viewport = std::pair(width, height);
++  if (link.webgl_PixelSize == -1 || !width || !height ||
++      link.pixelSizeViewport == viewport) {
++    return;
++  }
++  gl.fUniform2f(link.webgl_PixelSize, 2.0f / float(width),
++                2.0f / float(height));
++  link.pixelSizeViewport = viewport;
++}
++
+ void WebGLContext::DrawArraysInstanced(const GLenum mode, const GLint first,
+                                        const GLsizei iVertCount,
+                                        const GLsizei instanceCount) {
+@@ -830,6 +845,8 @@ void WebGLContext::DrawArraysInstanced(const GLenum mode, const GLint first,
+       if (!DoFakeVertexAttrib0(fakeVertCount, whatDoesAttrib0Need)) return;
+     }
+ 
++    SetPixelSize(*gl, *mActiveProgramLinkInfo, mViewportWidth,
++                 mViewportHeight);
+     ScopedDrawCallWrapper wrapper(*this);
+ 
+     if (vertCount && instanceCount) {
+@@ -1049,6 +1066,8 @@ void WebGLContext::DrawElementsInstanced(const GLenum mode,
+   if (error) return;
+ 
+   {
++    SetPixelSize(*gl, *mActiveProgramLinkInfo, mViewportWidth,
++                 mViewportHeight);
+     ScopedDrawCallWrapper wrapper(*this);
+     {
+       std::unique_ptr<gl::GLContext::LocalErrorScope> errorScope;
+diff --git a/dom/canvas/WebGLProgram.cpp b/dom/canvas/WebGLProgram.cpp
+--- a/dom/canvas/WebGLProgram.cpp
++++ b/dom/canvas/WebGLProgram.cpp
+@@ -4,6 +4,8 @@
+ 
+ #include "WebGLProgram.h"
+ 
++#include <algorithm>
++
+ #include "GLContext.h"
+ #include "WebGLBuffer.h"
+ #include "WebGLContext.h"
+@@ -449,6 +451,16 @@ RefPtr<const webgl::LinkedProgramInfo> QueryProgramInfo(WebGLProgram* prog,
+   info->webgl_gl_VertexID_Offset =
+       gl->fGetUniformLocation(prog->mGLName, "webgl_gl_VertexID_Offset");
+ 
++  // AliasMode: a program that captures gl_Position is never told the size of a
++  // pixel, so nothing moves and it captures what the shader wrote.
++  const auto& captured = info->active.activeTfVaryings;
++  if (std::none_of(captured.begin(), captured.end(), [](const auto& cur) {
++        return cur.name == "gl_Position";
++      })) {
++    info->webgl_PixelSize =
++        gl->fGetUniformLocation(prog->mGLName, "webgl_PixelSize");
++  }
++
+   // -
+ 
+   for (const auto& uniform : info->active.activeUniforms) {
+diff --git a/dom/canvas/WebGLProgram.h b/dom/canvas/WebGLProgram.h
+--- a/dom/canvas/WebGLProgram.h
++++ b/dom/canvas/WebGLProgram.h
+@@ -8,6 +8,7 @@
+ #include <bitset>
+ #include <map>
+ #include <memory>
++#include <utility>
+ #include <vector>
+ 
+ #include "CacheInvalidator.h"
+@@ -119,6 +120,10 @@ struct LinkedProgramInfo final : public RefCounted<LinkedProgramInfo>,
+ 
+   bool attrib0Active = false;
+   GLint webgl_gl_VertexID_Offset = -1;  // Location
++  // AliasMode: where the vertex shader takes the size of a pixel to place its
++  // geometry by (WebGLShader.cpp), and the viewport it was last set for.
++  GLint webgl_PixelSize = -1;  // Location
++  mutable std::pair<GLsizei, GLsizei> pixelSizeViewport = {0, 0};
+ 
+   // -
+ 
+diff --git a/dom/canvas/WebGLShader.cpp b/dom/canvas/WebGLShader.cpp
+--- a/dom/canvas/WebGLShader.cpp
++++ b/dom/canvas/WebGLShader.cpp
+@@ -4,6 +4,7 @@
+ 
+ #include "WebGLShader.h"
+ 
++#include "AliasModeReadbackNoise.h"
+ #include "GLContext.h"
+ #include "GLSLANG/ShaderLang.h"
+ #include "WebGLContext.h"
+@@ -55,6 +56,72 @@ static void GetCompilationStatusAndLog(gl::GLContext* gl, GLuint shader,
+   *out_success = (compileStatus == LOCAL_GL_TRUE);
+ }
+ 
++// AliasMode: with aliasmode:canvasSeed a vertex lands up to a twelfth of a pixel
++// from where the shader puts it, as on a GPU or driver that rounds otherwise, so
++// two profiles on one machine do not draw the same WebGL image. The move is the
++// profile's own and linear in the position: shared vertices stay shared, and
++// straight edges stay straight. It is far below the distance from the edge of a
++// pixel to its centre or to a sample of 4x anti-aliasing, so shapes on whole
++// pixels cover the same pixels.
++//
++// Only drawing varies, never reading: readPixels, a pixel buffer, an encoder and
++// a copy into another canvas all return the pixels that were drawn, and data a
++// page uploads, clears or copies comes back as written.
++//
++// A vertex at or past a corner of the viewport does not move: a quad or a
++// triangle over the whole viewport is how pages copy textures and compute, and
++// gives the same result on every machine.
++//
++// Returns the vertex shader to compile, or an empty string for the page's own.
++// WEBGL_debug_shaders keeps returning the latter.
++static std::string WithProfilePlacement(
++    const webgl::ShaderValidatorResults& shader, const int maxUniformVectors) {
++  const auto seed = readback_noise::Seed();
++  // The size of a pixel takes one uniform vector beside the page's own.
++  if (!seed || !sh::CheckVariablesWithinPackingLimits(maxUniformVectors - 1,
++                                                      shader.mUniforms)) {
++    return {};
++  }
++
++  auto draw = readback_noise::Mix(seed ^ 0x7765626c67656full);
++  nsAutoCString numbers[6];
++  for (size_t i = 0; i < 6; ++i) {
++    // In pixels: the move at the viewport's centre, on each axis, then what the
++    // distance from the centre to an edge adds to it.
++    const double largest = i < 2 ? 1.0 / 24 : 1.0 / 48;
++    draw = readback_noise::Mix(draw + 0x9e3779b97f4a7c15ull);
++    const double size =
++        largest * (0.5 + double(draw & 0xFFFFFF) / double(0x2000000));
++    numbers[i].AppendFloat((draw >> 63) ? -size : size);
++  }
++
++  static constexpr std::string_view kMain = "void main(";
++  static constexpr std::string_view kPageMain = "void webgl_main(";
++  auto ret = shader.mObjectCode;
++  size_t found = 0;
++  for (auto pos = ret.find(kMain); pos != std::string::npos;
++       pos = ret.find(kMain, pos + kPageMain.size())) {
++    ret.replace(pos, kMain.size(), kPageMain);
++    ++found;
++  }
++  if (!found) return {};
++
++  ret += nsPrintfCString(
++             "\nuniform vec2 webgl_PixelSize;\n"
++             "void main(){\n"
++             "webgl_main();\n"
++             "if (any(lessThan(abs(gl_Position.xy), "
++             "vec2(0.9999 * abs(gl_Position.w))))) {\n"
++             "gl_Position.xy += webgl_PixelSize * (vec2(%s, %s) * "
++             "gl_Position.w + mat2(%s, %s, %s, %s) * gl_Position.xy);\n"
++             "}\n"
++             "}\n",
++             numbers[0].get(), numbers[1].get(), numbers[2].get(),
++             numbers[3].get(), numbers[4].get(), numbers[5].get())
++             .get();
++  return ret;
++}
++
+ ////////////////////////////////////////////////////////////////////////////////
+ 
+ WebGLShader::WebGLShader(WebGLContext* webgl, GLenum type)
+@@ -108,8 +175,13 @@ void WebGLShader::CompileShader() {
+ 
+   if (!success) return;
+ 
++  const auto placed = mType == LOCAL_GL_VERTEX_SHADER
++                          ? WithProfilePlacement(
++                                *mCompileResults,
++                                int(mContext->mGLMaxVertexUniformVectors))
++                          : std::string();
+   const std::array<const char*, 1> parts = {
+-      mCompileResults->mObjectCode.c_str()};
++      placed.empty() ? mCompileResults->mObjectCode.c_str() : placed.c_str()};
+   gl->fShaderSource(mGLName, parts.size(), parts.data(), nullptr);
+ 
+   gl->fCompileShader(mGLName);

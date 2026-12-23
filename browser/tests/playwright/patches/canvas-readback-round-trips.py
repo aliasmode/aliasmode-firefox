@@ -3,10 +3,11 @@ Verify a profile's canvas varies only what a machine rasterizes, and reads back
 the same through every path.
 
 aliasmode:canvasSeed gives each profile its own anti-aliased edges, lines and
-gradients (canvas-readback-noise.patch, zz-webgl-readback-noise.patch), as
-another GPU or rasterizer would. Data a page writes or decodes is the same on
-every machine, so a page that round-trips it and finds a change has found a
-modified browser. With a seed:
+gradients (canvas-readback-noise.patch), as another rasterizer would. Data a
+page writes or decodes is the same on every machine, so a page that round-trips
+it and finds a change has found a modified browser. A path that returns the
+pixels as they were drawn is as bad: they are the same for every profile on the
+machine. With a seed:
 
   - putImageData then getImageData, toDataURL decoded through an <img>, and
     toBlob decoded through createImageBitmap give back every byte written;
@@ -14,7 +15,9 @@ modified browser. With a seed:
     gradient filling whole pixels within half a level of its exact blend;
   - pixels written after text was drawn read back as written;
   - a canvas with text reads back alike through getImageData, a second read,
-    drawImage into another canvas, createImageBitmap and toDataURL;
+    drawImage into another canvas, createImageBitmap, toDataURL, a pattern, a
+    VideoFrame, a WebGL texture, a captured stream and a canvas a worker or the
+    page draws on after transferControlToOffscreen();
   - WebGL scissored clears read back as cleared, and after a draw call
     readPixels agrees with drawImage into a 2D canvas and createImageBitmap;
   - the same seed reads the same text pixels on a second launch, and another
@@ -80,6 +83,45 @@ PROBE = """(async () => {
     diff(await drawn(await createImageBitmap(text), 256, 64), first),
     diff(await drawn(await decoded(text.toDataURL()), 256, 64), first),
   ];
+  // The same canvas as the source of everything else that takes one.
+  const via = {};
+  { const [c, x] = ctx2d(256, 64); x.fillStyle = x.createPattern(text, 'no-repeat'); x.fillRect(0, 0, 256, 64);
+    via.pattern = diff(read(c), first); }
+  { const f = new VideoFrame(text, { timestamp: 0 }); via.videoFrame = diff(await drawn(f, 256, 64), first); f.close(); }
+  { const g = document.createElement('canvas').getContext('webgl'), p = new Uint8Array(256 * 64 * 4);
+    g.bindTexture(g.TEXTURE_2D, g.createTexture());
+    g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, text);
+    g.bindFramebuffer(g.FRAMEBUFFER, g.createFramebuffer());
+    g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, g.getParameter(g.TEXTURE_BINDING_2D), 0);
+    g.readPixels(0, 0, 256, 64, g.RGBA, g.UNSIGNED_BYTE, p); via.texture = diff(p, first); }
+  { const video = document.createElement('video'); video.muted = true; video.srcObject = text.captureStream();
+    await video.play();
+    // The stream takes a frame when the canvas is drawn on: the same colour again.
+    for (const end = performance.now() + 5000; via.stream !== 0 && performance.now() < end;) {
+      tx.fillStyle = 'rgb(97,113,131)'; tx.fillRect(255, 63, 1, 1);
+      await new Promise((r) => setTimeout(r, 100));
+      via.stream = diff(await drawn(video, 256, 64), first);
+    }
+    video.srcObject.getTracks().forEach((t) => t.stop()); }
+  // The same drawing on a canvas whose context lives behind an OffscreenCanvas.
+  const paint = (x) => { x.fillStyle = 'rgb(97,113,131)'; x.fillRect(0, 0, 256, 64); x.fillStyle = '#123456';
+    x.font = '14px sans-serif'; x.fillText('Cwm fjordbank glyphs vext quiz', 4, 14);
+    const d = x.createImageData(16, 16); d.data.fill(255); for (let i = 0; i < 1024; i += 4) d.data[i] = (i * 11) & 255;
+    x.putImageData(d, 100, 40); return x.getImageData(0, 0, 256, 64).data; };
+  const settled = async (c, want) => { let n = -1;
+    for (const end = performance.now() + 5000; n !== 0 && performance.now() < end;) {
+      await new Promise((r) => setTimeout(r, 50)); n = diff(await drawn(c, 256, 64), want); }
+    return n; };
+  { const [c] = [document.createElement('canvas')]; c.width = 256; c.height = 64;
+    const want = paint(c.transferControlToOffscreen().getContext('2d'));
+    via.placeholder = await settled(c, want); }
+  { const c = document.createElement('canvas'); c.width = 256; c.height = 64;
+    const w = new Worker(URL.createObjectURL(new Blob([`const paint = ${paint};
+      onmessage = (e) => { const x = e.data.getContext('2d'); postMessage(paint(x)); };`])));
+    const o = c.transferControlToOffscreen();
+    const want = await new Promise((ok, no) => { w.onmessage = (e) => ok(e.data); w.onerror = (e) => no(e.message); w.postMessage(o, [o]); });
+    via.workerPlaceholder = await settled(c, want); }
+  out.via = via;
   let h = 0x811c9dc5;
   for (let y = 0; y < 20; y++) for (let x = 0; x < 256 * 4; x++) h = Math.imul(h ^ first[y * 1024 + x], 16777619) >>> 0;
   out.textHash = h.toString(16);
@@ -217,6 +259,9 @@ def main() -> int:
             failures.append(f"{run['tile']} bytes written after the text read back changed")
         if any(run["text"]):
             failures.append(f"text reads back differently by path (again, drawImage, ImageBitmap, toDataURL): {run['text']}")
+        raw = {name: count for name, count in run["via"].items() if count}
+        if raw:
+            failures.append(f"text reads back differently where the canvas is a source: {raw}")
         if run["cleared"]:
             failures.append(f"{run['cleared']} pixels of WebGL clears read back changed")
         if any(run["gl"]):
