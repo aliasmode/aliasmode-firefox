@@ -6,14 +6,14 @@ jobs:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
-    strategy: { fail-fast: false, matrix: { os: [macos-15] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-26] } }
     steps:
       - uses: actions/checkout@v4
         with: { path: t }
       - name: Sources
         run: |
           set -eu
-          if [ "$RUNNER_OS" = macOS ]; then sysctl -n machdep.cpu.brand_string hw.ncpu; sudo xcode-select -s /Applications/Xcode_16.4.app; xcodebuild -version
+          if [ "$RUNNER_OS" = macOS ]; then sysctl -n machdep.cpu.brand_string hw.ncpu; { [ ! -d /Applications/Xcode_16.4.app ] || sudo xcode-select -s /Applications/Xcode_16.4.app; }; xcodebuild -version
           else nproc; sudo apt-get update -qq; sudo apt-get install -y -qq xvfb libegl1 libgles2 libgl1-mesa-dri libegl-mesa0 >/dev/null; fi; df -h /
           git clone -q --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git
           mkdir angle && cd angle && git init -q . && git remote add origin https://chromium.googlesource.com/angle/angle.git
