@@ -51,7 +51,7 @@ int main(int c, char **v) {
     if (api == "gl") a.insert(a.end(), {EGL_PLATFORM_ANGLE_DEVICE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_DEVICE_TYPE_EGL_ANGLE});
     if (getenv("SURFACELESS")) a.insert(a.end(), {EGL_PLATFORM_ANGLE_NATIVE_PLATFORM_TYPE_ANGLE, EGL_PLATFORM_SURFACELESS_MESA});
     a.push_back(EGL_NONE);
-    EGLDisplay d = eglGetPlatformDisplayEXT(EGL_PLATFORM_ANGLE_ANGLE, EGL_DEFAULT_DISPLAY, a.data());
+    EGLDisplay d = eglGetPlatformDisplayEXT(EGL_PLATFORM_ANGLE_ANGLE, (void *)(intptr_t)EGL_DEFAULT_DISPLAY, a.data());
     angle::PlatformMethods *methods = nullptr;
     auto get = (angle::GetDisplayPlatformFunc)eglGetProcAddress("ANGLEGetDisplayPlatform");
     if (!get) { printf("no ANGLEGetDisplayPlatform\n"); return 1; }
