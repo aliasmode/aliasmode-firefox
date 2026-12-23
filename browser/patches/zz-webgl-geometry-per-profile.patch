@@ -101,15 +101,15 @@ diff --git a/dom/canvas/WebGLProgram.h b/dom/canvas/WebGLProgram.h
 diff --git a/dom/canvas/WebGLShader.cpp b/dom/canvas/WebGLShader.cpp
 --- a/dom/canvas/WebGLShader.cpp
 +++ b/dom/canvas/WebGLShader.cpp
-@@ -4,6 +4,7 @@
- 
- #include "WebGLShader.h"
- 
-+#include "AliasModeReadbackNoise.h"
- #include "GLContext.h"
- #include "GLSLANG/ShaderLang.h"
- #include "WebGLContext.h"
-@@ -55,6 +56,92 @@ static void GetCompilationStatusAndLog(gl::GLContext* gl, GLuint shader,
+@@ -12,6 +12,7 @@
+ #include "WebGLValidateStrings.h"
+ #include "mozilla/MemoryReporting.h"
+ #include "mozilla/dom/WebGLRenderingContextBinding.h"
++#include "mozilla/gfx/ProfileRaster.h"
+ #include "nsPrintfCString.h"
+ #include "nsString.h"
+ #include "prenv.h"
+@@ -55,6 +56,93 @@ static void GetCompilationStatusAndLog(gl::GLContext* gl, GLuint shader,
    *out_success = (compileStatus == LOCAL_GL_TRUE);
  }
  
@@ -136,22 +136,23 @@ diff --git a/dom/canvas/WebGLShader.cpp b/dom/canvas/WebGLShader.cpp
 +// whole.
 +//
 +// Returns the vertex shader to compile, or an empty string for the page's own.
-+// WEBGL_debug_shaders keeps returning the latter.
++// WEBGL_debug_shaders keeps returning the latter. The browser's own context,
++// which draws 2D canvases, varies in another way (mozilla/gfx/ProfileRaster.h).
 +static std::string WithProfilePlacement(
 +    const webgl::ShaderValidatorResults& shader, const int maxUniformVectors) {
-+  const auto seed = readback_noise::Seed();
++  const auto seed = gfx::profile_raster::Seed();
 +  // The placement takes one uniform vector beside the page's own.
 +  if (!seed || !sh::CheckVariablesWithinPackingLimits(maxUniformVectors - 1,
 +                                                      shader.mUniforms)) {
 +    return {};
 +  }
 +
-+  auto draw = readback_noise::Mix(seed ^ 0x7765626c67656full);
++  auto draw = gfx::profile_raster::Mix(seed ^ 0x7765626c67656full);
 +  nsAutoCString numbers[4];
 +  for (size_t i = 0; i < 4; ++i) {
 +    // In 1/256 of a pixel: the move from 2 to 14, on each axis, then what the
 +    // place adds to it from 2 to 9.
-+    draw = readback_noise::Mix(draw + 0x9e3779b97f4a7c15ull);
++    draw = gfx::profile_raster::Mix(draw + 0x9e3779b97f4a7c15ull);
 +    const double size =
 +        (2 + (i < 2 ? 12 : 7) * (double(draw & 0xFFFFFF) / 0x1000000)) / 256;
 +    numbers[i].AppendFloat((draw >> 63) ? -size : size);
@@ -202,11 +203,11 @@ diff --git a/dom/canvas/WebGLShader.cpp b/dom/canvas/WebGLShader.cpp
  ////////////////////////////////////////////////////////////////////////////////
  
  WebGLShader::WebGLShader(WebGLContext* webgl, GLenum type)
-@@ -108,8 +195,13 @@ void WebGLShader::CompileShader() {
+@@ -108,8 +196,13 @@ void WebGLShader::CompileShader() {
  
    if (!success) return;
  
-+  const auto placed = mType == LOCAL_GL_VERTEX_SHADER
++  const auto placed = mType == LOCAL_GL_VERTEX_SHADER && mContext->mHost
 +                          ? WithProfilePlacement(
 +                                *mCompileResults,
 +                                int(mContext->mGLMaxVertexUniformVectors))

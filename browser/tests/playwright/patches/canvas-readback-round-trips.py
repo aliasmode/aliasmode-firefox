@@ -2,12 +2,12 @@ r"""
 Verify a profile's canvas varies only what a machine rasterizes, and reads back
 the same through every path.
 
-aliasmode:canvasSeed gives each profile its own anti-aliased edges, lines and
-gradients (canvas-readback-noise.patch), as another rasterizer would. Data a
-page writes or decodes is the same on every machine, so a page that round-trips
-it and finds a change has found a modified browser. A path that returns the
-pixels as they were drawn is as bad: they are the same for every profile on the
-machine. With a seed:
+aliasmode:canvasSeed gives each profile its own way to draw the curved parts of
+text and shapes (canvas-profile-raster.patch), as another rasterizer would. Data
+a page writes or decodes, colours, gradients and straight edges are the same on
+every machine, so a page that finds a change there has found a modified browser.
+Text pixels that are the same for every profile on the machine link them. With a
+seed:
 
   - putImageData then getImageData, toDataURL decoded through an <img>, and
     toBlob decoded through createImageBitmap give back every byte written;
@@ -17,6 +17,8 @@ machine. With a seed:
   - text and shapes in one colour on an empty canvas read back in that colour,
     black as black, and only their cover varies; on a rectangle they keep the
     channel that both colours share;
+  - a polygon is one picture for every seed, with or without curves of no length
+    in it, which a page adds to find an engine that looks for curves;
   - a canvas with text reads back alike through getImageData, a second read,
     drawImage into another canvas, createImageBitmap, toDataURL, a pattern, a
     VideoFrame, a WebGL texture, a captured stream and a canvas a worker or the
@@ -172,6 +174,14 @@ PROBE = """(async () => {
     for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i + 1] - 102) > 1 || d[i + 3] !== 255) off++;
     out.colours.blend = [off, hashed(d)]; }
 
+  // Straight edges are the same on every machine.
+  const polygon = (curves) => { const [c, x] = ctx2d(96, 96); x.beginPath(); x.moveTo(10.3, 12.7);
+    if (curves) x.quadraticCurveTo(10.3, 12.7, 10.3, 12.7);
+    x.lineTo(90.1, 33.3); x.lineTo(55.5, 91.2);
+    if (curves) x.bezierCurveTo(55.5, 91.2, 55.5, 91.2, 55.5, 91.2);
+    x.closePath(); x.fill(); return read(c); };
+  out.polygon = [diff(polygon(true), polygon(false)), hashed(polygon(false))];
+
   // WebGL: scissored clears, then a draw call.
   const gc = document.createElement('canvas'); gc.width = gc.height = 64;
   const gl = gc.getContext('webgl', { preserveDrawingBuffer: true, antialias: false });
@@ -292,6 +302,8 @@ def main() -> int:
         for name, (off, _) in run["colours"].items():
             if off:
                 failures.append(f"{off} pixels of {name} text and shapes read back in another colour")
+        if run["polygon"][0]:
+            failures.append(f"{run['polygon'][0]} bytes of a polygon change with curves of no length in it")
         if run["cleared"]:
             failures.append(f"{run['cleared']} pixels of WebGL clears read back changed")
         if any(run["gl"]):
@@ -300,6 +312,8 @@ def main() -> int:
         failures.append("the same seed read other text pixels on its second launch")
     if first["textHash"] == other["textHash"]:
         failures.append("two seeds read the same text pixels: profiles are linkable")
+    if first["polygon"][1] != other["polygon"][1]:
+        failures.append("two seeds draw another polygon: every machine draws straight edges alike")
     for name, (_, pixels) in first["colours"].items():
         if pixels == other["colours"][name][1]:
             failures.append(f"two seeds read the same pixels of {name} text: profiles are linkable")

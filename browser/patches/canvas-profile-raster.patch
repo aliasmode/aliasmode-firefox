@@ -1,0 +1,886 @@
+diff --git a/dom/canvas/DrawTargetWebgl.cpp b/dom/canvas/DrawTargetWebgl.cpp
+--- a/dom/canvas/DrawTargetWebgl.cpp
++++ b/dom/canvas/DrawTargetWebgl.cpp
+@@ -30,6 +30,7 @@
+ #include "mozilla/gfx/Logging.h"
+ #include "mozilla/gfx/PathHelpers.h"
+ #include "mozilla/gfx/PathSkia.h"
++#include "mozilla/gfx/ProfileRaster.h"
+ #include "mozilla/gfx/Scale.h"
+ #include "mozilla/gfx/Swizzle.h"
+ #include "mozilla/gfx/gfxVars.h"
+@@ -1685,6 +1686,20 @@ void SharedContextWebgl::ResetPathVertexBuffer() {
+ // How much to downscale blur inputs.
+ #define BLUR_ACCEL_DOWNSCALE_ITERS 2
+ 
++// AliasMode: the cover a path is drawn with, on this profile's wave
++// (mozilla/gfx/ProfileRaster.h). It moves by up to 0.35 of an 8-bit step, so
++// only the rounding to one changes. Empty, half and full covers stay, and all do
++// where the weights are zero.
++#define PROFILE_COVER_GLSL                                                   \
++  "uniform vec4 u_wave[2];\n"                                                \
++  "float profile_cover(float aa) {\n"                                        \
++  "   if (aa <= 0.0 || aa >= 1.0) return aa;\n"                              \
++  "   float t = 6.2831853 * aa;\n"                                           \
++  "   float wave = dot(u_wave[0], sin(vec4(2.0, 3.0, 5.0, 7.0) * t)) +\n"    \
++  "                dot(u_wave[1], sin(vec4(11.0, 13.0, 17.0, 19.0) * t));\n" \
++  "   return aa + clamp(wave, -1.0, 1.0) * (0.35 / 255.0);\n"                \
++  "}\n"
++
+ // Attempts to create all shaders and resources to be used for drawing commands.
+ // Returns whether or not this succeeded.
+ bool SharedContextWebgl::CreateShaders() {
+@@ -1749,11 +1764,13 @@ bool SharedContextWebgl::CreateShaders() {
+         "varying vec4 v_clipdist;\n"
+         "varying vec4 v_dist;\n"
+         "varying float v_alpha;\n"
++        PROFILE_COVER_GLSL
+         "void main() {\n"
+         "   float clip = texture2D(u_clipmask, v_cliptc).r;\n"
+         "   vec4 dist = min(v_dist, v_clipdist);\n"
+         "   dist.xy = min(dist.xy, dist.zw);\n"
+         "   float aa = clamp(min(dist.x, dist.y), 0.0, v_alpha);\n"
++        "   aa = profile_cover(aa);\n"
+         "   gl_FragColor = clip * aa * u_color;\n"
+         "}\n";
+     RefPtr<WebGLShader> vsId = mWebgl->CreateShader(LOCAL_GL_VERTEX_SHADER);
+@@ -1782,9 +1799,10 @@ bool SharedContextWebgl::CreateShaders() {
+     mSolidProgramColor = GetUniformLocation(mSolidProgram, "u_color");
+     mSolidProgramClipMask = GetUniformLocation(mSolidProgram, "u_clipmask");
+     mSolidProgramClipBounds = GetUniformLocation(mSolidProgram, "u_clipbounds");
++    mSolidProgramWave = GetUniformLocation(mSolidProgram, "u_wave");
+     if (!mSolidProgramViewport || !mSolidProgramAA || !mSolidProgramTransform ||
+         !mSolidProgramColor || !mSolidProgramClipMask ||
+-        !mSolidProgramClipBounds) {
++        !mSolidProgramClipBounds || !mSolidProgramWave) {
+       return false;
+     }
+     mWebgl->UseProgram(mSolidProgram);
+@@ -1838,6 +1856,7 @@ bool SharedContextWebgl::CreateShaders() {
+         "varying vec4 v_clipdist;\n"
+         "varying vec4 v_dist;\n"
+         "varying float v_alpha;\n"
++        PROFILE_COVER_GLSL
+         "void main() {\n"
+         "   highp vec2 tc = clamp(v_texcoord, u_texbounds.xy,\n"
+         "                         u_texbounds.zw);\n"
+@@ -1846,6 +1865,7 @@ bool SharedContextWebgl::CreateShaders() {
+         "   vec4 dist = min(v_dist, v_clipdist);\n"
+         "   dist.xy = min(dist.xy, dist.zw);\n"
+         "   float aa = clamp(min(dist.x, dist.y), 0.0, v_alpha);\n"
++        "   aa = profile_cover(aa);\n"
+         "   gl_FragColor = clip * aa * u_color *\n"
+         "                  mix(image, image.rrrr, u_swizzle);\n"
+         "}\n";
+@@ -1879,10 +1899,12 @@ bool SharedContextWebgl::CreateShaders() {
+     mImageProgramSampler = GetUniformLocation(mImageProgram, "u_sampler");
+     mImageProgramClipMask = GetUniformLocation(mImageProgram, "u_clipmask");
+     mImageProgramClipBounds = GetUniformLocation(mImageProgram, "u_clipbounds");
++    mImageProgramWave = GetUniformLocation(mImageProgram, "u_wave");
+     if (!mImageProgramViewport || !mImageProgramAA || !mImageProgramTransform ||
+         !mImageProgramTexMatrix || !mImageProgramTexBounds ||
+         !mImageProgramSwizzle || !mImageProgramColor || !mImageProgramSampler ||
+-        !mImageProgramClipMask || !mImageProgramClipBounds) {
++        !mImageProgramClipMask || !mImageProgramClipBounds ||
++        !mImageProgramWave) {
+       return false;
+     }
+     mWebgl->UseProgram(mImageProgram);
+@@ -3225,6 +3247,9 @@ bool SharedContextWebgl::DrawRectAccel(
+       Array<float, 1> aaData = {aVertexRange ? 0.0f : 1.0f};
+       MaybeUniformData(LOCAL_GL_FLOAT, mSolidProgramAA, aaData,
+                        mSolidProgramUniformState.mAA);
++      MaybeUniformData(LOCAL_GL_FLOAT_VEC4, mSolidProgramWave,
++                       profile_raster::CoverWave(aVertexRange),
++                       mSolidProgramUniformState.mWave);
+ 
+       // Offset the clip AA bounds by 0.5 to ensure AA falls to 0 at pixel
+       // boundary.
+@@ -3422,6 +3447,9 @@ bool SharedContextWebgl::DrawRectAccel(
+               : 1.0f};
+       MaybeUniformData(LOCAL_GL_FLOAT, mImageProgramAA, aaData,
+                        mImageProgramUniformState.mAA);
++      MaybeUniformData(LOCAL_GL_FLOAT_VEC4, mImageProgramWave,
++                       profile_raster::CoverWave(aVertexRange),
++                       mImageProgramUniformState.mWave);
+ 
+       // Offset the clip AA bounds by 0.5 to ensure AA falls to 0 at pixel
+       // boundary.
+@@ -5061,6 +5089,9 @@ already_AddRefed<TextureHandle> SharedContextWebgl::DrawStrokeMask(
+   Array<float, 1> aaData = {0.0f};
+   MaybeUniformData(LOCAL_GL_FLOAT, mSolidProgramAA, aaData,
+                    mSolidProgramUniformState.mAA);
++  MaybeUniformData(LOCAL_GL_FLOAT_VEC4, mSolidProgramWave,
++                   profile_raster::CoverWave(true),
++                   mSolidProgramUniformState.mWave);
+   Array<float, 4> clipData = {-0.5f, -0.5f, float(texBounds.width) + 0.5f,
+                               float(texBounds.height) + 0.5f};
+   MaybeUniformData(LOCAL_GL_FLOAT_VEC4, mSolidProgramClipBounds, clipData,
+diff --git a/dom/canvas/DrawTargetWebgl.h b/dom/canvas/DrawTargetWebgl.h
+--- a/dom/canvas/DrawTargetWebgl.h
++++ b/dom/canvas/DrawTargetWebgl.h
+@@ -151,6 +151,7 @@ class SharedContextWebgl : public mozilla::RefCounted<SharedContextWebgl>,
+   Maybe<uint32_t> mSolidProgramColor;
+   Maybe<uint32_t> mSolidProgramClipMask;
+   Maybe<uint32_t> mSolidProgramClipBounds;
++  Maybe<uint32_t> mSolidProgramWave;
+   RefPtr<WebGLProgram> mImageProgram;
+   Maybe<uint32_t> mImageProgramViewport;
+   Maybe<uint32_t> mImageProgramAA;
+@@ -162,6 +163,7 @@ class SharedContextWebgl : public mozilla::RefCounted<SharedContextWebgl>,
+   Maybe<uint32_t> mImageProgramSampler;
+   Maybe<uint32_t> mImageProgramClipMask;
+   Maybe<uint32_t> mImageProgramClipBounds;
++  Maybe<uint32_t> mImageProgramWave;
+   RefPtr<WebGLProgram> mBlurProgram;
+   Maybe<uint32_t> mBlurProgramViewport;
+   Maybe<uint32_t> mBlurProgramTransform;
+@@ -191,6 +193,7 @@ class SharedContextWebgl : public mozilla::RefCounted<SharedContextWebgl>,
+     Maybe<Array<float, 6>> mTransform;
+     Maybe<Array<float, 4>> mColor;
+     Maybe<Array<float, 4>> mClipBounds;
++    Maybe<Array<float, 8>> mWave;
+   } mSolidProgramUniformState;
+ 
+   struct ImageProgramUniformState {
+@@ -202,6 +205,7 @@ class SharedContextWebgl : public mozilla::RefCounted<SharedContextWebgl>,
+     Maybe<Array<float, 4>> mColor;
+     Maybe<Array<float, 1>> mSwizzle;
+     Maybe<Array<float, 4>> mClipBounds;
++    Maybe<Array<float, 8>> mWave;
+   } mImageProgramUniformState;
+ 
+   struct BlurProgramUniformState {
+diff --git a/gfx/2d/ProfileRaster.cpp b/gfx/2d/ProfileRaster.cpp
+new file mode 100644
+--- /dev/null
++++ b/gfx/2d/ProfileRaster.cpp
+@@ -0,0 +1,122 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++#include "ProfileRaster.h"
++
++#include <algorithm>
++#include <cmath>
++#include <utility>
++
++#include "MaskConfig.hpp"
++
++namespace mozilla::gfx::profile_raster {
++
++static constexpr double kTurn = 6.283185307179586;
++
++uint64_t Mix(uint64_t aValue) {
++  aValue ^= aValue >> 30;
++  aValue *= 0xbf58476d1ce4e5b9ull;
++  aValue ^= aValue >> 27;
++  aValue *= 0x94d049bb133111ebull;
++  return aValue ^ (aValue >> 31);
++}
++
++uint64_t Seed() {
++  static const uint64_t seed = [] {
++    const uint64_t value =
++        MaskConfig::GetUint32("aliasmode:canvasSeed").value_or(0);
++    return value ? Mix(value ^ 0x9e3779b97f4a7c15ull) : 0;
++  }();
++  return seed;
++}
++
++namespace {
++
++// Numbers drawn from the seed for one use of it.
++class Draws {
++ public:
++  explicit Draws(uint64_t aUse) : mState(Seed() ^ aUse) {}
++
++  double Between(double aLow, double aHigh) {
++    return aLow + (aHigh - aLow) * (double(Next() >> 11) / double(1ull << 53));
++  }
++
++  // Of either sign.
++  double Amount(double aLow, double aHigh) {
++    const double amount = Between(aLow, aHigh);
++    return Next() & 1 ? amount : -amount;
++  }
++
++ private:
++  uint64_t Next() { return mState = Mix(mState + 0x9e3779b97f4a7c15ull); }
++
++  uint64_t mState;
++};
++
++}  // namespace
++
++int GlyphStep(int aCover, int aLeft, int aRight, int aAbove, int aBelow) {
++  // An edge along the pixels has the same cover in the next one.
++  if (!Seed() || aCover == aLeft || aCover == aRight || aCover == aAbove ||
++      aCover == aBelow) {
++    return 0;
++  }
++  const std::pair<int, int> across = std::minmax({aLeft, aRight});
++  const std::pair<int, int> along = std::minmax({aAbove, aBelow});
++  const auto [one, other] = std::minmax({across, along});
++  uint64_t state = Seed() ^ 0x676c797068ull;
++  for (int value :
++       {aCover, one.first, one.second, other.first, other.second}) {
++    state = Mix(state + uint64_t(value) + 0x9e3779b97f4a7c15ull);
++  }
++  return (state & 2) ? 0 : (state & 1) ? 1 : -1;
++}
++
++float HandleStretch(float aX, float aY) {
++  if (!Seed()) {
++    return 0.0f;
++  }
++  // The stretch goes up and down smoothly with the handle's size on each axis,
++  // so a shape that is a little larger is drawn alike, and a mirrored one too.
++  static const Array<float, 3> wave = [] {
++    Draws draws(0x6375727665ull);
++    const double rate = draws.Between(0.35, 1.7);
++    const double angle = draws.Between(0.0, kTurn / 4);
++    return Array<float, 3>{float(rate * std::cos(angle)),
++                           float(rate * std::sin(angle)),
++                           float(draws.Between(0.0, kTurn))};
++  }();
++  const float length = std::hypot(aX, aY);
++  if (!(length > 0.01f && length < 1.0e6f)) {
++    return 0.0f;
++  }
++  const float longer = 0.045f * std::sin(wave[0] * std::fabs(aX) +
++                                         wave[1] * std::fabs(aY) + wave[2]);
++  return std::clamp(longer / length, -0.04f, 0.04f);
++}
++
++const Array<float, 8>& CoverWave(bool aPath) {
++  static const Array<float, 8> none{};
++  if (!aPath || !Seed()) {
++    return none;
++  }
++  // The shader cuts the wave off at 1. This high, it is there most of the time,
++  // so most covers move by the whole amount and two profiles seldom agree.
++  static const Array<float, 8> weights = [] {
++    Draws draws(0x7061746873ull);
++    Array<float, 8> parts;
++    double power = 0;
++    for (float& part : parts) {
++      part = float(draws.Amount(0.4, 1.0));
++      power += part * part / 2;
++    }
++    for (float& part : parts) {
++      part *= float(1.5 / std::sqrt(power));
++    }
++    return parts;
++  }();
++  return weights;
++}
++
++}  // namespace mozilla::gfx::profile_raster
+diff --git a/gfx/2d/ProfileRaster.h b/gfx/2d/ProfileRaster.h
+new file mode 100644
+--- /dev/null
++++ b/gfx/2d/ProfileRaster.h
+@@ -0,0 +1,55 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++#ifndef MOZILLA_GFX_PROFILERASTER_H_
++#define MOZILLA_GFX_PROFILERASTER_H_
++
++#include <cstdint>
++
++#include "mozilla/Array.h"
++
++// Per-profile rasterizing of 2D canvas content (aliasmode:canvasSeed).
++//
++// Machines draw text, curves and accelerated paths a little differently: the
++// fonts and their rasterizer differ, and so does the GPU. Profiles on one
++// machine share all of these, so without this they draw identical pixels. With
++// a seed the rasterizer itself is the profile's own, in three places:
++//
++// - Text: some pixels on the curved parts of a glyph have one step of cover
++//   more or less (SkProfileText.h). A step is the font rasterizer's own: one of
++//   its 16 samples with DirectWrite, one of 255 with FreeType and Core Text.
++// - Curves drawn in software: their handles are up to 0.045 pixels longer or
++//   shorter (SkProfilePath.h).
++// - Paths drawn on the GPU: a cover moves by up to 0.35 of an 8-bit step before
++//   it is rounded to one, as from GPU to GPU (DrawTargetWebgl.cpp).
++//
++// All else is drawn as every machine draws it: rectangles, gradients, images,
++// data a page wrote, and the straight edges of glyphs and of paths drawn in
++// software. Nothing is changed when a page reads a canvas, so every way to read
++// it returns the same pixels. A shape is the same picture wherever and whenever
++// it is drawn, a mirrored one is the mirrored picture as far as in stock, inside
++// and outside stay full and empty, and one colour stays one colour.
++namespace mozilla::gfx::profile_raster {
++
++uint64_t Mix(uint64_t aValue);
++
++// The profile's seed; zero leaves everything as in stock.
++uint64_t Seed();
++
++// By how many steps the cover of a pixel on a curved part of a glyph changes:
++// one more, one less or none. Its four neighbours decide it with the pixel, in
++// a way that does not change if the picture is mirrored or turned.
++int GlyphStep(int aCover, int aLeft, int aRight, int aAbove, int aBelow);
++
++// How much longer than (aX, aY) a curve's handle is drawn, as a part of its
++// length; negative for shorter. In device pixels.
++float HandleStretch(float aX, float aY);
++
++// The weights of the wave that moves the covers of a path drawn on the GPU, or
++// none for anything else.
++const Array<float, 8>& CoverWave(bool aPath);
++
++}  // namespace mozilla::gfx::profile_raster
++
++#endif  // MOZILLA_GFX_PROFILERASTER_H_
+diff --git a/gfx/2d/moz.build b/gfx/2d/moz.build
+--- a/gfx/2d/moz.build
++++ b/gfx/2d/moz.build
+@@ -43,6 +43,7 @@ EXPORTS.mozilla.gfx += [
+     "PatternHelpers.h",
+     "Point.h",
+     "Polygon.h",
++    "ProfileRaster.h",
+     "Quaternion.h",
+     "RecordedEvent.h",
+     "RecordingTypes.h",
+@@ -173,6 +174,7 @@ UNIFIED_SOURCES += [
+ 
+ SOURCES += [
+     "InlineTranslator.cpp",
++    "ProfileRaster.cpp",
+ ]
+ 
+ if CONFIG["TARGET_CPU"] == "aarch64" or CONFIG["BUILD_ARM_NEON"]:
+@@ -203,6 +205,7 @@ if CONFIG["MOZ_WIDGET_TOOLKIT"] in ("android", "gtk"):
+ 
+ LOCAL_INCLUDES += CONFIG["SKIA_INCLUDES"]
+ LOCAL_INCLUDES += [
++    "/camoucfg",
+     "/gfx/cairo/cairo/src",
+     "/third_party/xsimd/include",
+ ]
+diff --git a/gfx/skia/skia/src/core/SkProfilePath.h b/gfx/skia/skia/src/core/SkProfilePath.h
+new file mode 100644
+--- /dev/null
++++ b/gfx/skia/skia/src/core/SkProfilePath.h
+@@ -0,0 +1,105 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++#ifndef SkProfilePath_DEFINED
++#define SkProfilePath_DEFINED
++
++#include "include/core/SkPathTypes.h"
++#include "include/core/SkPoint.h"
++#include "include/core/SkRect.h"
++#include "include/core/SkSpan.h"
++#include "include/private/base/SkTemplates.h"
++#include "mozilla/gfx/ProfileRaster.h"
++#include "src/core/SkPathRaw.h"
++
++#include <algorithm>
++#include <cmath>
++#include <cstddef>
++
++/**
++ *  AliasMode: a path in device pixels as this profile's rasterizer draws it
++ *  (mozilla/gfx/ProfileRaster.h). The handles of its curves are a little longer
++ *  or shorter. The points it goes through and its straight edges stay, and so
++ *  does a path without curves.
++ */
++class SkProfilePath {
++public:
++    explicit SkProfilePath(const SkPathRaw& path) : fRaw(path) {
++        constexpr unsigned kCurves = kQuad_SkPathSegmentMask | kConic_SkPathSegmentMask |
++                                     kCubic_SkPathSegmentMask;
++        if (!(path.segmentMasks() & kCurves) || !mozilla::gfx::profile_raster::Seed()) {
++            return;
++        }
++        const size_t count = path.points().size();
++        fPoints.reset(int(count));
++        SkPoint* const points = fPoints.get();
++        std::copy(path.points().begin(), path.points().end(), points);
++        SkPoint* next = points;
++        for (SkPathVerb verb : path.verbs()) {
++            switch (verb) {
++                case SkPathVerb::kMove:
++                case SkPathVerb::kLine:
++                    next += 1;
++                    break;
++                case SkPathVerb::kQuad:
++                case SkPathVerb::kConic:
++                    StretchOne(next - 1, path.isKnownToBeConvex());
++                    fRaw.fBounds.joinPossiblyEmptyRect({next->fX, next->fY, next->fX, next->fY});
++                    next += 2;
++                    break;
++                case SkPathVerb::kCubic:
++                    StretchTwo(next - 1);
++                    for (int i = 0; i < 2; ++i) {
++                        fRaw.fBounds.joinPossiblyEmptyRect(
++                                {next[i].fX, next[i].fY, next[i].fX, next[i].fY});
++                    }
++                    next += 3;
++                    break;
++                case SkPathVerb::kClose:
++                    break;
++            }
++        }
++        fRaw.fPoints = SkSpan<const SkPoint>(points, count);
++    }
++
++    const SkPathRaw& raw() const { return fRaw; }
++
++private:
++    static float Stretch(const SkVector& handle) {
++        return mozilla::gfx::profile_raster::HandleStretch(handle.fX, handle.fY);
++    }
++
++    // A quad or conic has one control point for both ends. In a convex path it moves only inward:
++    // outward, the path would turn the other way where two curves meet.
++    static void StretchOne(SkPoint points[3], bool isConvex) {
++        const SkVector first = points[1] - points[0], last = points[1] - points[2];
++        float byFirst = Stretch(first), byLast = Stretch(last);
++        if (isConvex) {
++            byFirst = -std::fabs(byFirst);
++            byLast = -std::fabs(byLast);
++        }
++        points[1] += first * byFirst + last * byLast;
++    }
++
++    // The two handles of a cubic keep their directions. Handles that would meet, or that turn to
++    // two sides, only get shorter, so a convex path stays convex.
++    static void StretchTwo(SkPoint points[4]) {
++        const SkVector first = points[1] - points[0], last = points[2] - points[3];
++        float byFirst = Stretch(first), byLast = Stretch(last);
++        const SkVector between = (points[2] + last * byLast) - (points[1] + first * byFirst);
++        const float turn = SkPoint::CrossProduct(last, first);
++        if (SkPoint::CrossProduct(first, between) * turn < 0 ||
++            SkPoint::CrossProduct(last, between) * turn < 0) {
++            byFirst = -std::fabs(byFirst);
++            byLast = -std::fabs(byLast);
++        }
++        points[1] += first * byFirst;
++        points[2] += last * byLast;
++    }
++
++    skia_private::AutoSTArray<32, SkPoint> fPoints;
++    SkPathRaw fRaw;
++};
++
++#endif
+diff --git a/gfx/skia/skia/src/core/SkProfileText.h b/gfx/skia/skia/src/core/SkProfileText.h
+new file mode 100644
+--- /dev/null
++++ b/gfx/skia/skia/src/core/SkProfileText.h
+@@ -0,0 +1,182 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++#ifndef SkProfileText_DEFINED
++#define SkProfileText_DEFINED
++
++#include "include/core/SkPath.h"
++#include "include/core/SkPathIter.h"
++#include "include/core/SkPoint.h"
++#include "include/core/SkRect.h"
++#include "mozilla/gfx/ProfileRaster.h"
++
++#include <algorithm>
++#include <cmath>
++#include <cstddef>
++#include <cstdint>
++#include <iterator>
++#include <vector>
++
++/**
++ *  AliasMode: the image of a glyph as this profile's font rasterizer draws it
++ *  (mozilla/gfx/ProfileRaster.h). On the curved parts of the outline some pixels have one step of
++ *  cover more or less. Straight parts stay as they are, and so does a glyph without curves.
++ */
++class SkProfileText {
++public:
++    /** The glyph's outline and the place of its image, both in device space. */
++    SkProfileText(const SkPath& outline, const SkIRect& place)
++            : fPlace(place), fCurved(size_t(place.width()) * size_t(place.height())) {
++        SkPathIter iter = outline.iter();
++        while (auto part = iter.next()) {
++            switch (part->fVerb) {
++                case SkPathVerb::kQuad:
++                case SkPathVerb::kConic:
++                case SkPathVerb::kCubic:
++                    this->markCurve(part->fPoints);
++                    break;
++                default:
++                    break;
++            }
++        }
++    }
++
++    /** An image of 8-bit covers, which the rasterizer gives in this many equal steps. */
++    void apply(uint8_t* image, size_t rowBytes, int steps) const {
++        const int width = fPlace.width(), height = fPlace.height();
++        std::vector<uint8_t> levels(fCurved.size());
++        for (int y = 0; y < height; ++y) {
++            for (int x = 0; x < width; ++x) {
++                levels[size_t(y) * width + x] =
++                        uint8_t((image[size_t(y) * rowBytes + x] * steps + 127) / 255);
++            }
++        }
++        const std::vector<uint8_t> drawn = this->step(levels, 1, steps);
++        for (int y = 0; y < height; ++y) {
++            for (int x = 0; x < width; ++x) {
++                const size_t i = size_t(y) * width + x;
++                if (drawn[i] != levels[i]) {
++                    image[size_t(y) * rowBytes + x] = uint8_t((drawn[i] * 255 + steps / 2) / steps);
++                }
++            }
++        }
++    }
++
++    /** An image with a cover for each of red, green and blue. Drawing uses five bits of each. */
++    void applyLCD16(uint16_t* image, size_t rowBytes) const {
++        const int width = fPlace.width(), height = fPlace.height();
++        const size_t row = rowBytes / sizeof(uint16_t);
++        std::vector<uint8_t> levels(fCurved.size() * 3);
++        bool isGray = true;
++        for (int y = 0; y < height; ++y) {
++            for (int x = 0; x < width; ++x) {
++                const uint16_t pixel = image[y * row + x];
++                uint8_t* const rgb = &levels[(size_t(y) * width + x) * 3];
++                rgb[0] = uint8_t(pixel >> 11);
++                rgb[1] = uint8_t(pixel >> 6 & 31);
++                rgb[2] = uint8_t(pixel & 31);
++                isGray = isGray && rgb[0] == rgb[1] && rgb[1] == rgb[2];
++            }
++        }
++        // Without LCD smoothing the three are equal, and stay equal.
++        const int channels = isGray ? 1 : 3;
++        if (isGray) {
++            for (size_t i = 0; i < fCurved.size(); ++i) {
++                levels[i] = levels[i * 3];
++            }
++            levels.resize(fCurved.size());
++        }
++        const std::vector<uint8_t> drawn = this->step(levels, channels, 31);
++        for (int y = 0; y < height; ++y) {
++            for (int x = 0; x < width; ++x) {
++                const uint8_t* const rgb = &drawn[(size_t(y) * width + x) * channels];
++                uint16_t& pixel = image[y * row + x];
++                pixel = uint16_t(rgb[0] << 11 | rgb[isGray ? 0 : 1] << 6 | (pixel & 0x20) |
++                                 rgb[isGray ? 0 : 2]);
++            }
++        }
++    }
++
++private:
++    /** Marks the pixels the curve passes, and one more on each side: hinting moves outlines. */
++    void markCurve(SkSpan<const SkPoint> points) {
++        const SkPoint first = points.front(), last = points.back();
++        const SkVector chord = last - first;
++        const float length = chord.length();
++        float bow = 0;
++        for (size_t i = 1; i + 1 < points.size(); ++i) {
++            const SkVector handle = points[i] - first;
++            bow = std::max(bow, length > 0.001f
++                                        ? std::fabs(SkPoint::CrossProduct(chord, handle)) / length
++                                        : handle.length());
++        }
++        if (!(bow >= 1 / 16.0f && bow < 1.0e6f)) {
++            return;  // A straight line, drawn as a curve or not.
++        }
++        const int pieces = std::clamp(int((length + 2 * bow) / 4) + 1, 2, 64);
++        SkPoint from = first;
++        for (int i = 1; i <= pieces; ++i) {
++            const SkPoint to = i == pieces ? last : PointAt(points, float(i) / pieces);
++            this->mark(std::min(from.fX, to.fX), std::min(from.fY, to.fY),
++                       std::max(from.fX, to.fX), std::max(from.fY, to.fY));
++            from = to;
++        }
++    }
++
++    /** On the curve of these points. The weight of a conic is left out: glyphs have none. */
++    static SkPoint PointAt(SkSpan<const SkPoint> points, float t) {
++        SkPoint at[4];
++        const size_t count = std::min(points.size(), std::size(at));
++        std::copy_n(points.begin(), count, at);
++        for (size_t left = count - 1; left > 0; --left) {
++            for (size_t i = 0; i < left; ++i) {
++                at[i] += (at[i + 1] - at[i]) * t;
++            }
++        }
++        return at[0];
++    }
++
++    void mark(float left, float top, float right, float bottom) {
++        // Not a whole pixel, so that a rounding error does not decide for one side only.
++        constexpr float kMargin = 0.99f;
++        const int x0 = std::max(int(std::floor(left - kMargin)) - fPlace.left(), 0),
++                  x1 = std::min(int(std::ceil(right + kMargin)) - fPlace.left(), fPlace.width()),
++                  y0 = std::max(int(std::floor(top - kMargin)) - fPlace.top(), 0),
++                  y1 = std::min(int(std::ceil(bottom + kMargin)) - fPlace.top(), fPlace.height());
++        for (int y = y0; y < y1; ++y) {
++            for (int x = x0; x < x1; ++x) {
++                fCurved[size_t(y) * fPlace.width() + x] = true;
++            }
++        }
++    }
++
++    /** `levels` go from 0 to `top`, `channels` of them to a pixel. Empty and full stay. */
++    std::vector<uint8_t> step(const std::vector<uint8_t>& levels, int channels, int top) const {
++        std::vector<uint8_t> drawn = levels;
++        const int width = fPlace.width() * channels, height = fPlace.height();
++        const auto at = [&](int x, int y) {
++            return x < 0 || y < 0 || x >= width || y >= height
++                           ? 0
++                           : int(levels[size_t(y) * width + x]);
++        };
++        for (int y = 0; y < height; ++y) {
++            for (int x = 0; x < width; ++x) {
++                const int level = at(x, y);
++                if (level == 0 || level == top ||
++                    !fCurved[size_t(y) * fPlace.width() + x / channels]) {
++                    continue;
++                }
++                const int change = mozilla::gfx::profile_raster::GlyphStep(
++                        level, at(x - 1, y), at(x + 1, y), at(x, y - 1), at(x, y + 1));
++                drawn[size_t(y) * width + x] = uint8_t(std::clamp(level + change, 1, top - 1));
++            }
++        }
++        return drawn;
++    }
++
++    const SkIRect fPlace;
++    std::vector<bool> fCurved;
++};
++
++#endif
+diff --git a/gfx/skia/skia/src/core/SkScalerContext.cpp b/gfx/skia/skia/src/core/SkScalerContext.cpp
+--- a/gfx/skia/skia/src/core/SkScalerContext.cpp
++++ b/gfx/skia/skia/src/core/SkScalerContext.cpp
+@@ -37,6 +37,7 @@
+ #include "src/core/SkGlyph.h"
+ #include "src/core/SkMaskFilterBase.h"
+ #include "src/core/SkPaintPriv.h"
++#include "src/core/SkProfileText.h"
+ #include "src/core/SkRasterClip.h"
+ #include "src/core/SkTextFormatParams.h"
+ #include "src/core/SkWriteBuffer.h"
+@@ -604,6 +605,35 @@ void SkScalerContext::GenerateImageFromPath(
+     }
+ }
+ 
++// AliasMode: the outline where the image has it.
++SkPath SkScalerContext::placedOutline(const SkGlyph& glyph) {
++    const std::optional<GeneratedPath> outline = this->generatePath(glyph);
++    return outline ? outline->path.makeOffset(SkFixedToScalar(glyph.getSubXFixed()),
++                                              SkFixedToScalar(glyph.getSubYFixed()))
++                   : SkPath();
++}
++
++void SkScalerContext::profileCovers(const SkGlyph& glyph, uint8_t* covers, size_t rowBytes,
++                                    int steps) {
++    if (mozilla::gfx::profile_raster::Seed()) {
++        SkProfileText(this->placedOutline(glyph), glyph.iRect()).apply(covers, rowBytes, steps);
++    }
++}
++
++// AliasMode: the image as this profile's font rasterizer draws it. On Windows and macOS 8-bit covers
++// go through a table that makes text darker or lighter, so there generateImage() has done it before.
++void SkScalerContext::profileImage(const SkGlyph& glyph) {
++    if (glyph.maskFormat() == SkMask::kLCD16_Format && mozilla::gfx::profile_raster::Seed()) {
++        SkProfileText(this->placedOutline(glyph), glyph.iRect())
++                .applyLCD16(static_cast<uint16_t*>(glyph.fImage), glyph.rowBytes());
++    }
++#if !defined(SK_BUILD_FOR_WIN) && !defined(SK_BUILD_FOR_MAC)
++    if (glyph.maskFormat() == SkMask::kA8_Format) {
++        this->profileCovers(glyph, static_cast<uint8_t*>(glyph.fImage), glyph.rowBytes(), 255);
++    }
++#endif
++}
++
+ void SkScalerContext::getImage(const SkGlyph& origGlyph) {
+     SkASSERT(origGlyph.fAdvancesBoundsFormatAndInitialPathDone);
+ 
+@@ -633,6 +663,7 @@ void SkScalerContext::getImage(const SkGlyph& origGlyph) {
+ 
+     if (!fGenerateImageFromPath) {
+         generateImage(*unfilteredGlyph, unfilteredGlyph->fImage);
++        this->profileImage(*unfilteredGlyph);
+     } else {
+         SkASSERT(origGlyph.setPathHasBeenCalled());
+         const SkPath* devPath = origGlyph.path();
+diff --git a/gfx/skia/skia/src/core/SkScalerContext.h b/gfx/skia/skia/src/core/SkScalerContext.h
+--- a/gfx/skia/skia/src/core/SkScalerContext.h
++++ b/gfx/skia/skia/src/core/SkScalerContext.h
+@@ -430,6 +430,11 @@ protected:
+         bool doBGR, bool verticalLCD, bool a8FromLCD, bool hairline);
+     void generateImageFromPath(const SkGlyph& glyph, void* imageBuffer);
+ 
++    /** AliasMode: gives 8-bit covers this profile's steps (SkProfileText.h). They are as the
++     *  rasterizer left them, in this many equal steps from empty to full.
++     */
++    void profileCovers(const SkGlyph& glyph, uint8_t* covers, size_t rowBytes, int steps);
++
+     /** Return the glyph's outline, or if the glyph cannot be converted to one, return {}.
+      *  Does not apply subpixel positioning to the path.
+      */
+@@ -471,6 +476,10 @@ private:
+     // calling generateImage.
+     const bool fGenerateImageFromPath;
+ 
++    // AliasMode
++    SkPath placedOutline(const SkGlyph& glyph);
++    void profileImage(const SkGlyph& glyph);
++
+     void internalGetPath(SkGlyph&, SkArenaAlloc*, std::optional<GeneratedPath>&&);
+     SkGlyph internalMakeGlyph(SkPackedGlyphID, SkMask::Format, SkArenaAlloc*);
+ 
+diff --git a/gfx/skia/skia/src/core/SkScan_AntiPath.cpp b/gfx/skia/skia/src/core/SkScan_AntiPath.cpp
+--- a/gfx/skia/skia/src/core/SkScan_AntiPath.cpp
++++ b/gfx/skia/skia/src/core/SkScan_AntiPath.cpp
+@@ -14,6 +14,7 @@
+ #include "src/core/SkAAClip.h"
+ #include "src/core/SkBlitter.h"
+ #include "src/core/SkPathRaw.h"
++#include "src/core/SkProfilePath.h"
+ #include "src/core/SkRasterClip.h"
+ #include "src/core/SkScan.h"
+ #include "src/core/SkScanPriv.h"
+@@ -56,12 +57,16 @@ static int rect_overflows_short_shift(SkIRect rect, int shift) {
+            overflows_short_shift(rect.fBottom, shift);
+ }
+ 
+-void SkScan::AntiFillPath(const SkPathRaw& path, const SkRegion& origClip,
++void SkScan::AntiFillPath(const SkPathRaw& stockPath, const SkRegion& origClip,
+                           SkBlitter* blitter, bool forceRLE) {
+     if (origClip.isEmpty()) {
+         return;
+     }
+ 
++    // AliasMode: curves as this profile's rasterizer draws them.
++    const SkProfilePath profilePath(stockPath);
++    const SkPathRaw& path = profilePath.raw();
++
+     const bool isInverse = path.isInverseFillType();
+     SkIRect ir = safeRoundOut(path.bounds());
+     if (ir.isEmpty()) {
+diff --git a/gfx/skia/skia/src/core/SkScan_Hairline.cpp b/gfx/skia/skia/src/core/SkScan_Hairline.cpp
+--- a/gfx/skia/skia/src/core/SkScan_Hairline.cpp
++++ b/gfx/skia/skia/src/core/SkScan_Hairline.cpp
+@@ -27,6 +27,7 @@
+ #include "src/core/SkGeometry.h"
+ #include "src/core/SkLineClipper.h"
+ #include "src/core/SkPathPriv.h"
++#include "src/core/SkProfilePath.h"
+ #include "src/core/SkRasterClip.h"
+ #include "src/core/SkScan.h"
+ 
+@@ -759,12 +760,13 @@ void hair_path(const SkPathRaw& raw,
+     }
+ }
+ 
++// AliasMode: smooth hairlines are drawn from the curves of this profile's rasterizer.
+ void SkScan::HairPath(const SkPathRaw& raw, const SkRasterClip& clip, SkBlitter* blitter) {
+     hair_path<SkPaint::kButt_Cap>(raw, clip, blitter, SkScan::HairLineRgn);
+ }
+ 
+ void SkScan::AntiHairPath(const SkPathRaw& raw, const SkRasterClip& clip, SkBlitter* blitter) {
+-    hair_path<SkPaint::kButt_Cap>(raw, clip, blitter, SkScan::AntiHairLineRgn);
++    hair_path<SkPaint::kButt_Cap>(SkProfilePath(raw).raw(), clip, blitter, SkScan::AntiHairLineRgn);
+ }
+ 
+ void SkScan::HairSquarePath(const SkPathRaw& raw, const SkRasterClip& clip, SkBlitter* blitter) {
+@@ -772,7 +774,7 @@ void SkScan::HairSquarePath(const SkPathRaw& raw, const SkRasterClip& clip, SkBl
+ }
+ 
+ void SkScan::AntiHairSquarePath(const SkPathRaw& raw, const SkRasterClip& clip, SkBlitter* blitter) {
+-    hair_path<SkPaint::kSquare_Cap>(raw, clip, blitter, SkScan::AntiHairLineRgn);
++    hair_path<SkPaint::kSquare_Cap>(SkProfilePath(raw).raw(), clip, blitter, SkScan::AntiHairLineRgn);
+ }
+ 
+ void SkScan::HairRoundPath(const SkPathRaw& raw, const SkRasterClip& clip, SkBlitter* blitter) {
+@@ -780,7 +782,7 @@ void SkScan::HairRoundPath(const SkPathRaw& raw, const SkRasterClip& clip, SkBli
+ }
+ 
+ void SkScan::AntiHairRoundPath(const SkPathRaw& raw, const SkRasterClip& clip, SkBlitter* blitter) {
+-    hair_path<SkPaint::kRound_Cap>(raw, clip, blitter, SkScan::AntiHairLineRgn);
++    hair_path<SkPaint::kRound_Cap>(SkProfilePath(raw).raw(), clip, blitter, SkScan::AntiHairLineRgn);
+ }
+ 
+ ///////////////////////////////////////////////////////////////////////////////
+diff --git a/gfx/skia/skia/src/ports/SkScalerContext_mac_ct.cpp b/gfx/skia/skia/src/ports/SkScalerContext_mac_ct.cpp
+--- a/gfx/skia/skia/src/ports/SkScalerContext_mac_ct.cpp
++++ b/gfx/skia/skia/src/ports/SkScalerContext_mac_ct.cpp
+@@ -516,10 +516,17 @@ void SkScalerContext_Mac::generateImage(const SkGlyph& glyph, void* imageBuffer)
+             }
+         } break;
+         case SkMask::kA8_Format: {
++            // AliasMode: the covers get this profile's steps before the table changes them.
++            RGBToA8<false>(cgPixels, cgRowBytes, glyph, imageBuffer, fPreBlend.fG);
++            uint8_t* covers = static_cast<uint8_t*>(imageBuffer);
++            this->profileCovers(glyph, covers, glyph.rowBytes(), 255);
+             if (fPreBlend.isApplicable()) {
+-                RGBToA8<true>(cgPixels, cgRowBytes, glyph, imageBuffer, fPreBlend.fG);
+-            } else {
+-                RGBToA8<false>(cgPixels, cgRowBytes, glyph, imageBuffer, fPreBlend.fG);
++                for (int y = 0; y < glyph.height(); ++y) {
++                    for (int x = 0; x < glyph.width(); ++x) {
++                        covers[x] = fPreBlend.fG[covers[x]];
++                    }
++                    covers += glyph.rowBytes();
++                }
+             }
+         } break;
+         case SkMask::kBW_Format: {
+diff --git a/gfx/skia/skia/src/ports/SkScalerContext_win_dw.cpp b/gfx/skia/skia/src/ports/SkScalerContext_win_dw.cpp
+--- a/gfx/skia/skia/src/ports/SkScalerContext_win_dw.cpp
++++ b/gfx/skia/skia/src/ports/SkScalerContext_win_dw.cpp
+@@ -2183,6 +2183,9 @@ bool SkScalerContext_DW::generateDWImage(const SkGlyph& glyph, void* imageBuffer
+         BilevelToBW(src, glyph, imageBuffer);
+     } else if (!isLCD(fRec)) {
+         if (textureType == DWRITE_TEXTURE_ALIASED_1x1) {
++            // AliasMode: DirectWrite takes this many samples of a pixel.
++            const int samples = renderingMode == DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC ? 16 : 8;
++            this->profileCovers(glyph, fBits.begin(), glyph.width(), samples);
+             if (fPreBlend.isApplicable()) {
+                 GrayscaleToA8<true>(src, glyph, imageBuffer, fPreBlend.fG);
+             } else {
+@@ -2194,6 +2197,8 @@ bool SkScalerContext_DW::generateDWImage(const SkGlyph& glyph, void* imageBuffer
+             } else {
+                 RGBToA8<false>(src, glyph, imageBuffer, fPreBlend.fG);
+             }
++            // AliasMode: a filter made these, so they come in no larger steps.
++            this->profileCovers(glyph, static_cast<uint8_t*>(imageBuffer), glyph.rowBytes(), 255);
+         }
+     } else {
+         SkASSERT(SkMask::kLCD16_Format == glyph.maskFormat());
+diff --git a/toolkit/components/resistfingerprinting/nsRFPService.cpp b/toolkit/components/resistfingerprinting/nsRFPService.cpp
+--- a/toolkit/components/resistfingerprinting/nsRFPService.cpp
++++ b/toolkit/components/resistfingerprinting/nsRFPService.cpp
+@@ -343,6 +343,18 @@ bool nsRFPService::IsRFPEnabledFor(
+     return false;
+   }
+ 
++  // AliasMode: one canvas scheme per profile. With aliasmode:canvasSeed the
++  // rasterizer is the profile's own (mozilla/gfx/ProfileRaster.h) and a canvas
++  // reads back as drawn, so the canvas placeholder
++  // (privacy.resistFingerprinting's, or Camoufox's canvas_noise through the
++  // baseline overrides) never covers it as well.
++  if ((aTarget == RFPTarget::CanvasImageExtractionPrompt ||
++       aTarget == RFPTarget::CanvasExtractionBeforeUserInputIsBlocked ||
++       aTarget == RFPTarget::CanvasExtractionFromThirdPartiesIsBlocked) &&
++      MaskConfig::GetUint32("aliasmode:canvasSeed").value_or(0)) {
++    return false;
++  }
++
+   if (Maybe<bool> result =
+           HandleExceptionalRFPTargets(aTarget, aIsPrivateMode, mode)) {
+     return *result;
