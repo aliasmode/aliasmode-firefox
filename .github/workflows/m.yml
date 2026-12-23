@@ -1,0 +1,45 @@
+name: Tmp metal vertices
+on: { push: { branches: [tmp/metal-vertices] } }
+permissions: { contents: read, actions: read }
+jobs:
+  build:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy: { fail-fast: false, matrix: { os: [macos-15, ubuntu-24.04] } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: t }
+      - name: Sources
+        run: |
+          set -eu
+          if [ "$RUNNER_OS" = macOS ]; then sysctl -n machdep.cpu.brand_string hw.ncpu; sudo xcode-select -s /Applications/Xcode_16.4.app; xcodebuild -version
+          else nproc; sudo apt-get update -qq; sudo apt-get install -y -qq xvfb libegl1 libgles2 libgl1-mesa-dri libegl-mesa0 >/dev/null; fi; df -h /
+          git clone -q --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git
+          mkdir angle && cd angle && git init -q . && git remote add origin https://chromium.googlesource.com/angle/angle.git
+          git fetch -q --depth 1 origin afee95e898397e701e37e8755c95e57811238477 && git checkout -q FETCH_HEAD
+          python3 - <<'E'
+          none = """third_party/dawn third_party/SwiftShader third_party/VK-GL-CTS/src third_party/OpenCL-CTS/src third_party/OpenCL-Docs/src third_party/OpenCL-ICD-Loader/src third_party/clspv/src third_party/llvm/src
+          third_party/catapult third_party/android_deps third_party/android_platform third_party/android_sdk third_party/mesa/src third_party/meson third_party/gles1_conform third_party/cherry third_party/perfetto
+          third_party/lunarg-vulkantools/src third_party/vulkan-validation-layers/src third_party/vulkan-tools/src third_party/vulkan-loader/src third_party/wayland/src third_party/rust tools/luci-go""".split()
+          open(".gclient","w").write("solutions = [" + repr({"name": ".", "url": "https://chromium.googlesource.com/angle/angle.git", "deps_file": "DEPS", "managed": False, "custom_deps": {k: None for k in none}, "custom_vars": {}}) + "]\n")
+          E
+          export PATH=$PWD/../depot_tools:$PATH DEPOT_TOOLS_UPDATE=0 DEPOT_TOOLS_METRICS=0
+          ../depot_tools/ensure_bootstrap
+          gclient sync --no-history --shallow -j 8 > ../sync.log 2>&1 || { tail -40 ../sync.log; exit 1; }
+          git apply --whitespace=nowarn ../t/angle.patch && git status --short | head -40; du -sh . ; df -h /
+      - name: Build
+        run: |
+          set -eu
+          cd angle; export PATH=$PWD/../depot_tools:$PATH DEPOT_TOOLS_UPDATE=0
+          if [ "$RUNNER_OS" = macOS ]; then A='target_cpu="arm64" mac_sdk_min="15.0" angle_enable_gl=false'; X=dylib; else A='target_cpu="x64" angle_enable_gl=true use_sysroot=true'; X=so; fi
+          gn gen out/r --args="$A"' is_debug=false is_component_build=false symbol_level=0 use_siso=false use_remoteexec=false angle_build_tests=false angle_enable_vulkan=false angle_enable_wgpu=false angle_enable_null=false angle_enable_cl=false angle_enable_swiftshader=false dcheck_always_on=false treat_warnings_as_errors=false' || exit 1
+          ninja -C out/r -n libGLESv2 libEGL | tail -1
+          time ninja -C out/r libGLESv2 libEGL > ../ninja.log 2>&1 || { grep -A12 -E "FAILED|error:" ../ninja.log | head -80; exit 1; }
+          tail -2 ../ninja.log; mkdir ../lib && cp out/r/libGLESv2.$X out/r/libEGL.$X ../lib/ && cp -r include ../lib/include
+      - uses: actions/upload-artifact@v4
+        with: { name: "angle-${{ matrix.os }}", path: lib }
+      - name: Test
+        run: |
+          set -u
+          bash t/test.sh lib

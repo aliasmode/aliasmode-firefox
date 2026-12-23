@@ -1,0 +1,1165 @@
+diff --git a/include/platform/PlatformMethods.h b/include/platform/PlatformMethods.h
+index 808826bb54..f231fcd9f2 100644
+--- a/include/platform/PlatformMethods.h
++++ b/include/platform/PlatformMethods.h
+@@ -251,6 +251,18 @@ inline void DefaultPlaceholderCallback(...) {}
+ using RecordShaderCacheUseFunc = void (*)(bool);
+ inline void DefaultRecordShaderCacheUse(bool) {}
+ 
++// Immutable embedder profile input. The callback copies one integer; ANGLE does
++// not own or parse the profile. False leaves the supplied output untouched.
++using GetProfileIntegerCapV1Func = bool (*)(PlatformMethods *platform,
++                                          const char *name,
++                                          int64_t *value);
++inline bool DefaultGetProfileIntegerCapV1(PlatformMethods *platform,
++                                         const char *name,
++                                         int64_t *value)
++{
++    return false;
++}
++
+ // Platform methods are enumerated here once.
+ #define ANGLE_PLATFORM_OP(OP)                                    \
+     OP(currentTime, CurrentTime)                                 \
+@@ -270,7 +282,8 @@ inline void DefaultRecordShaderCacheUse(bool) {}
+     OP(cacheProgram, CacheProgram)                               \
+     OP(placeholder3, PlaceholderCallback)                        \
+     OP(postWorkerTask, PostWorkerTask)                           \
+-    OP(recordShaderCacheUse, RecordShaderCacheUse)
++    OP(recordShaderCacheUse, RecordShaderCacheUse)               \
++    OP(getProfileIntegerCapV1, GetProfileIntegerCapV1)
+ 
+ #define ANGLE_PLATFORM_METHOD_DEF(Name, CapsName) CapsName##Func Name = Default##CapsName;
+ 
+@@ -293,10 +306,10 @@ inline PlatformMethods::PlatformMethods() = default;
+ // Subtract one to account for the context pointer.
+ constexpr unsigned int g_NumPlatformMethods = (sizeof(PlatformMethods) / sizeof(uintptr_t)) - 1;
+ 
+-// No further uses of platform methods is allowed.  EGL extensions should be used instead.  While
+-// methods are being removed, use PlaceholderCallback to keep the layout of PlatformMethods
+-// constant.
+-static_assert(g_NumPlatformMethods == 18, "Avoid adding methods to PlatformMethods");
++// The fork appends one versioned callback to the frozen upstream prefix. The
++// existing name/count handshake rejects an older ANGLE library. Keep all 18
++// upstream slots, including placeholders, at their original offsets.
++static_assert(g_NumPlatformMethods == 19, "Update the matched embedder callback ABI");
+ 
+ #define ANGLE_PLATFORM_METHOD_STRING(Name) #Name
+ #define ANGLE_PLATFORM_METHOD_STRING2(Name, CapsName) ANGLE_PLATFORM_METHOD_STRING(Name),
+diff --git a/src/libANGLE/Context.cpp b/src/libANGLE/Context.cpp
+index 554cd5b0ea..f893bfb56d 100644
+--- a/src/libANGLE/Context.cpp
++++ b/src/libANGLE/Context.cpp
+@@ -62,6 +62,7 @@
+ #include "libANGLE/renderer/Format.h"
+ #include "libANGLE/trace.h"
+ #include "libANGLE/validationES.h"
++#include "platform/PlatformMethods.h"
+ 
+ #if defined(ANGLE_PLATFORM_APPLE)
+ #    include <dispatch/dispatch.h>
+@@ -72,6 +73,75 @@ namespace gl
+ {
+ namespace
+ {
++bool GetProfileIntegerCap(const char *name, int64_t *value)
++{
++    angle::PlatformMethods *platform = ANGLEPlatformCurrent();
++    return platform->getProfileIntegerCapV1(platform, name, value) && *value > 0;
++}
++
++void ApplyProfileIntegerCaps(Caps *caps)
++{
++    int64_t width = 0;
++    int64_t height = 0;
++    const bool hasWidth = GetProfileIntegerCap("MAX_VIEWPORT_DIMS_WIDTH", &width);
++    const bool hasHeight = GetProfileIntegerCap("MAX_VIEWPORT_DIMS_HEIGHT", &height);
++    if (!hasWidth && !hasHeight)
++    {
++        // Legacy profiles represented square viewports with one integer.
++        if (GetProfileIntegerCap("MAX_VIEWPORT_DIMS", &width))
++        {
++            height = width;
++        }
++    }
++    if (width > 0 && height > 0)
++    {
++        caps->maxViewportWidth =
++            static_cast<GLint>(std::min<int64_t>(caps->maxViewportWidth, width));
++        caps->maxViewportHeight =
++            static_cast<GLint>(std::min<int64_t>(caps->maxViewportHeight, height));
++    }
++
++    int64_t blockSize = 0;
++    if (GetProfileIntegerCap("MAX_UNIFORM_BLOCK_SIZE", &blockSize))
++    {
++        caps->maxUniformBlockSize = std::min<GLint64>(caps->maxUniformBlockSize, blockSize);
++    }
++
++    int64_t components = 0;
++    int64_t vectors = 0;
++    const bool hasComponents =
++        GetProfileIntegerCap("MAX_VERTEX_UNIFORM_COMPONENTS", &components);
++    const bool hasVectors = GetProfileIntegerCap("MAX_VERTEX_UNIFORM_VECTORS", &vectors);
++    if ((hasComponents && components >= 4) || hasVectors)
++    {
++        int64_t effectiveVectors = caps->maxVertexUniformVectors;
++        if (hasComponents && components >= 4)
++        {
++            effectiveVectors = std::min(effectiveVectors, components / 4);
++        }
++        if (hasVectors)
++        {
++            effectiveVectors = std::min(effectiveVectors, vectors);
++        }
++        // A GLES2 backend can supply vector limits without a component limit.
++        // Keep that unsupported component cap at zero, without erasing valid
++        // vector storage. Profile components still restrict the vector bound.
++        int64_t effectiveComponents = caps->maxShaderUniformComponents[ShaderType::Vertex];
++        if (effectiveComponents > 0)
++        {
++            if (hasComponents && components >= 4)
++            {
++                effectiveComponents = std::min(effectiveComponents, components);
++            }
++            effectiveVectors = std::min(effectiveVectors, effectiveComponents / 4);
++            effectiveComponents = std::min(effectiveComponents, effectiveVectors * 4);
++            caps->maxShaderUniformComponents[ShaderType::Vertex] =
++                static_cast<GLint>(effectiveComponents);
++        }
++        caps->maxVertexUniformVectors = static_cast<GLint>(effectiveVectors);
++    }
++}
++
+ constexpr state::DirtyObjects kDrawDirtyObjectsBase{
+     state::DIRTY_OBJECT_ACTIVE_TEXTURES,
+     state::DIRTY_OBJECT_DRAW_FRAMEBUFFER,
+@@ -4723,6 +4793,11 @@ void Context::initCaps()
+         mMemoryProgramCache = nullptr;
+     }
+ 
++    // The embedder installs this callback before eglInitialize. Native and
++    // implementation limits are already applied; state, compiler resources and
++    // link validation will consume these same reduced caps.
++    ApplyProfileIntegerCaps(caps);
++
+     // Initialize ANGLE_shader_pixel_local_storage caps based on frontend GL queries.
+     //
+     // The backend may have already initialized these caps with its own custom values, in which case
+diff --git a/src/libANGLE/MemoryProgramCache.cpp b/src/libANGLE/MemoryProgramCache.cpp
+index c951d69625..77afa1c207 100644
+--- a/src/libANGLE/MemoryProgramCache.cpp
++++ b/src/libANGLE/MemoryProgramCache.cpp
+@@ -95,6 +95,14 @@ void MemoryProgramCache::ComputeHash(const Context *context,
+     ASSERT(rendererString != nullptr);
+     hasher.Update(rendererString, strlen(rendererString));
+ 
++    // Uniform block size is checked at link time and is not part of the shader
++    // resource key. Prevent a cached program linked under wider profile limits
++    // from bypassing the current context's validation.
++    const Caps &caps = context->getCaps();
++    angle::UpdateHashWithValue(hasher, caps.maxUniformBlockSize);
++    angle::UpdateHashWithValue(hasher, caps.maxVertexUniformVectors);
++    angle::UpdateHashWithValue(hasher, caps.maxShaderUniformComponents[ShaderType::Vertex]);
++
+     // Hash pre-link program properties.
+     AppendProgramBindings(hasher, program->getAttributeBindings());
+     AppendProgramAliasedBindings(hasher, program->getUniformLocationBindings());
+diff --git a/src/compiler/translator/Compiler.cpp b/src/compiler/translator/Compiler.cpp
+index 4e5120076a..3e6a3de198 100644
+--- a/src/compiler/translator/Compiler.cpp
++++ b/src/compiler/translator/Compiler.cpp
+@@ -1371,6 +1371,8 @@ void TCompiler::setResourceString()
+         << ":ANGLE_clip_cull_distance:" << mResources.ANGLE_clip_cull_distance
+         << ":MinProgramTextureGatherOffset:" << mResources.MinProgramTextureGatherOffset
+         << ":MaxProgramTextureGatherOffset:" << mResources.MaxProgramTextureGatherOffset
++        << ":MinPointSize:" << mResources.MinPointSize
++        << ":MaxPointSize:" << mResources.MaxPointSize
+         << ":MaxImageUnits:" << mResources.MaxImageUnits
+         << ":MaxSamples:" << mResources.MaxSamples
+         << ":MaxVertexImageUniforms:" << mResources.MaxVertexImageUniforms
+diff --git a/src/libANGLE/Caps.h b/src/libANGLE/Caps.h
+index bff8ed8ac3..6181274f77 100644
+--- a/src/libANGLE/Caps.h
++++ b/src/libANGLE/Caps.h
+@@ -227,6 +227,7 @@ struct Caps
+     GLint maxRenderbufferSize     = 0;
+     GLfloat minAliasedPointSize   = 1.0f;
+     GLfloat maxAliasedPointSize   = 1.0f;
++    bool profilePointSizeClamp   = false;
+     GLfloat minAliasedLineWidth   = 0.0f;
+     GLfloat maxAliasedLineWidth   = 0.0f;
+ 
+diff --git a/src/libANGLE/Context.cpp b/src/libANGLE/Context.cpp
+index f893bfb56d..bcd285cd41 100644
+--- a/src/libANGLE/Context.cpp
++++ b/src/libANGLE/Context.cpp
+@@ -79,8 +79,35 @@ bool GetProfileIntegerCap(const char *name, int64_t *value)
+     return platform->getProfileIntegerCapV1(platform, name, value) && *value > 0;
+ }
+ 
++void ApplyProfilePointSizeCaps(Caps *caps)
++{
++    int64_t minimum = 0;
++    int64_t maximum = 0;
++    const bool hasMinimum = GetProfileIntegerCap("ALIASED_POINT_SIZE_RANGE_MIN", &minimum);
++    const bool hasMaximum = GetProfileIntegerCap("ALIASED_POINT_SIZE_RANGE_MAX", &maximum);
++    if (!hasMinimum && !hasMaximum)
++    {
++        return;
++    }
++    const GLfloat effectiveMin = hasMinimum
++        ? std::max(caps->minAliasedPointSize, static_cast<GLfloat>(minimum))
++        : caps->minAliasedPointSize;
++    const GLfloat effectiveMax = hasMaximum
++        ? std::min(caps->maxAliasedPointSize, static_cast<GLfloat>(maximum))
++        : caps->maxAliasedPointSize;
++    // No overlap cannot be repaired by claiming unsupported point sizes.
++    if (effectiveMin > effectiveMax)
++    {
++        return;
++    }
++    caps->minAliasedPointSize = effectiveMin;
++    caps->maxAliasedPointSize = effectiveMax;
++    caps->profilePointSizeClamp = true;
++}
++
+ void ApplyProfileIntegerCaps(Caps *caps)
+ {
++    ApplyProfilePointSizeCaps(caps);
+     int64_t width = 0;
+     int64_t height = 0;
+     const bool hasWidth = GetProfileIntegerCap("MAX_VIEWPORT_DIMS_WIDTH", &width);
+@@ -459,6 +486,15 @@ bool GetProtectedContent(const egl::AttributeMap &attribs)
+ 
+ bool GetPassthroughShaders(egl::Display *display, const egl::AttributeMap &attribs)
+ {
++    int64_t pointSize = 0;
++    if (GetProfileIntegerCap("ALIASED_POINT_SIZE_RANGE_MIN", &pointSize) ||
++        GetProfileIntegerCap("ALIASED_POINT_SIZE_RANGE_MAX", &pointSize))
++    {
++        // Passthrough bypasses AST transforms and selects SH_NULL_OUTPUT.
++        // Disable it before State/Compiler initialization when a real point
++        // range constraint needs the translator's ClampPointSize operation.
++        return false;
++    }
+     const angle::FrontendFeatures &frontendFeatures = display->getFrontendFeatures();
+     return frontendFeatures.forcePassthroughShaders.enabled ||
+            static_cast<bool>(attribs.getAsInt(EGL_CONTEXT_PASSTHROUGH_SHADERS_ANGLE, EGL_FALSE));
+diff --git a/src/libANGLE/MemoryProgramCache.cpp b/src/libANGLE/MemoryProgramCache.cpp
+index 77afa1c207..03ece27272 100644
+--- a/src/libANGLE/MemoryProgramCache.cpp
++++ b/src/libANGLE/MemoryProgramCache.cpp
+@@ -100,6 +100,9 @@ void MemoryProgramCache::ComputeHash(const Context *context,
+     // from bypassing the current context's validation.
+     const Caps &caps = context->getCaps();
+     angle::UpdateHashWithValue(hasher, caps.maxUniformBlockSize);
++    angle::UpdateHashWithValue(hasher, caps.minAliasedPointSize);
++    angle::UpdateHashWithValue(hasher, caps.maxAliasedPointSize);
++    angle::UpdateHashWithValue(hasher, caps.profilePointSizeClamp);
+     angle::UpdateHashWithValue(hasher, caps.maxVertexUniformVectors);
+     angle::UpdateHashWithValue(hasher, caps.maxShaderUniformComponents[ShaderType::Vertex]);
+ 
+diff --git a/src/libANGLE/Shader.cpp b/src/libANGLE/Shader.cpp
+index ee32b33309..dafb796e2a 100644
+--- a/src/libANGLE/Shader.cpp
++++ b/src/libANGLE/Shader.cpp
+@@ -681,6 +681,14 @@ void Shader::compile(const Context *context, angle::JobResultExpectancy resultEx
+         options.outputDebugInfo = true;
+     }
+ 
++    // Set this before cache lookup. Shader::setShaderKey hashes the compile
++    // options and complete built-in resources, including Min/MaxPointSize.
++    if (mState.getShaderType() == ShaderType::Vertex &&
++        context->getCaps().profilePointSizeClamp)
++    {
++        options.clampPointSize = true;
++    }
++
+     // Find a shader in Blob Cache
+     Compiler *compiler = context->getCompiler();
+     setShaderKey(context, options, compiler->getShaderOutputType(),
+diff --git a/src/libANGLE/renderer/vulkan/vk_renderer.cpp b/src/libANGLE/renderer/vulkan/vk_renderer.cpp
+index 7e28563e7c..6569ccf131 100644
+--- a/src/libANGLE/renderer/vulkan/vk_renderer.cpp
++++ b/src/libANGLE/renderer/vulkan/vk_renderer.cpp
+@@ -6599,6 +6599,11 @@ void Renderer::initFeatures(const vk::ExtensionNameList &deviceExtensionNames,
+     // which can be huge. zlib take long time to compress it.
+     ANGLE_FEATURE_CONDITION(&mFeatures, skipPipelineCacheSerialization, isSwiftShader || isNvidia);
+ 
++    // Use the existing thread-safe compile/link jobs on desktop Linux SwiftShader.
++    // Other platforms and drivers retain their existing feature policy.
++    ANGLE_FEATURE_CONDITION(&mFeatures, enableParallelCompileAndLink,
++                            IsLinux() && !IsAndroid() && !IsChromeOS() && isSwiftShader);
++
+     // Practically all drivers still prefer to do cross-stage linking.
+     // graphicsPipelineLibraryFastLinking allows them to quickly produce working pipelines, but it
+     // is typically not as efficient as complete pipelines.
+diff --git a/src/libANGLE/Caps.h b/src/libANGLE/Caps.h
+index cf2a8a8..04ede0f 100644
+--- a/src/libANGLE/Caps.h
++++ b/src/libANGLE/Caps.h
+@@ -221,6 +221,9 @@ struct Caps
+ 
+     // ES 3.1 (April 29, 2015) 20.39: implementation dependent values
+     GLint64 maxElementIndex       = 0;
++    // Internal backend capability, usable only with explicit frontend buffer
++    // access validation. Zero means no capability beyond maxElementIndex.
++    GLint64 maxValidatedElementIndex = 0;
+     GLint max3DTextureSize        = 0;
+     GLint max2DTextureSize        = 0;
+     GLint maxRectangleTextureSize = 0;
+diff --git a/src/libANGLE/Context.cpp b/src/libANGLE/Context.cpp
+index 60c73e5..b12c232 100644
+--- a/src/libANGLE/Context.cpp
++++ b/src/libANGLE/Context.cpp
+@@ -5023,6 +5023,20 @@ void Context::updateCaps()
+         mSupportedExtensions.robustBufferAccessBehaviorKHR && mState.hasRobustAccess();
+     mBufferAccessValidationEnabled = mRequiresRobustBehavior && !contextSupportsRobustAccess;
+ 
++    if (caps->maxValidatedElementIndex > 0)
++    {
++        // Re-evaluate after robustness/extension changes, before rebuilding the
++        // validation cache. Unprofiled and unvalidated contexts retain defaults.
++        caps->maxElementIndex = mImplementation->getNativeCaps().maxElementIndex;
++        int64_t requested = 0;
++        if (mState.isWebGL() && mBufferAccessValidationEnabled && !skipValidation() &&
++            GetProfileIntegerCap("MAX_ELEMENT_INDEX", &requested))
++        {
++            caps->maxElementIndex =
++                std::min<GLint64>(requested, caps->maxValidatedElementIndex);
++        }
++    }
++
+     // Cache this in the VertexArrays. They need to check it in state change notifications.
+     // Note: vertex array objects are private to context and so the map doesn't need locking
+     for (auto vaoIter : UnsafeResourceMapIter(getPrivateState().getVertexArrayMap()))
+diff --git a/src/libANGLE/renderer/vulkan/VertexArrayVk.cpp b/src/libANGLE/renderer/vulkan/VertexArrayVk.cpp
+index 95bfebc..ad05cc8 100644
+--- a/src/libANGLE/renderer/vulkan/VertexArrayVk.cpp
++++ b/src/libANGLE/renderer/vulkan/VertexArrayVk.cpp
+@@ -1479,14 +1479,33 @@ angle::Result VertexArrayVk::updateStreamedAttribs(
+     ContextVk *contextVk   = vk::GetImpl(context);
+     vk::Renderer *renderer = contextVk->getRenderer();
+ 
+-    GLint startVertex;
+-    size_t vertexCount;
+-    ANGLE_TRY(GetVertexRangeInfo(context, firstVertex, vertexOrIndexCount, indexTypeOrInvalid,
+-                                 indices, 0, &startVertex, &vertexCount));
+-
+-    ASSERT(vertexCount > 0);
+     const auto &attribs  = mState.getVertexAttributes();
+     const auto &bindings = mState.getVertexBindings();
++    bool needsVertexRange = true;
++    if (context->getState().isWebGL() && context->isBufferAccessValidationEnabled() &&
++        context->getCaps().maxValidatedElementIndex > 0 &&
++        context->getCaps().maxElementIndex > std::numeric_limits<GLint>::max())
++    {
++        // Emulated instance divisors consume instance-indexed data only. Do not
++        // truncate or reject an unrelated uint32 vertex index while streaming it.
++        needsVertexRange = false;
++        for (size_t attribIndex : activeStreamingAttribsMask)
++        {
++            if (bindings[attribs[attribIndex].bindingIndex].getDivisor() == 0)
++            {
++                needsVertexRange = true;
++                break;
++            }
++        }
++    }
++    GLint startVertex = 0;
++    size_t vertexCount = 1;
++    if (needsVertexRange)
++    {
++        ANGLE_TRY(GetVertexRangeInfo(context, firstVertex, vertexOrIndexCount, indexTypeOrInvalid,
++                                     indices, 0, &startVertex, &vertexCount));
++    }
++    ASSERT(vertexCount > 0);
+ 
+     std::array<size_t, gl::MAX_VERTEX_ATTRIBS> mergedIndexes;
+     std::array<AttributeRange, gl::MAX_VERTEX_ATTRIBS> mergedRanges;
+diff --git a/src/libANGLE/renderer/vulkan/vk_caps_utils.cpp b/src/libANGLE/renderer/vulkan/vk_caps_utils.cpp
+index 6a95b0c..ab16584 100644
+--- a/src/libANGLE/renderer/vulkan/vk_caps_utils.cpp
++++ b/src/libANGLE/renderer/vulkan/vk_caps_utils.cpp
+@@ -642,6 +642,18 @@ void Renderer::ensureCapsInitialized() const
+     // 2^30-1 is chosen as an arbitrary value larger than the minimum requirement, but
+     // avoiding integer limits and overflows in math.
+     mNativeCaps.maxElementIndex = (1 << 30) - 1;
++    // Keep the default limit. The pinned software implementation carries full
++    // uint32 indices; only validated WebGL contexts may select this capability.
++    if (IsLinux() && sizeof(size_t) == 8 &&
++        mEnabledICD == angle::vk::ICD::SwiftShader &&
++        mPhysicalDeviceProperties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU &&
++        IsSwiftshader(mPhysicalDeviceProperties.vendorID, mPhysicalDeviceProperties.deviceID) &&
++        mPhysicalDeviceFeatures.fullDrawIndexUint32 == VK_TRUE &&
++        limitsVk.maxDrawIndexedIndexValue == std::numeric_limits<uint32_t>::max())
++    {
++        mNativeCaps.maxValidatedElementIndex =
++            static_cast<GLint64>(std::numeric_limits<GLuint>::max()) - 1;
++    }
+ 
+     mNativeCaps.max3DTextureSize = rx::LimitToInt(limitsVk.maxImageDimension3D);
+     mNativeCaps.max2DTextureSize =
+diff --git a/src/libANGLE/Context.cpp b/src/libANGLE/Context.cpp
+index 05fbbbe8da..425f87d356 100644
+--- a/src/libANGLE/Context.cpp
++++ b/src/libANGLE/Context.cpp
+@@ -5044,7 +5044,15 @@ void Context::updateCaps()
+         // validation cache. Unprofiled and unvalidated contexts retain defaults.
+         caps->maxElementIndex = mImplementation->getNativeCaps().maxElementIndex;
+         int64_t requested = 0;
+-        if (mState.isWebGL() && mBufferAccessValidationEnabled && !skipValidation() &&
++        // Either containment is sufficient. Frontend validation rejects
++        // out-of-bounds index reads; where it is off on a WebGL context the
++        // robust-buffer-access extension is necessarily active (that is what
++        // switches validation off), and native robustness contains them
++        // instead. Serving up to the validated backend capability cannot
++        // expose memory through either path.
++        const bool readsContained = mBufferAccessValidationEnabled ||
++                                    mSupportedExtensions.robustBufferAccessBehaviorKHR;
++        if (mState.isWebGL() && readsContained && !skipValidation() &&
+             GetProfileIntegerCap("MAX_ELEMENT_INDEX", &requested))
+         {
+             caps->maxElementIndex =
+diff --git a/src/libANGLE/renderer/d3d/ShaderD3D.cpp b/src/libANGLE/renderer/d3d/ShaderD3D.cpp
+index aa65613..6a5b502 100644
+--- a/src/libANGLE/renderer/d3d/ShaderD3D.cpp
++++ b/src/libANGLE/renderer/d3d/ShaderD3D.cpp
+@@ -178,6 +178,7 @@ CompiledShaderStateD3D::CompiledShaderStateD3D()
+       usesDiscardRewriting(false),
+       usesNestedBreak(false),
+       requiresIEEEStrictCompiling(false),
++      placeVertices(false),
+       fragDepthUsage(FragDepthUsage::Unused),
+       clipDistanceSize(0),
+       cullDistanceSize(0),
+@@ -228,6 +229,8 @@ void CompiledShaderStateD3D::generateWorkarounds(CompilerWorkaroundsD3D *workaro
+         // IEEE Strictness for D3D compiler needs to be enabled for NaNs to work.
+         workarounds->enableIEEEStrictness = true;
+     }
++
++    workarounds->placeVertices = placeVertices;
+ }
+ 
+ unsigned int CompiledShaderStateD3D::getUniformRegister(const std::string &uniformName) const
+@@ -270,6 +273,8 @@ std::shared_ptr<ShaderTranslateTask> ShaderD3D::compile(const gl::Context *conte
+     // Create a new compiled shader state.  Currently running program link jobs will use the
+     // previous state.
+     mCompiledState = std::make_shared<CompiledShaderStateD3D>();
++    mCompiledState->placeVertices = context->isWebGL() && GetWebGLPlacement().any() &&
++                                    mState.getShaderType() == gl::ShaderType::Vertex;
+ 
+     std::string sourcePath;
+ 
+diff --git a/src/libANGLE/renderer/d3d/ShaderD3D.h b/src/libANGLE/renderer/d3d/ShaderD3D.h
+index 0c3487c..b2895bd 100644
+--- a/src/libANGLE/renderer/d3d/ShaderD3D.h
++++ b/src/libANGLE/renderer/d3d/ShaderD3D.h
+@@ -40,6 +40,9 @@ struct CompilerWorkaroundsD3D
+ 
+     // IEEE strictness needs to be enabled for NANs to work.
+     bool enableIEEEStrictness = false;
++
++    // AliasMode: a WebGL vertex shader, compiled with the profile's placement (GetWebGLPlacement).
++    bool placeVertices = false;
+ };
+ 
+ enum class FragDepthUsage
+@@ -91,6 +94,7 @@ struct CompiledShaderStateD3D : angle::NonCopyable
+     bool usesDiscardRewriting;
+     bool usesNestedBreak;
+     bool requiresIEEEStrictCompiling;
++    bool placeVertices;
+     FragDepthUsage fragDepthUsage;
+     uint8_t clipDistanceSize;
+     uint8_t cullDistanceSize;
+diff --git a/src/libANGLE/renderer/d3d/d3d11/Renderer11.cpp b/src/libANGLE/renderer/d3d/d3d11/Renderer11.cpp
+index f7f267a..ee509c3 100644
+--- a/src/libANGLE/renderer/d3d/d3d11/Renderer11.cpp
++++ b/src/libANGLE/renderer/d3d/d3d11/Renderer11.cpp
+@@ -18,6 +18,7 @@
+ #include "anglebase/no_destructor.h"
+ #include "common/SimpleMutex.h"
+ #include "common/debug.h"
++#include "common/string_utils.h"
+ #include "common/tls.h"
+ #include "common/utilities.h"
+ #include "libANGLE/Buffer.h"
+@@ -391,6 +392,36 @@ angle::Result GetTextureD3DResourceFromStorageOrImage(const gl::Context *context
+     return angle::Result::Continue;
+ }
+ 
++// AliasMode: a WebGL vertex shader whose vertices land where the profile's GPU puts them
++// (GetWebGLPlacement). The move is linear in the position, so shared vertices stay shared and
++// straight edges stay straight. Only the rasterised position moves: gl_Position, which transform
++// feedback captures and gl_FragCoord comes from, stays. ShaderConstants11::onViewportChange() puts
++// the amounts for the viewport where the driver constants have room. Returns an empty string for a
++// text it does not know.
++std::string PlaceVertices(const std::string &shaderHLSL)
++{
++    static constexpr char kConstants[] = "    float2 dx_ViewScale  : packoffset(c1);\n";
++    static constexpr char kPosition[]  = "    output.dx_Position.w = gl_Position.w;\n";
++
++    std::string placed = shaderHLSL;
++    if (!angle::ReplaceSubstring(&placed, kConstants,
++                                 std::string(kConstants) +
++                                     "    float dx_MoveX : packoffset(c0.w);\n"
++                                     "    float2 dx_Lean : packoffset(c2.z);\n") ||
++        !angle::ReplaceSubstring(
++            &placed, kPosition,
++            std::string(kPosition) +
++                "    if (any(abs(gl_Position.xy) < 0.9999 * abs(gl_Position.w)))\n"
++                "    {\n"
++                "        output.dx_Position.xy += float2(dx_MoveX, dx_ViewScale.x) * "
++                "gl_Position.w + dx_Lean * gl_Position.yx;\n"
++                "    }\n"))
++    {
++        return std::string();
++    }
++    return placed;
++}
++
+ }  // anonymous namespace
+ 
+ Renderer11DeviceCaps::Renderer11DeviceCaps() = default;
+@@ -3171,10 +3202,21 @@ angle::Result Renderer11::compileToExecutable(d3d::Context *context,
+ 
+     D3D_SHADER_MACRO loopMacros[] = {{"ANGLE_ENABLE_LOOP_FLATTEN", "1"}, {0, 0}};
+ 
++    const std::string placedHLSL =
++        workarounds.placeVertices ? PlaceVertices(shaderHLSL) : std::string();
++
+     angle::ComPtr<ID3DBlob> binary;
+     std::string debugInfo;
+-    ANGLE_TRY(mCompiler.compileToBinary(context, infoLog, shaderHLSL, profile, configs, loopMacros,
+-                                        &binary, &debugInfo));
++    ANGLE_TRY(mCompiler.compileToBinary(context, infoLog,
++                                        placedHLSL.empty() ? shaderHLSL : placedHLSL, profile,
++                                        configs, loopMacros, &binary, &debugInfo));
++
++    // AliasMode: a page reads this text through WEBGL_debug_shaders, so it is the one without the
++    // placement.
++    if (!placedHLSL.empty())
++    {
++        angle::ReplaceSubstring(&debugInfo, placedHLSL, shaderHLSL);
++    }
+ 
+     // It's possible that binary is NULL if the compiler failed in all configurations.  Set the
+     // executable to NULL and return GL_NO_ERROR to signify that there was a link error but the
+diff --git a/src/libANGLE/renderer/d3d/d3d11/StateManager11.cpp b/src/libANGLE/renderer/d3d/d3d11/StateManager11.cpp
+index c8edf65..a5533e3 100644
+--- a/src/libANGLE/renderer/d3d/d3d11/StateManager11.cpp
++++ b/src/libANGLE/renderer/d3d/d3d11/StateManager11.cpp
+@@ -377,6 +377,20 @@ void ShaderConstants11::onViewportChange(const gl::Rectangle &glViewport,
+     mVertex.viewScale[0] = mPixel.viewScale[0];
+     mVertex.viewScale[1] = mPixel.viewScale[1];
+ 
++    // AliasMode: how far a WebGL vertex moves in this viewport (GetWebGLPlacement), in clip space.
++    // Only the shaders PlaceVertices() changed read these, in Renderer11.cpp. No shader reads
++    // viewScale[0], and the other three are padding.
++    const WebGLPlacement &placement = GetWebGLPlacement();
++    if (placement.any() && glViewport.width > 0 && glViewport.height > 0)
++    {
++        const float pixelX    = 2.0f / glViewport.width;
++        const float pixelY    = 2.0f / glViewport.height;
++        mVertex.depthRange[3] = placement.moveX * pixelX;
++        mVertex.viewScale[0]  = placement.moveY * pixelY;
++        mVertex.padding[0]    = placement.leanX * pixelX;
++        mVertex.padding[1]    = placement.leanY * pixelY;
++    }
++
+     mPixel.fragCoordOffset[0] = static_cast<float>(glFragCoordOffset.x);
+     mPixel.fragCoordOffset[1] = static_cast<float>(glFragCoordOffset.y);
+ }
+diff --git a/src/libANGLE/renderer/gl/ProgramExecutableGL.cpp b/src/libANGLE/renderer/gl/ProgramExecutableGL.cpp
+index 4ebd45d..4473ef8 100644
+--- a/src/libANGLE/renderer/gl/ProgramExecutableGL.cpp
++++ b/src/libANGLE/renderer/gl/ProgramExecutableGL.cpp
+@@ -15,6 +15,9 @@
+ #include "libANGLE/renderer/gl/FunctionsGL.h"
+ #include "libANGLE/renderer/gl/RendererGL.h"
+ #include "libANGLE/renderer/gl/StateManagerGL.h"
++#include "libANGLE/renderer/renderer_utils.h"
++
++#include <algorithm>
+ 
+ namespace rx
+ {
+@@ -22,6 +25,7 @@ ProgramExecutableGL::ProgramExecutableGL(const gl::ProgramExecutable *executable
+     : ProgramExecutableImpl(executable),
+       mClipDistanceEnabledUniformLocation(-1),
+       mClipOriginUniformLocation(-1),
++      mWebGLPlacementUniformLocation(-1),
+       mMultiviewBaseViewLayerIndexUniformLocation(-1),
+       mProgramID(0),
+       mFunctions(nullptr),
+@@ -39,6 +43,8 @@ void ProgramExecutableGL::reset()
+ 
+     mClipDistanceEnabledUniformLocation         = -1;
+     mClipOriginUniformLocation                  = -1;
++    mWebGLPlacementUniformLocation              = -1;
++    mWebGLPlacementViewport                     = gl::Extents();
+     mMultiviewBaseViewLayerIndexUniformLocation = -1;
+ }
+ 
+@@ -101,6 +107,17 @@ void ProgramExecutableGL::postLink(const FunctionsGL *functions,
+         mClipOriginUniformLocation = functions->getUniformLocation(programID, "angle_ClipOrigin");
+     }
+ 
++    // AliasMode: a program that captures gl_Position never gets the amounts, so nothing moves and
++    // the page reads back what its shader wrote.
++    const auto &captured = mExecutable->getLinkedTransformFeedbackVaryings();
++    if (GetWebGLPlacement().any() &&
++        std::none_of(captured.begin(), captured.end(),
++                     [](const auto &varying) { return varying.name == "gl_Position"; }))
++    {
++        mWebGLPlacementUniformLocation =
++            functions->getUniformLocation(programID, "webgl_Placement");
++    }
++
+     if (mExecutable->usesMultiview())
+     {
+         mMultiviewBaseViewLayerIndexUniformLocation =
+@@ -139,6 +156,31 @@ void ProgramExecutableGL::updateEmulatedClipOrigin(gl::ClipOrigin origin) const
+     }
+ }
+ 
++void ProgramExecutableGL::updateWebGLPlacement(const gl::Rectangle &viewport) const
++{
++    const gl::Extents size(viewport.width, viewport.height, 1);
++    if (mWebGLPlacementUniformLocation == -1 || size.empty() || size == mWebGLPlacementViewport)
++    {
++        return;
++    }
++    mWebGLPlacementViewport = size;
++
++    const WebGLPlacement &placement = GetWebGLPlacement();
++    const float pixelX              = 2.0f / viewport.width;
++    const float pixelY              = 2.0f / viewport.height;
++    const GLfloat value[]           = {placement.moveX * pixelX, placement.moveY * pixelY,
++                                       placement.leanX * pixelX, placement.leanY * pixelY};
++    if (mFunctions->programUniform4fv != nullptr)
++    {
++        mFunctions->programUniform4fv(mProgramID, mWebGLPlacementUniformLocation, 1, value);
++    }
++    else
++    {
++        mStateManager->useProgram(mProgramID);
++        mFunctions->uniform4fv(mWebGLPlacementUniformLocation, 1, value);
++    }
++}
++
+ void ProgramExecutableGL::enableLayeredRenderingPath(int baseViewIndex) const
+ {
+     ASSERT(mExecutable->usesMultiview());
+diff --git a/src/libANGLE/renderer/gl/ProgramExecutableGL.h b/src/libANGLE/renderer/gl/ProgramExecutableGL.h
+index 9b507dc..5a29b56 100644
+--- a/src/libANGLE/renderer/gl/ProgramExecutableGL.h
++++ b/src/libANGLE/renderer/gl/ProgramExecutableGL.h
+@@ -87,6 +87,9 @@ class ProgramExecutableGL : public ProgramExecutableImpl
+ 
+     void updateEmulatedClipOrigin(gl::ClipOrigin origin) const;
+ 
++    // AliasMode: gives the vertex shader the profile's placement for a viewport (ShaderGL.cpp).
++    void updateWebGLPlacement(const gl::Rectangle &viewport) const;
++
+     void enableLayeredRenderingPath(int baseViewIndex) const;
+ 
+     void syncUniformBlockBindings();
+@@ -115,6 +118,10 @@ class ProgramExecutableGL : public ProgramExecutableImpl
+ 
+     GLint mClipOriginUniformLocation;
+ 
++    // AliasMode: the uniform updateWebGLPlacement() sets, and the viewport size it was last set for.
++    GLint mWebGLPlacementUniformLocation;
++    mutable gl::Extents mWebGLPlacementViewport;
++
+     GLint mMultiviewBaseViewLayerIndexUniformLocation;
+ 
+     // Indiciates which uniform blocks have had their bindings changed since last sync.  These
+diff --git a/src/libANGLE/renderer/gl/ShaderGL.cpp b/src/libANGLE/renderer/gl/ShaderGL.cpp
+index fea1a5a..632845b 100644
+--- a/src/libANGLE/renderer/gl/ShaderGL.cpp
++++ b/src/libANGLE/renderer/gl/ShaderGL.cpp
+@@ -9,11 +9,13 @@
+ #include "libANGLE/renderer/gl/ShaderGL.h"
+ 
+ #include "common/debug.h"
++#include "common/string_utils.h"
+ #include "libANGLE/Compiler.h"
+ #include "libANGLE/Context.h"
+ #include "libANGLE/renderer/ContextImpl.h"
+ #include "libANGLE/renderer/gl/ContextGL.h"
+ #include "libANGLE/renderer/gl/FunctionsGL.h"
++#include "libANGLE/renderer/renderer_utils.h"
+ #include "libANGLE/trace.h"
+ #include "platform/autogen/FeaturesGL_autogen.h"
+ 
+@@ -23,15 +25,42 @@ namespace rx
+ {
+ namespace
+ {
++// AliasMode: a WebGL vertex shader whose vertices land where the profile's GPU puts them
++// (GetWebGLPlacement). The move is linear in the position, so shared vertices stay shared and
++// straight edges stay straight. ProgramExecutableGL::updateWebGLPlacement() gives the amounts for
++// the viewport. The text a page reads through WEBGL_debug_shaders is the one without this. Returns
++// an empty string when the page's own uniforms leave no room for one more.
++std::string PlaceVertices(const gl::CompiledShaderState &compiledState, int maxUniformVectors)
++{
++    std::string placed = *compiledState.translatedSource;
++    if (!sh::CheckVariablesWithinPackingLimits(maxUniformVectors - 1, compiledState.uniforms) ||
++        angle::ReplaceAllSubstrings(&placed, "void main(", "void webgl_main(") == 0)
++    {
++        return std::string();
++    }
++    placed +=
++        "\nuniform vec4 webgl_Placement;\n"
++        "void main(){\n"
++        "webgl_main();\n"
++        "if (any(lessThan(abs(gl_Position.xy), vec2(0.9999 * abs(gl_Position.w))))) {\n"
++        "gl_Position.xy += webgl_Placement.xy * gl_Position.w + "
++        "webgl_Placement.zw * gl_Position.yx;\n"
++        "}\n"
++        "}\n";
++    return placed;
++}
++
+ class ShaderTranslateTaskGL final : public ShaderTranslateTask
+ {
+   public:
+     ShaderTranslateTaskGL(const FunctionsGL *functions,
+                           GLuint shaderID,
+-                          bool hasNativeParallelCompile)
++                          bool hasNativeParallelCompile,
++                          int placedUniformVectors)
+         : mFunctions(functions),
+           mShaderID(shaderID),
+-          mHasNativeParallelCompile(hasNativeParallelCompile)
++          mHasNativeParallelCompile(hasNativeParallelCompile),
++          mPlacedUniformVectors(placedUniformVectors)
+     {}
+     ~ShaderTranslateTaskGL() override = default;
+ 
+@@ -91,7 +120,11 @@ class ShaderTranslateTaskGL final : public ShaderTranslateTask
+   private:
+     void startCompile(const gl::CompiledShaderState &compiledState)
+     {
+-        const char *source = compiledState.translatedSource->c_str();
++        const std::string placed = mPlacedUniformVectors
++                                       ? PlaceVertices(compiledState, mPlacedUniformVectors)
++                                       : std::string();
++        const char *source =
++            placed.empty() ? compiledState.translatedSource->c_str() : placed.c_str();
+         mFunctions->shaderSource(mShaderID, 1, &source, nullptr);
+         mFunctions->compileShader(mShaderID);
+     }
+@@ -99,7 +132,17 @@ class ShaderTranslateTaskGL final : public ShaderTranslateTask
+     const FunctionsGL *mFunctions;
+     GLuint mShaderID;
+     bool mHasNativeParallelCompile;
++    // AliasMode: how many uniform vectors a vertex shader can have here, or 0 for a shader that is
++    // compiled as it is.
++    int mPlacedUniformVectors;
+ };
++
++int GetPlacedUniformVectors(const gl::Context *context, gl::ShaderType shaderType)
++{
++    return context->isWebGL() && shaderType == gl::ShaderType::Vertex && GetWebGLPlacement().any()
++               ? GetImplAs<ContextGL>(context)->getNativeCaps().maxVertexUniformVectors
++               : 0;
++}
+ }  // anonymous namespace
+ 
+ ShaderGL::ShaderGL(const gl::ShaderState &data, GLuint shaderID)
+@@ -300,7 +343,8 @@ std::shared_ptr<ShaderTranslateTask> ShaderGL::compile(const gl::Context *contex
+     }
+ 
+     return std::shared_ptr<ShaderTranslateTask>(
+-        new ShaderTranslateTaskGL(functions, mShaderID, contextGL->hasNativeParallelCompile()));
++        new ShaderTranslateTaskGL(functions, mShaderID, contextGL->hasNativeParallelCompile(),
++                                  GetPlacedUniformVectors(context, mState.getShaderType())));
+ }
+ 
+ std::shared_ptr<ShaderTranslateTask> ShaderGL::load(const gl::Context *context,
+@@ -310,7 +354,8 @@ std::shared_ptr<ShaderTranslateTask> ShaderGL::load(const gl::Context *context,
+     const FunctionsGL *functions = GetFunctionsGL(context);
+ 
+     return std::shared_ptr<ShaderTranslateTask>(
+-        new ShaderTranslateTaskGL(functions, mShaderID, contextGL->hasNativeParallelCompile()));
++        new ShaderTranslateTaskGL(functions, mShaderID, contextGL->hasNativeParallelCompile(),
++                                  GetPlacedUniformVectors(context, mState.getShaderType())));
+ }
+ 
+ std::string ShaderGL::getDebugInfo() const
+diff --git a/src/libANGLE/renderer/gl/StateManagerGL.cpp b/src/libANGLE/renderer/gl/StateManagerGL.cpp
+index 088c805..383e2d8 100644
+--- a/src/libANGLE/renderer/gl/StateManagerGL.cpp
++++ b/src/libANGLE/renderer/gl/StateManagerGL.cpp
+@@ -3653,6 +3653,10 @@ angle::Result StateManagerGL::syncState(const gl::Context *context,
+             {
+                 const gl::Rectangle &viewport = state.getViewport();
+                 setViewport(viewport);
++                if (const gl::ProgramExecutable *executable = state.getProgramExecutable())
++                {
++                    GetImplAs<ProgramExecutableGL>(executable)->updateWebGLPlacement(viewport);
++                }
+             }
+             break;
+             case gl::state::DIRTY_BIT_DEPTH_RANGE:
+@@ -3971,6 +3975,9 @@ angle::Result StateManagerGL::syncState(const gl::Context *context,
+                     {
+                         updateEmulatedClipOriginUniform(executable, state.getClipOrigin());
+                     }
++
++                    GetImplAs<ProgramExecutableGL>(executable)
++                        ->updateWebGLPlacement(state.getViewport());
+                 }
+ 
+                 if (!executable || !executable->hasLinkedShaderStage(gl::ShaderType::Compute))
+diff --git a/src/libANGLE/renderer/metal/ContextMtl.h b/src/libANGLE/renderer/metal/ContextMtl.h
+index e65e374..505b90c 100644
+--- a/src/libANGLE/renderer/metal/ContextMtl.h
++++ b/src/libANGLE/renderer/metal/ContextMtl.h
+@@ -569,14 +569,19 @@ class ContextMtl : public ContextImpl, public mtl::Context
+         uint32_t renderArea;
+         uint32_t flipXY;
+         uint32_t misc;
+-        uint32_t unused;
+-        uint32_t acbBufferOffsets[2];
++
++        // AliasMode: how far a WebGL vertex moves in this viewport (GetWebGLPlacement), in clip
++        // space. The shader text calls these baseInstance, acbBufferOffsets and, below, unused. No
++        // Metal shader uses the three, so the text a page can read stays the same. Only the code of
++        // PlaceVertices() reads them (mtl_msl_utils.mm).
++        float webglLeanX;
++        float webglMove[2];
+ 
+         int32_t xfbBufferOffsets[4];
+         int32_t xfbVerticesPerInstance;
+         uint32_t coverageMask;  // Metal specific
+         uint32_t opaqueZero;    // Always 0; prevents Metal/LLVM from eliding index clamps
+-        uint32_t unused2;
++        float webglLeanY;
+     };
+     static_assert(sizeof(DriverUniforms) % (sizeof(uint32_t) * 4) == 0,
+                   "DriverUniforms should be 16 bytes aligned");
+diff --git a/src/libANGLE/renderer/metal/ContextMtl.mm b/src/libANGLE/renderer/metal/ContextMtl.mm
+index 2392dd0..d33b7b5 100644
+--- a/src/libANGLE/renderer/metal/ContextMtl.mm
++++ b/src/libANGLE/renderer/metal/ContextMtl.mm
+@@ -39,6 +39,7 @@
+ #include "libANGLE/renderer/metal/mtl_context_device.h"
+ #include "libANGLE/renderer/metal/mtl_format_utils.h"
+ #include "libANGLE/renderer/metal/mtl_utils.h"
++#include "libANGLE/renderer/renderer_utils.h"
+ #include "libANGLE/trace.h"
+ 
+ namespace rx
+@@ -2779,6 +2780,20 @@ angle::Result ContextMtl::handleDirtyDriverUniforms(const gl::Context *context,
+         (transformDepth << sh::vk::kDriverUniformsMiscTransformDepthOffset) |
+         (alphaToCoverage << sh::vk::kDriverUniformsMiscAlphaToCoverageOffset);
+ 
++    // AliasMode: the profile's placement for this viewport. updateViewport() makes the driver
++    // uniforms dirty.
++    const gl::Rectangle &viewport   = mState.getViewport();
++    const WebGLPlacement &placement = GetWebGLPlacement();
++    if (placement.any() && mState.isWebGL() && viewport.width > 0 && viewport.height > 0)
++    {
++        const float pixelX           = 2.0f / viewport.width;
++        const float pixelY           = 2.0f / viewport.height;
++        mDriverUniforms.webglMove[0] = placement.moveX * pixelX;
++        mDriverUniforms.webglMove[1] = placement.moveY * pixelY;
++        mDriverUniforms.webglLeanX   = placement.leanX * pixelX;
++        mDriverUniforms.webglLeanY   = placement.leanY * pixelY;
++    }
++
+     // Sample coverage mask
+     if (mState.isSampleCoverageEnabled())
+     {
+diff --git a/src/libANGLE/renderer/metal/ProgramMtl.h b/src/libANGLE/renderer/metal/ProgramMtl.h
+index 9c28ded..9b49806 100644
+--- a/src/libANGLE/renderer/metal/ProgramMtl.h
++++ b/src/libANGLE/renderer/metal/ProgramMtl.h
+@@ -68,6 +68,9 @@ class ProgramMtl : public ProgramImpl
+                                        std::vector<std::shared_ptr<LinkSubTask>> *subTasksOut);
+ 
+     gl::ShaderMap<SharedCompiledShaderStateMtl> mAttachedShaders;
++
++    // AliasMode: a WebGL program, linked with the profile's placement (GetWebGLPlacement).
++    bool mPlaceVertices = false;
+ };
+ 
+ }  // namespace rx
+diff --git a/src/libANGLE/renderer/metal/ProgramMtl.mm b/src/libANGLE/renderer/metal/ProgramMtl.mm
+index 8ad80b5..08ea962 100644
+--- a/src/libANGLE/renderer/metal/ProgramMtl.mm
++++ b/src/libANGLE/renderer/metal/ProgramMtl.mm
+@@ -267,6 +267,7 @@ void ProgramMtl::prepareForLink(const gl::ShaderMap<ShaderImpl *> &shaders)
+ angle::Result ProgramMtl::link(const gl::Context *context, std::shared_ptr<LinkTask> *linkTaskOut)
+ {
+     DisplayMtl *displayMtl = mtl::GetImpl(context)->getDisplay();
++    mPlaceVertices         = context->isWebGL() && GetWebGLPlacement().any();
+ 
+     *linkTaskOut = std::shared_ptr<LinkTask>(new LinkTaskMtl(displayMtl, this));
+     return angle::Result::Continue;
+@@ -289,7 +290,7 @@ angle::Result ProgramMtl::linkJobImpl(mtl::Context *context,
+     mtl::MSLGetShaderSource(mState, resources, &shaderSources);
+ 
+     ANGLE_TRY(mtl::MTLGetMSL(context->getDisplay()->getFeatures(), mState.getExecutable(),
+-                             shaderSources, mAttachedShaders,
++                             shaderSources, mAttachedShaders, mPlaceVertices,
+                              &executableMtl->mMslShaderTranslateInfo));
+     executableMtl->mMslXfbOnlyVertexShaderInfo =
+         executableMtl->mMslShaderTranslateInfo[gl::ShaderType::Vertex];
+diff --git a/src/libANGLE/renderer/metal/mtl_msl_utils.h b/src/libANGLE/renderer/metal/mtl_msl_utils.h
+index aedf999..8fceebe 100644
+--- a/src/libANGLE/renderer/metal/mtl_msl_utils.h
++++ b/src/libANGLE/renderer/metal/mtl_msl_utils.h
+@@ -56,6 +56,7 @@ angle::Result MTLGetMSL(const angle::FeaturesMtl &features,
+                         const gl::ProgramExecutable &executable,
+                         const gl::ShaderMap<std::string> &shaderSources,
+                         const gl::ShaderMap<SharedCompiledShaderStateMtl> &shadersState,
++                        bool placeVertices,
+                         gl::ShaderMap<TranslatedShaderInfo> *mslShaderInfoOut);
+ }  // namespace mtl
+ }  // namespace rx
+diff --git a/src/libANGLE/renderer/metal/mtl_msl_utils.mm b/src/libANGLE/renderer/metal/mtl_msl_utils.mm
+index 437d14a..37005fa 100644
+--- a/src/libANGLE/renderer/metal/mtl_msl_utils.mm
++++ b/src/libANGLE/renderer/metal/mtl_msl_utils.mm
+@@ -27,6 +27,24 @@ constexpr char kXfbOutMarker[]          = "ANGLE_@@XFB-OUT@@";
+ constexpr char kUserDefinedNamePrefix[] = "_u";  // Defined in GLSLANG/ShaderLang.h
+ constexpr char kAttribBindingsMarker[]  = "@@Attrib-Bindings@@\n";
+ 
++// AliasMode: a vertex of a WebGL context lands where the profile's GPU puts it (GetWebGLPlacement).
++// The move is linear in the position, so shared vertices stay shared and straight edges stay
++// straight. It goes after the transform feedback output, which keeps the gl_Position the shader
++// wrote, and before the flip of y. The amounts are in ContextMtl::DriverUniforms. A page reads the
++// text of the shader before this step.
++constexpr char kPlaceVertex[] = R"(;
++    if (metal::any(metal::abs(ANGLE_vertexOut.gl_Position.xy) <
++                   0.9999f * metal::abs(ANGLE_vertexOut.gl_Position.w)))
++    {
++        ANGLE_vertexOut.gl_Position.xy +=
++            as_type<metal::float2>(ANGLE_angleUniforms.ANGLE_acbBufferOffsets) *
++                ANGLE_vertexOut.gl_Position.w +
++            metal::float2(as_type<float>(ANGLE_angleUniforms.ANGLE_baseInstance),
++                          as_type<float>(ANGLE_angleUniforms.ANGLE_unused)) *
++                ANGLE_vertexOut.gl_Position.yx;
++    }
++)";
++
+ std::string GetXfbBufferNameMtl(const uint32_t bufferIndex)
+ {
+     return "xfbBuffer" + Str(bufferIndex);
+@@ -537,6 +555,7 @@ std::string GenerateTransformFeedbackVaryingOutput(const gl::TransformFeedbackVa
+ 
+ void GenerateTransformFeedbackEmulationOutputs(
+     const gl::ProgramExecutable &executable,
++    const std::string &afterOutputs,
+     std::string *vertexShader,
+     std::array<uint32_t, kMaxShaderXFBs> *xfbBindingRemapOut)
+ {
+@@ -584,7 +603,7 @@ void GenerateTransformFeedbackEmulationOutputs(
+             outputOffset += info.columnCount * info.rowCount * varying.size();
+         }
+     }
+-    xfbOut += "    }\n#endif\n";
++    xfbOut += "    }\n#endif\n" + afterOutputs;
+ 
+     *vertexShader = SubstituteTransformFeedbackMarkers(*vertexShader, xfbBindings, xfbOut);
+ }
+@@ -593,6 +612,7 @@ angle::Result MTLGetMSL(const angle::FeaturesMtl &features,
+                         const gl::ProgramExecutable &executable,
+                         const gl::ShaderMap<std::string> &shaderSources,
+                         const gl::ShaderMap<SharedCompiledShaderStateMtl> &shadersState,
++                        bool placeVertices,
+                         gl::ShaderMap<TranslatedShaderInfo> *mslShaderInfoOut)
+ {
+     // Retrieve original uniform buffer bindings generated by front end. We will need to do a remap.
+@@ -641,14 +661,16 @@ angle::Result MTLGetMSL(const angle::FeaturesMtl &features,
+             // Write transform feedback output code.
+             if (!source.empty())
+             {
++                const std::string placement = placeVertices ? kPlaceVertex : "";
+                 if (executable.getLinkedTransformFeedbackVaryings().empty())
+                 {
+-                    source = SubstituteTransformFeedbackMarkers(source, "", "");
++                    source = SubstituteTransformFeedbackMarkers(source, "", placement);
+                 }
+                 else
+                 {
+                     GenerateTransformFeedbackEmulationOutputs(
+-                        executable, &source, &(*mslShaderInfoOut)[type].actualXFBBindings);
++                        executable, placement, &source,
++                        &(*mslShaderInfoOut)[type].actualXFBBindings);
+                 }
+             }
+         }
+diff --git a/src/libANGLE/renderer/renderer_utils.cpp b/src/libANGLE/renderer/renderer_utils.cpp
+index 090354b..da2f127 100644
+--- a/src/libANGLE/renderer/renderer_utils.cpp
++++ b/src/libANGLE/renderer/renderer_utils.cpp
+@@ -27,6 +27,7 @@
+ #include "libANGLE/renderer/ContextImpl.h"
+ #include "libANGLE/renderer/Format.h"
+ #include "platform/Feature.h"
++#include "platform/PlatformMethods.h"
+ 
+ #include <cctype>
+ #include <cstring>
+@@ -2394,4 +2395,33 @@ void TextureRedefineGenerateMipmapLevels(gl::OwnerLevel baseLevel,
+         (*redefinedLevels)[face] &= ~levelsMask;
+     }
+ }
++
++const WebGLPlacement &GetWebGLPlacement()
++{
++    // Asked once, of the embedder's profile, through the same callback as the profile's GL caps.
++    // Anything past a sixteenth of a pixel is not a value the embedder sends, and leaves all four
++    // at 0.
++    static const WebGLPlacement placement = [] {
++        angle::PlatformMethods *platform = ANGLEPlatformCurrent();
++        WebGLPlacement read;
++        const std::pair<const char *, float *> amounts[] = {
++            {"APOSTATE_WEBGL_MOVE_X", &read.moveX},
++            {"APOSTATE_WEBGL_MOVE_Y", &read.moveY},
++            {"APOSTATE_WEBGL_LEAN_X", &read.leanX},
++            {"APOSTATE_WEBGL_LEAN_Y", &read.leanY},
++        };
++        for (const auto &[name, amount] : amounts)
++        {
++            int64_t value = 0;
++            if (platform == nullptr || !platform->getProfileIntegerCapV1(platform, name, &value) ||
++                value < -256 || value > 256)
++            {
++                return WebGLPlacement();
++            }
++            *amount = static_cast<float>(value) / 4096.0f;
++        }
++        return read;
++    }();
++    return placement;
++}
+ }  // namespace rx
+diff --git a/src/libANGLE/renderer/renderer_utils.h b/src/libANGLE/renderer/renderer_utils.h
+index ecd61f2..63f2ba2 100644
+--- a/src/libANGLE/renderer/renderer_utils.h
++++ b/src/libANGLE/renderer/renderer_utils.h
+@@ -635,6 +635,27 @@ inline GLuint GetMultiviewAdjustedDivisor(int numViews, GLuint divisor)
+     return static_cast<GLuint>(std::min<uint64_t>(adjusted, std::numeric_limits<GLuint>::max()));
+ }
+ 
++// AliasMode: where the vertices of a WebGL context land, a fraction of a pixel from where the
++// shader puts them, as on a GPU or driver that rounds otherwise. In pixels: how far every vertex
++// moves, and what a vertex at an edge of the viewport moves on top of that along the edge's other
++// axis, so the vertices of one shape do not all move alike. The embedder answers the profile caps
++// APOSTATE_WEBGL_MOVE_X/_Y and APOSTATE_WEBGL_LEAN_X/_Y in 1/4096 of a pixel; without them all
++// four are 0 and nothing moves.
++//
++// Direct3D 11, OpenGL and Metal move the vertices, except one at or past a corner of the viewport:
++// a quad or a triangle over the whole viewport is how pages copy textures and compute, and gives
++// one result on every machine. Vulkan moves the viewport.
++struct WebGLPlacement
++{
++    bool any() const { return moveX != 0.0f; }
++
++    float moveX = 0.0f;
++    float moveY = 0.0f;
++    float leanX = 0.0f;
++    float leanY = 0.0f;
++};
++const WebGLPlacement &GetWebGLPlacement();
++
+ }  // namespace rx
+ 
+ // MultiDraw macro patterns
+diff --git a/src/libANGLE/renderer/vulkan/ContextVk.cpp b/src/libANGLE/renderer/vulkan/ContextVk.cpp
+index 0b9a01d..83885eb 100644
+--- a/src/libANGLE/renderer/vulkan/ContextVk.cpp
++++ b/src/libANGLE/renderer/vulkan/ContextVk.cpp
+@@ -43,6 +43,7 @@
+ #include "libANGLE/renderer/vulkan/VertexArrayVk.h"
+ #include "libANGLE/renderer/vulkan/vk_renderer.h"
+ 
++#include <cmath>
+ #include <fstream>
+ #include <iostream>
+ #include <sstream>
+@@ -5306,6 +5307,21 @@ void ContextVk::updateViewport(FramebufferVk *framebufferVk,
+         // height for calculating the final viewport.
+         isRotatedAspectRatioForDrawFBO() ? fbDimensions.width : fbDimensions.height, &mViewport);
+ 
++    // AliasMode: a WebGL context rasterises a fraction of a pixel off the grid, as this profile's
++    // GPU would (GetWebGLPlacement). Kept well inside the smallest viewport bounds range Vulkan
++    // allows, [-8192, 8191].
++    if (mState.isWebGL() && std::fabs(mViewport.width) >= 1.0f &&
++        std::fabs(mViewport.height) >= 1.0f &&
++        std::fabs(mViewport.x) + std::fabs(mViewport.width) < 8000.0f &&
++        std::fabs(mViewport.y) + std::fabs(mViewport.height) < 8000.0f)
++    {
++        const WebGLPlacement &placement = GetWebGLPlacement();
++        mViewport.x += placement.moveX;
++        mViewport.y += placement.moveY;
++        mViewport.width += placement.leanX;
++        mViewport.height += placement.leanY;
++    }
++
+     // Ensure viewport is within Vulkan requirements
+     vk::ClampViewport(&mViewport);
+ 
+diff --git a/src/libANGLE/Context.cpp b/src/libANGLE/Context.cpp
+index dd067d5..7b34744 100644
+--- a/src/libANGLE/Context.cpp
++++ b/src/libANGLE/Context.cpp
+@@ -128,6 +128,15 @@ void ApplyProfileIntegerCaps(Caps *caps)
+             static_cast<GLint>(std::min<int64_t>(caps->maxViewportHeight, height));
+     }
+ 
++    // AliasMode (0187): Context::updateCaps also drops each format's sample
++    // counts above the claim, so validation, the SAMPLES list and MAX_SAMPLES
++    // agree, as on the claimed device.
++    int64_t samples = 0;
++    if (GetProfileIntegerCap("MAX_SAMPLES", &samples))
++    {
++        caps->maxSamples = static_cast<GLint>(std::min<int64_t>(caps->maxSamples, samples));
++    }
++
+     int64_t blockSize = 0;
+     if (GetProfileIntegerCap("MAX_UNIFORM_BLOCK_SIZE", &blockSize))
+     {
+@@ -4862,6 +4871,10 @@ void Context::updateCaps()
+     caps->compressedTextureFormats.clear();
+     textureCaps->clear();
+ 
++    // AliasMode (0187): the MAX_SAMPLES the profile claims, if it claims one.
++    int64_t profileMaxSamples       = 0;
++    const bool profileLimitsSamples = GetProfileIntegerCap("MAX_SAMPLES", &profileMaxSamples);
++
+     for (GLenum sizedInternalFormat : GetAllSizedInternalFormats())
+     {
+         TextureCaps formatCaps = mImplementation->getNativeTextureCaps().get(sizedInternalFormat);
+@@ -4897,6 +4910,22 @@ void Context::updateCaps()
+         }
+         else
+         {
++            // AliasMode (0187): no format supports a count above the claimed
++            // MAX_SAMPLES, so a renderbuffer above it is refused as on the
++            // claimed device.
++            if (profileLimitsSamples)
++            {
++                SupportedSampleSet kept;
++                for (GLint count : formatCaps.sampleCounts.sampleCounts())
++                {
++                    if (count <= profileMaxSamples)
++                    {
++                        kept.insert(static_cast<GLuint>(count));
++                    }
++                }
++                formatCaps.sampleCounts = kept;
++            }
++
+             // We may have limited the max samples for some required renderbuffer formats due to
+             // non-conformant formats. In this case MAX_SAMPLES needs to be lowered accordingly.
+             GLuint formatMaxSamples = formatCaps.sampleCounts.getMaxSamples();
