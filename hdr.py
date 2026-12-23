@@ -6,13 +6,17 @@ p = subprocess.Popen([exe, f"--user-data-dir={d}/p", "--no-first-run", "--no-def
 time.sleep(22)
 if os.name == "nt": subprocess.run(["taskkill", "/T", "/IM", "chrome.exe"], capture_output=True); time.sleep(3); subprocess.run(["taskkill", "/F", "/T", "/IM", "chrome.exe"], capture_output=True)
 else: p.terminate(); time.sleep(3); p.kill()
-t = open(log, encoding="utf-8", errors="replace").read().rstrip().rstrip(",")
-try: j = json.loads(t)
-except Exception:
-    try: j = json.loads(t + "]}")
-    except Exception as e: print("BADLOG", label, len(t), e); sys.exit()
+events, ver = [], None
+for line in open(log, encoding="utf-8", errors="replace"):
+    line = line.strip().rstrip(",")
+    if '"clientInfo"' in line:
+        import re
+        m = re.search(r'"version":"([\d.]+[^"]*)"', line); ver = m and m.group(1)
+    if not line.startswith("{") or '"headers"' not in line: continue
+    try: events.append(json.loads(line))
+    except Exception: pass
 seen = {}; order = None; hosts = {}
-for e in j["events"]:
+for e in events:
     h = (e.get("params") or {}).get("headers")
     if not h: continue
     h = h if isinstance(h, list) else [f"{k}: {v}" for k, v in h.items()]
@@ -21,4 +25,4 @@ for e in j["events"]:
     for y in x:
         if y.lower().startswith("x-browser"): seen[y] = seen.get(y, 0) + 1
     if order is None and any("www.google.com" in y for y in h) and x: order = [y[:150] for y in h if not y.lower().startswith(("cookie", "x-client-data"))]
-print("HDR", label, json.dumps({"version": j.get("constants", {}).get("clientInfo", {}).get("version"), "seen": seen, "order": order}), flush=True)
+print("HDR", label, json.dumps({"version": ver, "seen": seen, "order": order}), flush=True)

@@ -2,29 +2,22 @@ name: Tmp first message
 on: { push: { branches: [tmp/eme] } }
 permissions: { contents: read }
 jobs:
-  win:
+  e:
+    name: ${{ matrix.what }}
     runs-on: windows-2025
     timeout-minutes: 9
+    strategy: { fail-fast: false, matrix: { what: [stock, ours] } }
     steps:
       - uses: actions/checkout@v4
       - shell: pwsh
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          python hdr.py win-image "C:\Program Files\Google\Chrome\Application\chrome.exe"
-          gh release download v159.0.8154.34-aliasmode.1 -R aliasmode/aliasmode-chromium -p "*windows-x64.zip" -D dl
+          if ("${{ matrix.what }}" -eq "stock") {
+            $exe = "C:\Program Files\Google\Chrome\Application\chrome.exe"; python eme2.py stock $exe; python eme.py stock $exe; python hdr.py stock $exe; exit
+          }
+          gh release download gates-candidate-chromium-159-1 -R aliasmode/aliasmode-chromium -p "*windows-x64.zip" -D dl
           7z x (Get-ChildItem dl/*.zip)[0].FullName "-ob" -y | Select-Object -Last 1
-          python tz.py (Get-ChildItem b -Recurse -Filter chrome.exe)[0].FullName
-          curl.exe -sSfL -o c.msi https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi
-          Start-Process msiexec.exe -Wait -ArgumentList "/i c.msi /qn /norestart"
-          python hdr.py win-latest "C:\Program Files\Google\Chrome\Application\chrome.exe"
-  mac:
-    name: ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 9
-    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-15-intel] } }
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          curl -fsSL -o c.dmg https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg
-          mkdir m; hdiutil attach -nobrowse -readonly -mountpoint m c.dmg >/dev/null; mkdir a; cp -R "m/Google Chrome.app" a/
-          python3 hdr.py ${{ matrix.os }} "a/Google Chrome.app/Contents/MacOS/Google Chrome"
+          $exe = (Get-ChildItem b -Recurse -Filter chrome.exe)[0].FullName; $f = "--fingerprint=12345", "--fingerprint-platform=windows"
+          python eme2.py ours $exe @f
+          python hdr.py ours $exe @f
+          python tz.py $exe
