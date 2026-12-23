@@ -1,0 +1,86 @@
+name: Tmp engine tests
+on: { push: { branches: [tmp/r3-tests] } }
+permissions: { contents: read, actions: read }
+env:
+  PYTHON_VERSION: "3.12"
+  CI_WORK_DIR: ${{ github.workspace }}/.ci-work
+  CI_RESULTS_DIR: ${{ github.workspace }}/.ci-work/results
+  BUILD_RUN: "51339664211"
+jobs:
+  pack:
+    runs-on: ubuntu-24.04
+    outputs:
+      browser_version: ${{ steps.versions.outputs.browser_version }}
+      playwright_tag: ${{ steps.versions.outputs.playwright_tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r ci/requirements.txt
+      - id: versions
+        env: { GITHUB_TOKEN: "${{ github.token }}" }
+        run: python3 -m ci.versions --check-upstream
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -euo pipefail
+          gh run download "$BUILD_RUN" -R "$GITHUB_REPOSITORY" -n AliasModeBuilds-linux-x86_64 -D dl
+          mkdir -p pack/bin ox; unzip -q "$(find dl -name '*lin.x86_64.zip' | head -1)" -d pack/bin
+          [ -x pack/bin/aliasmode-bin ] || { d=$(dirname "$(find pack/bin -name aliasmode-bin | head -1)"); mv "$d" pack/b2; rm -rf pack/bin; mv pack/b2 pack/bin; }
+          # this commit's driver over the built one
+          (cd ox && unzip -q ../pack/bin/omni.ja || true)
+          test -f ox/modules/juggler/NetworkObserver.js
+          (cd browser/additions/juggler && find . -name '*.js' -o -name '*.mjs' -o -name '*.jsm') | while read -r f; do
+            for d in modules/juggler chrome/juggler/content; do [ -f "ox/$d/$f" ] && cp "browser/additions/juggler/$f" "ox/$d/$f"; done; done || true
+          cmp browser/additions/juggler/NetworkObserver.js ox/modules/juggler/NetworkObserver.js
+          rm pack/bin/omni.ja; (cd ox && zip -qr0XD ../pack/bin/omni.ja .)
+          python3 browser/scripts/fetch-ubo.py stage pack/bin || true
+          ls pack/bin | head -60
+          tar -C pack -chf - bin | zstd -3 -T0 -o camoufox-dist.tar.zst; ls -lh camoufox-dist.tar.zst
+      - uses: actions/upload-artifact@v4
+        with: { name: camoufox-dist, path: camoufox-dist.tar.zst, retention-days: 3 }
+  playwright:
+    name: Playwright ${{ matrix.shard }}
+    needs: pack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy: { fail-fast: false, matrix: { shard: ["1/6", "2/6", "3/6", "4/6", "5/6", "6/6"] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-browser
+      - env: { GITHUB_TOKEN: "${{ github.token }}" }
+        run: |
+          xvfb-run -a python3 -m ci.run_playwright --shard "${{ matrix.shard }}" --binary "$CAMOUFOX_BINARY" \
+            --browser-version "${{ needs.pack.outputs.browser_version }}" --playwright-tag "${{ needs.pack.outputs.playwright_tag }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "results-playwright-${{ strategy.job-index }}", path: .ci-work/, include-hidden-files: true, if-no-files-found: warn }
+  guards:
+    name: Guards ${{ matrix.leg }}
+    needs: pack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy: { fail-fast: false, matrix: { leg: [spoofing, automation, parity, skiplist] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-browser
+      - run: pip install -e python
+      - uses: ./.github/actions/fpgen-model
+      - if: matrix.leg == 'spoofing'
+        env: { GH_TOKEN: "${{ github.token }}", PACK_RELEASE: aliasmode-runtime-156.0.1-beta.36-r4 }
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          mkdir -p .ci-work/font-packs; cd .ci-work/font-packs
+          gh release download "$PACK_RELEASE" -R "$GITHUB_REPOSITORY" -p aliasmode-fonts-windows-1.zip
+          unzip -q aliasmode-fonts-windows-1.zip -d windows; rm aliasmode-fonts-windows-1.zip; echo "ALIASMODE_FONT_PACKS=$PWD" >> "$GITHUB_ENV"
+      - if: matrix.leg == 'parity'
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends xdotool x11-xkb-utils libegl1 libgles2 libgl1-mesa-dri
+      - if: matrix.leg != 'skiplist'
+        run: xvfb-run -a python3 -m ci.run_patch_guards --group "${{ matrix.leg }}" --binary "$CAMOUFOX_BINARY"
+      - if: matrix.leg == 'skiplist'
+        env: { GITHUB_TOKEN: "${{ github.token }}" }
+        run: |
+          xvfb-run -a python3 -m ci.run_skiplist_audit --binary "$CAMOUFOX_BINARY" \
+            --browser-version "${{ needs.pack.outputs.browser_version }}" --playwright-tag "${{ needs.pack.outputs.playwright_tag }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "results-guards-${{ matrix.leg }}", path: .ci-work/, include-hidden-files: true, if-no-files-found: warn }
