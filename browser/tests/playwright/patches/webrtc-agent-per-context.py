@@ -56,7 +56,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from helpers import own_address, resolve_binary  # noqa: E402
 
 SPOOFED_IP = "203.0.113.9"
-STUN = "stun:198.51.100.1:3478"
+STUN = "stun:9.9.9.9:3478"
 TURN_TCP = "turn:198.51.100.2:3478?transport=tcp"
 PAGE = b"<!doctype html><title>proxied</title><body>"
 # What the AliasMode app sets behind a proxy (firefox-worker.mjs).

@@ -59,7 +59,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from helpers import STUN_COOKIE, resolve_binary  # noqa: E402
 
 SPOOFED_IP = "203.0.113.9"
-SERVER = "198.51.100.2:3478"
+SERVER = "9.9.9.9:3478"
 RELAY_IP = "198.51.100.3"
 USER, PASSWORD, REALM = "guard", "guard", "guard.test"
 PAGE = b"<!doctype html><title>proxied</title><body>"

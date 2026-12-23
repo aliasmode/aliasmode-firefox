@@ -13,10 +13,9 @@ network: no exception there either.)
 
 The guard runs its own SOCKS5 proxies and the internet behind them. Each relay
 appears on that internet under a TEST-NET address of its own, and the page's
-STUN server lives there at 198.51.100.1, also named stun.relay.test. Nothing on
-this machine answers at a TEST-NET address, so a request that went around a
-proxy reaches no server at all: every request the server sees came through a
-relay. Each context has its own proxy; the page is served by the proxy itself.
+STUN server lives there at 9.9.9.9, also named stun.relay.test. No machine
+answers STUN at these addresses, so a request that went around a proxy reaches
+no server at all: every request the server sees came through a relay. Each context has its own proxy; the page is served by the proxy itself.
 
 What PASS means:
     * behind a SOCKS5 proxy, the STUN server gets Binding requests, every one
@@ -63,7 +62,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from helpers import own_address, resolve_binary, stun_binding_response  # noqa: E402
 
 SPOOFED_IP = "203.0.113.9"
-STUN_ADDR = ("198.51.100.1", 3478)
+STUN_ADDR = ("9.9.9.9", 3478)
 STUN_NAME = "stun.relay.test"
 # With its 10-byte relay header, this fills the relay read of 262 + 9216 bytes.
 OVERSIZED = 9468

@@ -357,7 +357,7 @@ rules:
       candidates, a srflx with the identity's address one round trip after
       the request for a STUN server that could answer, nICEr's errors and
       timings for one that could not (loopback, a special-use name, a private
-      address), and checks that fail. Nothing is sent. The choice follows the
+      or reserved address), and checks that fail. Nothing is sent. The choice follows the
       context's proxy only, so every peer connection of a context shows the
       same network; with a TURN server the real agent also gathers and checks
       through the proxy, for the relay a call needs, and the agent behind the

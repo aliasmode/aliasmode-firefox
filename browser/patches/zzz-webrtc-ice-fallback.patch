@@ -174,7 +174,7 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
      return candidate;
    }
  
-@@ -3838,6 +3869,697 @@ void PeerConnectionImpl::MaybeFabricateHostCandidates() {
+@@ -3838,6 +3869,711 @@ void PeerConnectionImpl::MaybeFabricateHostCandidates() {
                                ObString(ufrag.c_str()), rv);
  }
  
@@ -217,6 +217,20 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
 +
 +uint32_t FakeIceJitter(uint32_t aMax) {
 +  return static_cast<uint32_t>(mozilla::RandomUint64OrDie() % (aMax + 1));
++}
++
++// The special-purpose IPv4 blocks, besides the private ones NetAddr knows, that
++// no server on the internet has (IANA): protocol assignments, documentation,
++// benchmarks, multicast and reserved.
++bool FakeIceUnroutable(const net::NetAddr& aAddr) {
++  if (aAddr.raw.family != AF_INET) {
++    return false;
++  }
++  const auto* b = reinterpret_cast<const uint8_t*>(&aAddr.inet.ip);
++  return (b[0] == 192 && b[1] == 0 && (b[2] == 0 || b[2] == 2)) ||
++         (b[0] == 198 && (b[1] == 18 || b[1] == 19)) ||
++         (b[0] == 198 && b[1] == 51 && b[2] == 100) ||
++         (b[0] == 203 && b[1] == 0 && b[2] == 113) || b[0] >= 224;
 +}
 +
 +// Runs aStep on the main thread at aDeadline. A timer may fire up to an eighth
@@ -314,7 +328,7 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
 +          // A closed port on this machine answers with ICMP at once.
 +          fake.mOutcome = FakeServerOutcome::FailsAtOnce;
 +        } else if (addr.IsIPAddrAny() || addr.IsIPAddrLocal() ||
-+                   addr.IsIPAddrShared()) {
++                   addr.IsIPAddrShared() || FakeIceUnroutable(addr)) {
 +          fake.mOutcome = FakeServerOutcome::TimesOut;
 +          fake.mReplyMs = kFakeIceStunTimeoutMs + FakeIceJitter(15);
 +        } else {
@@ -872,7 +886,7 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
  // Implements the steps to "change the selected candidate pair and state".
  // https://w3c.github.io/webrtc-pc/#dfn-change-the-selected-candidate-pair-and-state
  void PeerConnectionImpl::IceConnectionStateChange(
-@@ -3854,6 +4576,12 @@ void PeerConnectionImpl::IceConnectionStateChange(
+@@ -3854,6 +4590,12 @@ void PeerConnectionImpl::IceConnectionStateChange(
      return;
    }
  
@@ -885,7 +899,7 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
    CSFLogDebug(LOGTAG, "IceConnectionStateChange: %s %d (%p)",
                aTransportId.c_str(), static_cast<int>(domState), this);
  
-@@ -4094,6 +4822,16 @@ void PeerConnectionImpl::OnCandidateFound(const std::string& aTransportId,
+@@ -4094,6 +4836,16 @@ void PeerConnectionImpl::OnCandidateFound(const std::string& aTransportId,
    MOZ_ASSERT(NS_IsMainThread(), "Wrong thread");
    RefPtr<PeerConnectionImpl> kungFuDeathGrip(this);
  
@@ -902,7 +916,7 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
    if (mStunAddrsRequest && !aCandidateInfo.mMDNSAddress.empty()) {
      MOZ_ASSERT(!aCandidateInfo.mActualAddress.empty());
  
-@@ -4140,6 +4878,16 @@ void PeerConnectionImpl::OnCandidateError(
+@@ -4140,6 +4892,16 @@ void PeerConnectionImpl::OnCandidateError(
      return;
    }
  
@@ -919,7 +933,7 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
    STAMP_TIMECARD(mTimeCard, "Sending icecandidateerror event");
    uint16_t errorCode = aErrorInfo.mErrorCode ? aErrorInfo.mErrorCode : 701;
    JSErrorResult rv;
-@@ -4159,6 +4907,17 @@ void PeerConnectionImpl::IceGatheringStateChange(
+@@ -4159,6 +4921,17 @@ void PeerConnectionImpl::IceGatheringStateChange(
      return;
    }
  
@@ -937,7 +951,7 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
    CSFLogDebug(LOGTAG, "IceGatheringStateChange: %s %d (%p)",
                aTransportId.c_str(), static_cast<int>(state), this);
  
-@@ -4546,7 +5305,38 @@ RefPtr<dom::RTCStatsReportPromise> PeerConnectionImpl::GetStats(
+@@ -4546,7 +5319,38 @@ RefPtr<dom::RTCStatsReportPromise> PeerConnectionImpl::GetStats(
        std::move(codecStats), std::move(transceiverStatsPromises)));
  
    for (const auto& transportId : transportIds) {
@@ -977,7 +991,7 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
    }
  
    if (mDataConnection) {
-@@ -4992,6 +5782,13 @@ nsresult PeerConnectionImpl::UpdateTransports(const JsepSession& aSession,
+@@ -4992,6 +5796,13 @@ nsresult PeerConnectionImpl::UpdateTransports(const JsepSession& aSession,
    // (see https://www.rfc-editor.org/info/rfc9429/#section-4.1.10-3)
    if (!aProvisional) {
      mTransportHandler->RemoveTransportsExcept(finalTransports);
@@ -991,7 +1005,7 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
    }
  
    for (const auto& transceiverImpl : mTransceivers) {
-@@ -5112,6 +5909,11 @@ void PeerConnectionImpl::StartIceChecks(const JsepSession& aSession) {
+@@ -5112,6 +5923,11 @@ void PeerConnectionImpl::StartIceChecks(const JsepSession& aSession) {
      }
    }
  
@@ -1003,7 +1017,7 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
    nsCOMPtr<nsIRunnable> runnable(
        WrapRunnable(mTransportHandler, &MediaTransportHandler::StartIceChecks,
                     aSession.IsIceControlling(), attributes));
-@@ -5164,6 +5966,10 @@ void PeerConnectionImpl::AddIceCandidate(const std::string& aCandidate,
+@@ -5164,6 +5980,10 @@ void PeerConnectionImpl::AddIceCandidate(const std::string& aCandidate,
    MOZ_ASSERT(NS_IsMainThread());
    MOZ_ASSERT(!aTransportId.empty());
  
@@ -1014,7 +1028,7 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
    bool obfuscate_host_addresses = Preferences::GetBool(
        "media.peerconnection.ice.obfuscate_host_addresses", false);
  
-@@ -5351,6 +6157,54 @@ void PeerConnectionImpl::EnsureIceGathering(bool aDefaultRouteOnly,
+@@ -5351,6 +6171,54 @@ void PeerConnectionImpl::EnsureIceGathering(bool aDefaultRouteOnly,
      return;
    }
  

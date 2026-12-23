@@ -9,14 +9,16 @@ host only through the proxy's UDP relay, so nothing goes around the proxy, and
 a page's two peer connections still connect over this host's own address.
 
 The page is served by a one-file HTTP proxy, so the browser loads it through a
-proxy. The STUN server is a TEST-NET address that never answers.
+proxy. No packet reaches the STUN server: the proxy relays no UDP.
 
 What PASS means, in AliasMode (ci/tribal-rules.yml: no-made-up-srflx; an HTTP
 proxy relays no UDP, so the page sees the ICE agent behind the proxy):
     * the page sees mDNS host candidates;
-    * against the TEST-NET STUN server, gathering ends with one srflx, the
-      identity's address, as a STUN server on the internet maps it, in the
-      page and in the about:blank, srcdoc and blob: frames it creates;
+    * against a STUN server on the internet, gathering ends with one srflx, the
+      identity's address as that server maps it, in the page and in the
+      about:blank, srcdoc and blob: frames it creates;
+    * against one at an address no server can have (TEST-NET), gathering ends
+      without a srflx after nICEr's 11.1 s, as in stock;
     * without a server, an audio section's SDP names the default RTCP address,
       and with relay only the gathering is complete at once, both as in stock.
 Two peer connections in the page do not connect behind such a proxy, where
@@ -33,7 +35,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from helpers import resolve_binary  # noqa: E402
 
 SPOOFED_IP = "203.0.113.9"
-INTERNET_STUN = "stun:198.51.100.1:3478"
+INTERNET_STUN = "stun:9.9.9.9:3478"
+NO_STUN = "stun:192.0.2.1:3478"
 
 PAGE = b"<!doctype html><title>proxied</title><body>"
 FRAMES = ("top", "about:blank", "srcdoc", "blob")
@@ -138,6 +141,7 @@ async def main() -> int:
         loopback = await page.evaluate(LOOPBACK)
         no_server = await page.evaluate(NO_SERVER)
         gathers = {where: await page.evaluate(GATHER, [INTERNET_STUN, where]) for where in FRAMES}
+        dead = await page.evaluate(GATHER, [NO_STUN, "top"])
     proxy.close()
 
     # AliasMode: an HTTP proxy relays no UDP, so the page sees the ICE agent
@@ -154,6 +158,8 @@ async def main() -> int:
          no_server["hosts"] == [True, "complete", "a=rtcp:9 IN IP4 0.0.0.0"], no_server["hosts"]),
         ("relay only without a TURN server: gathering is complete",
          no_server["relay"] == [True, "complete", None], no_server["relay"]),
+        ("a STUN server at an address no server can have gives no srflx, after nICEr's timeout",
+         dead["srflx"] == [] and dead["elapsed"] is not None and 10000 < dead["elapsed"] < 14000, dead),
     ]
     for where, gather in gathers.items():
         checks += [
