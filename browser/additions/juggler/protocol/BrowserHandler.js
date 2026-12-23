@@ -75,22 +75,28 @@ export class BrowserHandler {
     this._createdBrowserContextIds.delete(browserContextId);
   }
 
-  // AliasMode: Firefox's own switch for a window that must stay active while it
-  // is covered or minimized (picture-in-picture uses it). Off is stock.
+  // AliasMode: Firefox's own switches for a window that must stay active while it
+  // is covered or minimized (picture-in-picture uses it), and for focus inside
+  // Firefox only: the page gets its focus events, and the keyboard stays in the
+  // window where the user types. Off is stock.
   async ['Browser.setKeepActive']({enabled}) {
     if (!this._enabled)
       throw new Error('Browser domain is not enabled');
+    this._setKeepActive(enabled);
+  }
+
+  _setKeepActive(enabled) {
     this._keepActive = enabled;
     for (const win of Services.wm.getEnumerator('navigator:browser'))
       win.browsingContext.forceAppWindowActive = enabled;
+    // The default value is not written to the profile.
+    Services.prefs.getDefaultBranch('').setBoolPref('focusmanager.testmode', enabled);
   }
 
   dispose() {
     helper.removeListeners(this._eventListeners);
-    if (this._keepActive) {
-      for (const win of Services.wm.getEnumerator('navigator:browser'))
-        win.browsingContext.forceAppWindowActive = false;
-    }
+    if (this._keepActive)
+      this._setKeepActive(false);
     for (const [target, session] of this._attachedSessions)
       this._dispatcher.destroySession(session);
     this._attachedSessions.clear();

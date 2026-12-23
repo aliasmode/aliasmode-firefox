@@ -15,3 +15,16 @@ diff --git a/dom/base/nsFocusManager.cpp b/dom/base/nsFocusManager.cpp
  
    // Exit fullscreen if a website focuses another window
    if (StaticPrefs::full_screen_api_exit_on_windowRaise() &&
+@@ -3276,9 +3281,9 @@
+     }
+   }
+ 
+-  // In Playwright, we still want to execte the embedder functions
+-  // to actually show / focus windows.
+-  if (false && sTestMode) {
++  // AliasMode: as in stock Firefox. This mode is on only while a window follows
++  // another profile (Browser.setKeepActive): the keyboard stays with the user.
++  if (sTestMode) {
+     // In test mode, emulate raising the window. WindowRaised takes
+     // care of lowering the present active window. This happens in
+     // a separate runnable to avoid touching multiple windows in
