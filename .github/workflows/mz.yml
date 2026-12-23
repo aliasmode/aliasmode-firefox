@@ -1,0 +1,30 @@
+name: Tmp Mac zoom
+on: { push: { branches: [tmp/mac-zoom] } }
+permissions: { contents: read, actions: read }
+jobs:
+  zoom:
+    strategy: { fail-fast: false, matrix: { include: [{ os: macos-15, arch: arm64 }, { os: macos-15-intel, arch: x86_64 }] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: "zoomtest\nbrowser/additions/browser/modules" }
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -euo pipefail
+          read -r run overlay < zoomtest/build.txt
+          gh run download "$run" -R "$GITHUB_REPOSITORY" -n "AliasModeBuilds-macos-${{ matrix.arch }}" -D dl
+          mkdir ours; ditto -x -k "$(ls dl/*.zip | head -1)" ours
+          exe="$PWD/ours/AliasMode.app/Contents/MacOS/aliasmode"; test -x "$exe"
+          if [ "$overlay" = overlay ]; then
+            j="$(find ours/AliasMode.app -path '*browser/omni.ja' | head -1)"; mkdir bx; (cd bx && unzip -q "../$j" || true)
+            cp browser/additions/browser/modules/CamoufoxWindow.sys.mjs bx/modules/CamoufoxWindow.sys.mjs
+            mv "$j" old-omni.ja; (cd bx && zip -qr0XD "../$j" .)
+          fi
+          curl -fsSL -o ff.dmg "https://ftp.mozilla.org/pub/firefox/releases/159.0.1/mac/en-US/Firefox%20159.0.1.dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$PWD/mnt" ff.dmg >/dev/null
+          mkdir stock; cp -R mnt/Firefox.app stock/; hdiutil detach mnt >/dev/null || true
+          node zoomtest/zoom.mjs "$PWD/stock/Firefox.app/Contents/MacOS/firefox" "$exe" "$PWD/out"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "zoom-${{ matrix.arch }}", path: out, if-no-files-found: warn }
