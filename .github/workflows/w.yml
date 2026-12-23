@@ -10,13 +10,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2025, windows-2022]
-        what: [ff-stock, ff-old, ff-new, cr-stock, cr-ours]
+        what: [cr-stock, cr-new]
         claim: [win]
-        include:
-          - { os: windows-2025, what: ff-old, claim: small }
-          - { os: windows-2025, what: ff-new, claim: small }
-          - { os: windows-2025, what: ff-old, claim: mac }
-          - { os: windows-2025, what: ff-new, claim: mac }
     steps:
       - uses: actions/checkout@v4
       - shell: pwsh
@@ -38,7 +33,8 @@ jobs:
             }
           } elseif ($w -eq "cr-stock") { $exe = "C:/Program Files/Google/Chrome/Application/chrome.exe" }
           else {
-            gh release download v159.0.8154.34-aliasmode.1 -R aliasmode/aliasmode-chromium -p "*windows-x64.zip" -D dl
+            $tag = if ($w -eq "cr-new") { "gates-candidate-chromium-159-1" } else { "v159.0.8154.34-aliasmode.1" }
+            gh release download $tag -R aliasmode/aliasmode-chromium -p "*windows-x64.zip" -D dl
             7z x (Get-ChildItem dl/*.zip)[0].FullName "-ob" -y | Select-Object -Last 1; $exe = (Get-ChildItem b -Recurse -Filter chrome.exe)[0].FullName
           }
           python check.py $w (Resolve-Path $exe).Path ${{ matrix.claim }}

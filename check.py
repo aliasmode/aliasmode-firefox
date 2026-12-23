@@ -63,7 +63,7 @@ def start(profile):
     env = dict(os.environ)
     if what.startswith("cr"):
         a = [exe, f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check", "--window-size=1500,900", "--window-position=40,30"]
-        if what == "cr-ours": a += ["--fingerprint=12345", "--fingerprint-platform=windows", "--fingerprint-screen-width=1920", "--fingerprint-screen-height=1080"]
+        if what != "cr-stock": a += ["--fingerprint=12345", "--fingerprint-platform=windows", "--fingerprint-screen-width=1920", "--fingerprint-screen-height=1080"]
         return subprocess.Popen(a + [url], env=env)
     open(os.path.join(profile, "user.js"), "w").write("".join(f'user_pref("{k}", {json.dumps(v)});\n' for k, v in {
         "browser.aboutwelcome.enabled": False, "browser.preonboarding.enabled": False, "datareporting.policy.dataSubmissionEnabled": False,
