@@ -25,6 +25,10 @@ an invariant stock Firefox 152 holds:
   timezone-relaunch   a persistent profile relaunched with another timezone
                       reports the new one, in the page and in a worker
   web-serial          navigator.serial exists on a secure page, as in stock
+  autocomplete        input.autocomplete gives back "email" and "cc-number", which
+                      a browser without autofill does not
+  gzip-os             CompressionStream('gzip') names the identity's OS in its
+                      header, not the build's
 
     python browser/tests/playwright/patches/stock-parity-probes.py
 """
@@ -141,6 +145,11 @@ PROBES = """async (port) => {
     setTimeout(() => r('timeout'), 30000);
   });
 
+  const field = document.createElement('input');
+  out.autocomplete = ['email', 'cc-number', 'off'].map(v => (field.autocomplete = v, field.autocomplete));
+  const gzip = new Blob(['x']).stream().pipeThrough(new CompressionStream('gzip'));
+  out.gzipOs = new Uint8Array(await new Response(gzip).arrayBuffer())[9];
+
   // The result of every read is accumulated into `sink`, and `sink` is returned.
   // Without that the JIT elides the whole loop for a side-effect-free getter --
   // which it did for navigator.userAgent on a CI runner, timing the BASELINE at
@@ -219,6 +228,22 @@ def probe_wheel(binary, port, prefs=None):
         return json.loads(page.evaluate("() => document.body.dataset.wheel || '[]'"))
 
 
+def gzip_as_windows(binary, port):
+    """The OS byte of a gzip header under a Windows identity."""
+    from camoufox.sync_api import Camoufox
+
+    with Camoufox(headless=True, executable_path=str(binary), os="windows", i_know_what_im_doing=True) as b:
+        page = b.new_page()
+        page.goto(f"http://localhost:{port}/")
+        # In the page's own script: a driver's world may not read a typed array.
+        page.add_script_tag(content="""(async () => {
+          const gzip = new Blob(['x']).stream().pipeThrough(new CompressionStream('gzip'));
+          document.body.dataset.gzip = new Uint8Array(await new Response(gzip).arrayBuffer())[9];
+        })()""")
+        page.wait_for_function("() => document.body.dataset.gzip")
+        return int(page.evaluate("() => document.body.dataset.gzip"))
+
+
 def relaunch_timezones(binary, port):
     from camoufox.sync_api import Camoufox
 
@@ -248,6 +273,7 @@ def main() -> int:
     try:
         out = run_probes(binary, port)
         out["wheelScaled"] = probe_wheel(binary, port, prefs={"layout.css.devPixelsPerPx": "2"})
+        out["gzipOsWindows"] = gzip_as_windows(binary, port)
         relaunch = relaunch_timezones(binary, port)
     finally:
         server.shutdown()
@@ -302,6 +328,11 @@ def main() -> int:
         failures.append(f"timezone-cost: getHours {out['costLocalDate']:.0f} ms vs getUTCHours {out['costUTCDate']:.0f} ms")
     if relaunch != [["Asia/Tokyo"] * 2, ["America/Chicago"] * 2]:
         failures.append(f"timezone-relaunch: persistent profile reported {relaunch}")
+    if out["autocomplete"] != ["email", "cc-number", "off"]:
+        failures.append(f"autocomplete: email, cc-number and off read back as {out['autocomplete']}")
+    # zlib's OS_CODE: 3 on Linux, 10 on Windows (19 on macOS).
+    if (out["gzipOs"], out["gzipOsWindows"]) != (3, 10):
+        failures.append(f"gzip-os: {out['gzipOs']} as Linux and {out['gzipOsWindows']} as Windows, not 3 and 10")
     if not out["secureContext"]:
         failures.append("web-serial: the probe page is not a secure context -- check is vacuous")
     elif not out["serial"]:

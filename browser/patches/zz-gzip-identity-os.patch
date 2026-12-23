@@ -1,0 +1,59 @@
+diff --git a/dom/compression/FormatZlib.cpp b/dom/compression/FormatZlib.cpp
+--- a/dom/compression/FormatZlib.cpp
++++ b/dom/compression/FormatZlib.cpp
+@@ -5,6 +5,7 @@
+ #include "FormatZlib.h"
+ 
+ #include "BaseAlgorithms.h"
++#include "MaskConfig.hpp"
+ #include "mozilla/dom/CompressionStreamBinding.h"
+ #include "mozilla/dom/TransformStreamDefaultController.h"
+ 
+@@ -85,6 +86,25 @@
+     return NS_ERROR_OUT_OF_MEMORY;
+   }
+   MOZ_ASSERT(err == Z_OK);
++
++  // AliasMode: a gzip header names the system it was made on. zlib takes it
++  // from the build (OS_CODE in zutil.h), here it is the identity's.
++  if (format == CompressionFormat::Gzip) {
++    switch (MaskConfig::GetSpoofedOS()) {
++      case MaskConfig::SpoofedOS::Windows:
++        mGzipHeader.os = 10;
++        break;
++      case MaskConfig::SpoofedOS::MacOS:
++        mGzipHeader.os = 19;
++        break;
++      case MaskConfig::SpoofedOS::Linux:
++        mGzipHeader.os = 3;
++        break;
++      default:
++        return NS_OK;
++    }
++    deflateSetHeader(&mZStream, &mGzipHeader);
++  }
+   return NS_OK;
+ }
+ 
+diff --git a/dom/compression/FormatZlib.h b/dom/compression/FormatZlib.h
+--- a/dom/compression/FormatZlib.h
++++ b/dom/compression/FormatZlib.h
+@@ -41,6 +41,8 @@
+ 
+   ~ZLibCompressionStreamAlgorithms() override;
+ 
++  // Read by zlib when it writes the header, with the first output.
++  gz_header mGzipHeader = {};
+   z_stream mZStream = {};
+ };
+ 
+diff --git a/dom/compression/moz.build b/dom/compression/moz.build
+--- a/dom/compression/moz.build
++++ b/dom/compression/moz.build
+@@ -20,3 +20,6 @@
+ ]
+ 
+ FINAL_LIBRARY = "xul"
++
++# MaskConfig.hpp
++LOCAL_INCLUDES += ["/camoucfg"]
