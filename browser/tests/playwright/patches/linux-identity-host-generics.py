@@ -18,7 +18,9 @@ those too, so all three drew in the default font, where stock draws the alias's
 
 The reference is the same binary with the same identity and no font list, which
 resolves fonts as stock Firefox does on this host. The launch under test adds a
-list that names Twemoji Mozilla and no family of the host. The generics, their
+list that names the two families Firefox looks for emoji in (a pref names them:
+the host's Noto Color Emoji, then its own Twemoji Mozilla) and no other family of
+the host. The generics, their
 names in quotes, a family that does not exist and the emoji must measure and
 draw the same in both, and a family of the host that a page names must stay
 hidden.
@@ -40,7 +42,7 @@ ORIGIN = "https://camoufox.test/"
 # Monospaced families of the common Linux distributions. The host must have one:
 # it is how the guard sees that a named host family stays hidden.
 HOST_FAMILIES = ["DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono", "Ubuntu Mono", "Noto Mono", "FreeMono"]
-FONT_LIST = ["Twemoji Mozilla", "Font The Host Does Not Have"]
+FONT_LIST = ["Noto Color Emoji", "Twemoji Mozilla", "Font The Host Does Not Have"]
 PAGE = r"""<!doctype html><meta charset=utf-8><body><script>
 const hostFamilies = %HOST_FAMILIES%;
 const text = 'mmmmmmmmmmlli1WQ@#';

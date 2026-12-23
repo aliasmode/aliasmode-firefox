@@ -42,7 +42,8 @@ async def main() -> int:
                 await page.goto(url, timeout=TIMEOUT_MS)
                 href = await asyncio.wait_for(page.evaluate("document.documentURI"), TIMEOUT_MS / 1000)
                 print(f"{url}: loaded, document is {href!r}")
-                if page.url != url or href != url:
+                # about:debugging adds the route it shows ("#/setup") as it loads.
+                if page.url.split("#")[0] != url or href.split("#")[0] != url:
                     passed = False
                     print(f"  FAIL: expected {url!r}, page.url is {page.url!r}")
                 await page.goto(WEB_URL, timeout=TIMEOUT_MS)

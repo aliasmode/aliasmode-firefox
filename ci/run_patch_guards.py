@@ -143,6 +143,7 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
         "juggler-initial-blank-context",
         "juggler-input-gate",
         "linux-identity-host-generics",
+        "linux-identity-system-font",
         "nimbus-without-normandy",
         "no-background-traffic",
         "playwright-window-size",
