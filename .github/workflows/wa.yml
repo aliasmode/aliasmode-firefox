@@ -1,0 +1,28 @@
+name: win apis
+on:
+  push:
+    branches: [tmp/win-apis]
+permissions: { contents: read }
+jobs:
+  apis:
+    strategy: { fail-fast: false, matrix: { os: [windows-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - shell: bash
+        run: |
+          python -m pip -q install playwright==
+          mkdir out; mkdir -p "$RUNNER_TEMP/a"; cd "$RUNNER_TEMP/a"
+          gh release download gates-candidate-chromium-159-1 -R aliasmode/aliasmode-chromium -p '*.zip'; 7z x -y *.zip | tail -1
+          cd "$GITHUB_WORKSPACE"; OURS=$(find "$RUNNER_TEMP/a" -name chrome.exe | head -1); STOCK="/c/Program Files/Google/Chrome/Application/chrome.exe"
+          ls "/c/Program Files/Google/Chrome/Application"; F=--disable-features=AllowSwiftShaderFallback; P="--fingerprint=11 --fingerprint-platform=windows --fingerprint-gpu-host"
+          python apitest/apis.py "$STOCK" out/stock.json $F; python apitest/apis.py "$OURS" out/ours.json $P $F; python apitest/apis.py "$STOCK" out/stock2.json $F
+          python apitest/cmp.py out/stock.json out/stock2.json 200 || true; echo =====; python apitest/cmp.py out/stock.json out/ours.json 400 || true
+          python apitest/gchrome.py "$STOCK" $F || true; python apitest/gchrome.py "$OURS" $P $F || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: out, path: out }
