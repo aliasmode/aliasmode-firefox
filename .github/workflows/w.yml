@@ -29,7 +29,13 @@ jobs:
           } elseif ($w -like "ff-*") {
             gh run download 51247088392 -R aliasmode/aliasmode-firefox -n AliasModeBuilds-windows-x86_64 -D dl
             7z x (Get-ChildItem dl/*.zip)[0].FullName "-ob" -y | Select-Object -Last 1; $exe = "b/aliasmode.exe"
-            if ($w -eq "ff-new") { python patch.py b/browser/omni.ja CamoufoxWindow.sys.mjs new.ja; if ($LASTEXITCODE) { exit 1 }; Move-Item new.ja b/browser/omni.ja -Force }
+            if ($w -eq "ff-new") {
+              7z x b/browser/omni.ja "-oox" -y | Select-Object -Last 1
+              if (!(Test-Path ox/modules/CamoufoxWindow.sys.mjs)) { throw "no window module" }
+              Copy-Item CamoufoxWindow.sys.mjs ox/modules/ -Force
+              Push-Location ox; 7z a -tzip -mx0 ../new-omni.zip * -r | Select-Object -Last 1; Pop-Location
+              Move-Item new-omni.zip b/browser/omni.ja -Force
+            }
           } elseif ($w -eq "cr-stock") { $exe = "C:/Program Files/Google/Chrome/Application/chrome.exe" }
           else {
             gh release download v159.0.8154.34-aliasmode.1 -R aliasmode/aliasmode-chromium -p "*windows-x64.zip" -D dl
