@@ -29,13 +29,12 @@ prove nothing about the routes.
 import asyncio
 import json
 import sys
-from importlib.resources import files
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from helpers import resolve_binary  # noqa: E402
 
-CAMOUFOX = files("camoucore.camoufox")
+CAMOUFOX = Path(__file__).resolve().parents[4] / "python/src/camoufox"
 
 # Families a generic (monospace/serif) can resolve to on a stock host. They
 # stay in the context's list so the baselines measure what they measured
