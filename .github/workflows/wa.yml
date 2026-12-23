@@ -15,7 +15,7 @@ jobs:
         with: { python-version: "3.11" }
       - shell: bash
         run: |
-          python -m pip -q install playwright==
+          python -m pip -q install playwright==1.66.1
           mkdir out; mkdir -p "$RUNNER_TEMP/a"; cd "$RUNNER_TEMP/a"
           gh release download gates-candidate-chromium-159-1 -R aliasmode/aliasmode-chromium -p '*.zip'; 7z x -y *.zip | tail -1
           cd "$GITHUB_WORKSPACE"; OURS=$(find "$RUNNER_TEMP/a" -name chrome.exe | head -1); STOCK="/c/Program Files/Google/Chrome/Application/chrome.exe"
