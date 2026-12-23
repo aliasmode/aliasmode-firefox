@@ -8,9 +8,9 @@ compression dictionaries for every release profile: a server that sends
 Use-As-Dictionary gets Available-Dictionary and dcb/dcz back from stock, and a
 page reads <link>.relList.supports("compression-dictionary") as true (false
 without it; HTMLLinkElement.cpp keys the supported rel set on
-network.http.dictionaries.enable). fetch-streaming-upload-rollout turns on
-streaming request bodies for every release 159 profile: Request.prototype has
-body and duplex (24 own properties, 22 without it), in windows and workers.
+network.http.dictionaries.enable). fetch-streaming-upload-rollout was withdrawn
+in December 2026, so streaming request bodies are off again and Request.prototype
+has neither body nor duplex (22 own properties, 24 with them).
 camoufox.cfg now sets the rollouts' prefs as defaults.
 
 The guard also has a dictionary used, over HTTPS: the request for a resource a
@@ -81,16 +81,14 @@ def dictionary_server(tmp: Path):
     return f"https://localhost:{server.server_address[1]}/", targets
 
 
-# What a page sees of fetch-streaming-upload-rollout, in a window and a worker.
+# What a page sees of streaming request bodies, in a window and a worker.
 STREAMING_UPLOAD = """async () => {
   const names = () => ['body', 'duplex'].filter(n => n in Request.prototype);
   const worker = await new Promise(resolve => {
     const w = new Worker(URL.createObjectURL(new Blob([`postMessage((${names})())`])));
     w.onmessage = e => resolve(e.data);
   });
-  let needsDuplex = false;
-  try { new Request('/', { method: 'POST', body: new ReadableStream() }); } catch (e) { needsDuplex = e.name === 'TypeError'; }
-  return { window: names(), worker, needsDuplex };
+  return { window: names(), worker };
 }"""
 
 
@@ -122,9 +120,9 @@ def main() -> int:
             failures.append(f"{name}: compression dictionaries are off; every stock 158 release profile has "
                             "them on (compression-dictionaries-rollout-153-release)")
         print(f"  {name}: streaming upload {upload}")
-        if upload != {"window": ["body", "duplex"], "worker": ["body", "duplex"], "needsDuplex": True}:
-            failures.append(f"{name}: streaming request bodies are off; every stock 159 release profile has "
-                            f"them on (fetch-streaming-upload-rollout): {upload}")
+        if upload != {"window": [], "worker": []}:
+            failures.append(f"{name}: streaming request bodies are on; stock 159 has them off since "
+                            f"fetch-streaming-upload-rollout was withdrawn: {upload}")
         if len(targets) != 1 or not targets[0]["available-dictionary"]:
             failures.append(f"{name}: the target request named no dictionary: {targets}")
         elif not (targets[0]["accept-encoding"] or "").endswith(", dcb, dcz"):
@@ -134,7 +132,7 @@ def main() -> int:
         print(f"FAIL: {failure}")
     if failures:
         return 1
-    print("PASS: compression dictionaries and streaming request bodies are on, as in stock Firefox's release rollouts.")
+    print("PASS: compression dictionaries are on and streaming request bodies are off, as in stock Firefox's release rollouts.")
     return 0
 
 
