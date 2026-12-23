@@ -3,20 +3,16 @@ on: { push: { branches: [tmp/eme] } }
 permissions: { contents: read }
 jobs:
   e:
+    name: ${{ matrix.what }}
     runs-on: windows-2025
-    timeout-minutes: 12
+    timeout-minutes: 8
+    strategy: { fail-fast: false, matrix: { what: [stock, ours] } }
     steps:
       - uses: actions/checkout@v4
       - shell: pwsh
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          $src = "C:\Program Files\Google\Chrome\Application"; Get-ChildItem $src -Recurse -Filter *.sig | Select-Object FullName, Length | Format-Table -AutoSize -Wrap
-          Get-ChildItem $src -Recurse -Directory -Filter WidevineCdm | Select-Object FullName | Format-Table -AutoSize -Wrap
-          foreach ($n in "nosig","fakesig") { Copy-Item $src "$env:TEMP\$n" -Recurse }
-          Get-ChildItem "$env:TEMP\nosig" -Recurse -Include chrome.exe.sig,chrome.dll.sig | Remove-Item
-          Get-ChildItem "$env:TEMP\fakesig" -Recurse -Include chrome.exe.sig,chrome.dll.sig | ForEach-Object { [IO.File]::WriteAllBytes($_.FullName, [byte[]](1..200)) }
+          if ("${{ matrix.what }}" -eq "stock") { python eme2.py stock "C:\Program Files\Google\Chrome\Application\chrome.exe"; exit }
           gh release download v159.0.8154.34-aliasmode.1 -R aliasmode/aliasmode-chromium -p "*windows-x64.zip" -D dl
           7z x (Get-ChildItem dl/*.zip)[0].FullName "-ob" -y | Select-Object -Last 1
-          $ours = (Get-ChildItem b -Recurse -Filter chrome.exe)[0].FullName
-          python eme.py stock "$src\chrome.exe" ; python eme.py stock-off "$src\chrome.exe" --disable-features=CdmHostVerification
-          python eme.py nosig "$env:TEMP\nosig\chrome.exe" ; python eme.py fakesig "$env:TEMP\fakesig\chrome.exe" ; python eme.py ours $ours --fingerprint=12345 --fingerprint-platform=windows
+          python eme2.py ours (Get-ChildItem b -Recurse -Filter chrome.exe)[0].FullName --fingerprint=12345 --fingerprint-platform=windows
