@@ -269,6 +269,12 @@ const Browser = {
         browserContextId: t.String,
       },
     },
+    // AliasMode: windows behind others or minimized stay visible and drawn.
+    'setKeepActive': {
+      params: {
+        enabled: t.Boolean,
+      },
+    },
     'newPage': {
       params: {
         browserContextId: t.Optional(t.String),

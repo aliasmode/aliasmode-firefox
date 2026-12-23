@@ -23,6 +23,7 @@ export class BrowserHandler {
     this._eventListeners = [];
     this._createdBrowserContextIds = new Set();
     this._attachedSessions = new Map();
+    this._keepActive = false;
     this._onclose = onclose;
     this._startCompletePromise = startCompletePromise;
   }
@@ -74,8 +75,22 @@ export class BrowserHandler {
     this._createdBrowserContextIds.delete(browserContextId);
   }
 
+  // AliasMode: Firefox's own switch for a window that must stay active while it
+  // is covered or minimized (picture-in-picture uses it). Off is stock.
+  async ['Browser.setKeepActive']({enabled}) {
+    if (!this._enabled)
+      throw new Error('Browser domain is not enabled');
+    this._keepActive = enabled;
+    for (const win of Services.wm.getEnumerator('navigator:browser'))
+      win.browsingContext.forceAppWindowActive = enabled;
+  }
+
   dispose() {
     helper.removeListeners(this._eventListeners);
+    if (this._keepActive) {
+      for (const win of Services.wm.getEnumerator('navigator:browser'))
+        win.browsingContext.forceAppWindowActive = false;
+    }
     for (const [target, session] of this._attachedSessions)
       this._dispatcher.destroySession(session);
     this._attachedSessions.clear();
@@ -94,6 +109,8 @@ export class BrowserHandler {
   }
 
   _onTargetCreated(target) {
+    if (this._keepActive)
+      target._window.browsingContext.forceAppWindowActive = true;
     if (!this._shouldAttachToTarget(target))
       return;
     const channel = target.channel();
