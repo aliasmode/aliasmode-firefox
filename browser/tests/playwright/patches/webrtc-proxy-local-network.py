@@ -16,7 +16,9 @@ proxy relays no UDP, so the page sees the ICE agent behind the proxy):
     * the page sees mDNS host candidates;
     * against the TEST-NET STUN server, gathering ends with one srflx, the
       identity's address, as a STUN server on the internet maps it, in the
-      page and in the about:blank, srcdoc and blob: frames it creates.
+      page and in the about:blank, srcdoc and blob: frames it creates;
+    * without a server, an audio section's SDP names the default RTCP address,
+      and with relay only the gathering is complete at once, both as in stock.
 Two peer connections in the page do not connect behind such a proxy, where
 stock's do; the guard reports that known gap.
 
@@ -92,6 +94,24 @@ GATHER = """async ([stun, where]) => {
   return {srflx, elapsed};
 }"""
 
+# No server to ask: the host candidates alone, or nothing at all.
+NO_SERVER = """async () => {
+  const gather = async config => {
+    const pc = new RTCPeerConnection(config);
+    const ended = new Promise(resolve => {
+      setTimeout(() => resolve(false), 5000);
+      pc.onicecandidate = e => e.candidate || resolve(true);
+    });
+    pc.addTransceiver('audio');
+    await pc.setLocalDescription(await pc.createOffer());
+    const got = [await ended, pc.iceGatheringState,
+                 pc.localDescription.sdp.match(/^a=rtcp:.*$/m)?.[0] ?? null];
+    pc.close();
+    return got;
+  };
+  return {hosts: await gather({}), relay: await gather({iceTransportPolicy: 'relay'})};
+}"""
+
 
 async def serve_proxy(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
     # Every request is answered by the proxy itself: the page needs no origin.
@@ -116,6 +136,7 @@ async def main() -> int:
         page = await browser.new_page()
         await page.goto("http://parity.test/")
         loopback = await page.evaluate(LOOPBACK)
+        no_server = await page.evaluate(NO_SERVER)
         gathers = {where: await page.evaluate(GATHER, [INTERNET_STUN, where]) for where in FRAMES}
     proxy.close()
 
@@ -127,6 +148,12 @@ async def main() -> int:
     checks = [
         ("mDNS host candidates surface",
          bool(loopback["hosts"]) and all(".local " in c for c in loopback["hosts"]), loopback["hosts"]),
+    ]
+    checks += [
+        ("no server: the SDP names the default RTCP address",
+         no_server["hosts"] == [True, "complete", "a=rtcp:9 IN IP4 0.0.0.0"], no_server["hosts"]),
+        ("relay only without a TURN server: gathering is complete",
+         no_server["relay"] == [True, "complete", None], no_server["relay"]),
     ]
     for where, gather in gathers.items():
         checks += [
