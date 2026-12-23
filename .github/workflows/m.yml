@@ -21,7 +21,7 @@ jobs:
           python3 - <<'E'
           none = """third_party/dawn third_party/SwiftShader third_party/VK-GL-CTS/src third_party/OpenCL-CTS/src third_party/OpenCL-Docs/src third_party/OpenCL-ICD-Loader/src third_party/clspv/src third_party/llvm/src
           third_party/catapult third_party/android_deps third_party/android_platform third_party/android_sdk third_party/mesa/src third_party/meson third_party/gles1_conform third_party/cherry third_party/perfetto
-          third_party/lunarg-vulkantools/src third_party/vulkan-validation-layers/src third_party/vulkan-tools/src third_party/vulkan-loader/src third_party/wayland/src third_party/rust tools/luci-go""".split()
+          third_party/lunarg-vulkantools/src third_party/vulkan-validation-layers/src third_party/vulkan-tools/src third_party/vulkan-loader/src third_party/wayland/src tools/luci-go""".split()
           open(".gclient","w").write("solutions = [" + repr({"name": ".", "url": "https://chromium.googlesource.com/angle/angle.git", "deps_file": "DEPS", "managed": False, "custom_deps": {k: None for k in none}, "custom_vars": {}}) + "]\n")
           E
           export PATH=$PWD/../depot_tools:$PATH DEPOT_TOOLS_UPDATE=0 DEPOT_TOOLS_METRICS=0

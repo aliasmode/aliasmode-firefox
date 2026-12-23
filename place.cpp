@@ -1,4 +1,4 @@
-// place.cpp <metal|gl|vulkan>: what a WebGL context draws, as rows. APOSTATE_* in the environment are the amounts.
+// place.cpp <metal|gl|vulkan|d3d11>: what a WebGL context draws, as rows. APOSTATE_* in the environment are the amounts.
 #define EGL_EGLEXT_PROTOTYPES 1
 #define GL_GLEXT_PROTOTYPES 1
 #include <EGL/egl.h>
@@ -7,8 +7,10 @@
 #include <GLES3/gl3.h>
 #include <GLES2/gl2ext.h>
 #include <GLES2/gl2ext_angle.h>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cmath>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -42,9 +44,10 @@ static std::vector<uint8_t> Read(const Target &t) { if (t.read != t.draw) { glBi
 int main(int c, char **v) {
     setvbuf(stdout, 0, _IONBF, 0);
     std::string api = c > 1 ? v[1] : "metal";
-    EGLint type = api == "metal" ? EGL_PLATFORM_ANGLE_TYPE_METAL_ANGLE : api == "vulkan" ? EGL_PLATFORM_ANGLE_TYPE_VULKAN_ANGLE : EGL_PLATFORM_ANGLE_TYPE_OPENGLES_ANGLE;
+    EGLint type = api == "metal" ? EGL_PLATFORM_ANGLE_TYPE_METAL_ANGLE : api == "vulkan" ? EGL_PLATFORM_ANGLE_TYPE_VULKAN_ANGLE : api == "d3d11" ? EGL_PLATFORM_ANGLE_TYPE_D3D11_ANGLE : EGL_PLATFORM_ANGLE_TYPE_OPENGLES_ANGLE;
     std::vector<EGLint> a = {EGL_PLATFORM_ANGLE_TYPE_ANGLE, type};
     if (api == "vulkan") a.insert(a.end(), {EGL_PLATFORM_ANGLE_DEVICE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_DEVICE_TYPE_SWIFTSHADER_ANGLE});
+    if (api == "d3d11") a.insert(a.end(), {EGL_PLATFORM_ANGLE_DEVICE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_DEVICE_TYPE_D3D_WARP_ANGLE});
     if (api == "gl") a.insert(a.end(), {EGL_PLATFORM_ANGLE_DEVICE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_DEVICE_TYPE_EGL_ANGLE});
     if (getenv("SURFACELESS")) a.insert(a.end(), {EGL_PLATFORM_ANGLE_NATIVE_PLATFORM_TYPE_ANGLE, EGL_PLATFORM_SURFACELESS_MESA});
     a.push_back(EGL_NONE);
@@ -84,6 +87,23 @@ int main(int c, char **v) {
         { // the same viewport drawn at two places: the shapes are equal
           Begin(t); glUseProgram(colours); glViewport(0, 0, 64, 64); Draw(GL_TRIANGLES, TRI); glViewport(80, 16, 64, 64); Draw(GL_TRIANGLES, TRI); auto p = Read(t); int off = 0;
           for (int y = 0; y < 64; y++) for (int q = 0; q < 64; q++) off += memcmp(&p[(y * W + q) * 4], &p[((y + 16) * W + q + 80) * 4], 4) != 0; printf("ROW same %s two viewports: %d\n", t.name, off); }
+        auto place = [](std::vector<float> v) { for (size_t i = 0; i < v.size(); i++) v[i] = v[i] / (i % 2 ? H : W) * 2 - 1; return v; };
+        auto box = [](float l, float b, float r, float q) { return std::vector<float>{l, b, r, b, l, q, l, q, r, b, r, q}; };
+        auto both = [](std::vector<float> x, const std::vector<float> &y) { x.insert(x.end(), y.begin(), y.end()); return x; };
+        std::vector<float> tiles; for (int i = 0; i < 8; i++) tiles = both(tiles, box(i % 4 * 40, i / 4 * 48, i % 4 * 40 + 40, i / 4 * 48 + 48));
+        { Begin(t); glUseProgram(copy); Draw(GL_TRIANGLES, place(tiles)); auto p = Read(t); int off = 0; for (size_t i = 0; i < p.size(); i++) off += p[i] != pic[i]; printf("ROW same %s tiles LINEAR: %d\n", t.name, off); }
+        for (auto &[name, points] : std::vector<std::pair<const char *, std::vector<float>>>{{"part of a picture", box(37, 21, 101, 69)}, {"half pixels", box(20.5, 10.5, 90.5, 60.5)}, {"diagonals", {16, 16, 80, 16, 16, 80, 90, 90, 150, 90, 90, 30}}}) {
+            Begin(t); glUseProgram(name[0] == 'p' ? copy : name[0] == 'h' ? colours : flat); Draw(GL_TRIANGLES, place(points)); auto p = Read(t); printf("ROW hash %s %s: %08x\n", t.name, name, Hash(p.data(), p.size())); }
+        { Begin(t); glUseProgram(flat); std::vector<float> v; for (int k : {0, 1}) for (float q : {3.3f, 2.71f, 40.62f, 9.12f, 17.9f, 37.45f, 17.9f, 37.45f, 40.62f, 9.12f, 44.2f, 44.9f}) v.push_back(q + (k ? (v.size() % 2 ? 41 : 78) : (v.size() % 2 ? 3 : 5)));
+          Draw(GL_TRIANGLES, place(v)); auto p = Read(t); int off = 0; for (int y = 0; y < 48; y++) off += memcmp(&p[((y + 3) * W + 5) * 4], &p[((y + 41) * W + 78) * 4], 48 * 4) != 0; printf("ROW same %s one shape at two places: %d\n", t.name, off); }
+        const std::vector<float> LINES = {-.9f, -.7f, .8f, -.7f, 0, .5f}; std::vector<float> fan = {0, 0}; for (int i = 0; i < 40; i++) { fan.push_back(.5f * cosf(i / 6.f)); fan.push_back(.5f * sinf(i / 6.f)); }
+        const uint16_t index[] = {0, 1, 2};
+        auto shot = [&](int k) { glUseProgram(colours); if (k == 0) Draw(GL_LINE_LOOP, LINES); if (k == 1) Draw(GL_TRIANGLE_FAN, fan); if (k == 2) { Points(TRI); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0); GLuint e; glGenBuffers(1, &e); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, e); glBufferData(GL_ELEMENT_ARRAY_BUFFER, 6, index, GL_STATIC_DRAW); glDrawElements(GL_TRIANGLE_FAN, 3, GL_UNSIGNED_SHORT, 0); } if (k == 3) Draw(GL_LINE_STRIP, TRI); if (k == 4) glDrawArraysInstanced(GL_TRIANGLES, 0, 3, 1); };
+        for (auto &[name, k] : std::vector<std::pair<const char *, int>>{{"line loop", 0}, {"fan", 1}, {"indexed triangle", 2}, {"line strip", 3}}) { Begin(t); shot(k); auto p = Read(t); printf("ROW vary %s %s: %08x\n", t.name, name, Hash(p.data(), p.size())); }
+        { // one triangle after many, with one program and one viewport, is the picture of the triangle alone, and the other way round
+          Begin(t); glUseProgram(colours); Draw(GL_TRIANGLES, TRI); auto tri = Read(t); Begin(t); glUseProgram(colours); Draw(GL_TRIANGLE_FAN, fan); auto many = Read(t);
+          Begin(t); glUseProgram(colours); Draw(GL_TRIANGLE_FAN, fan); glClear(GL_COLOR_BUFFER_BIT); Draw(GL_TRIANGLES, TRI); auto after = Read(t); Begin(t); glUseProgram(colours); Draw(GL_TRIANGLES, TRI); glClear(GL_COLOR_BUFFER_BIT); Draw(GL_TRIANGLE_FAN, fan); auto again = Read(t);
+          printf("ROW same %s one triangle after many: %d\n", t.name, (tri != after) + (many != again)); }
         if (t.draw) { // a second pass with depth EQUAL draws every pixel of the first
           Begin(t); glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LESS); glUseProgram(colours); Draw(GL_TRIANGLES, TRI); auto one = Read(t); glBindFramebuffer(GL_FRAMEBUFFER, t.draw); glClearColor(0, 0, 0, 0); glClear(GL_COLOR_BUFFER_BIT); glDepthFunc(GL_EQUAL); glUseProgram(flat); Draw(GL_TRIANGLES, TRI); glDisable(GL_DEPTH_TEST);
           auto two = Read(t); int off = 0; for (size_t i = 3; i < one.size(); i += 4) off += (one[i] != 0) != (two[i] != 0); printf("ROW same %s depth equal: %d\n", t.name, off); }
