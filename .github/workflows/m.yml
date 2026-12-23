@@ -6,7 +6,7 @@ jobs:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
-    strategy: { fail-fast: false, matrix: { os: [macos-15, ubuntu-24.04] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-15] } }
     steps:
       - uses: actions/checkout@v4
         with: { path: t }

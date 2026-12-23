@@ -54,7 +54,7 @@ int main(int c, char **v) {
     EGLDisplay d = eglGetPlatformDisplayEXT(EGL_PLATFORM_ANGLE_ANGLE, EGL_DEFAULT_DISPLAY, a.data());
     angle::PlatformMethods *methods = nullptr;
     auto get = (angle::GetDisplayPlatformFunc)eglGetProcAddress("ANGLEGetDisplayPlatform");
-    if (!get) get = &ANGLEGetDisplayPlatform;
+    if (!get) { printf("no ANGLEGetDisplayPlatform\n"); return 1; }
     if (!get(d, angle::g_PlatformMethodNames, angle::g_NumPlatformMethods, nullptr, &methods)) { printf("ROW no platform\n"); return 1; }
     methods->getProfileIntegerCapV1 = Cap;
     if (!eglInitialize(d, 0, 0)) { printf("ROW no display %x\n", eglGetError()); return 1; }
