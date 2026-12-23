@@ -160,14 +160,18 @@ function claimedAvailSize() {
   return { width, height: height - offset };
 }
 
-// The real available area of the screen the window is on, in the window's CSS
+// The real screen the window is on, or its available area, in the window's CSS
 // pixels. window.screen reports the claimed screen, also to chrome code.
-function realAvailRect(win) {
+function realScreenRect(win, availableOnly) {
   const screen = Cc["@mozilla.org/gfx/screenmanager;1"]
     .getService(Ci.nsIScreenManager)
     .screenForRect(win.screenX, win.screenY, win.outerWidth, win.outerHeight);
   const [x, y, width, height] = [{}, {}, {}, {}];
-  screen.GetAvailRectDisplayPix(x, y, width, height);
+  if (availableOnly) {
+    screen.GetAvailRectDisplayPix(x, y, width, height);
+  } else {
+    screen.GetRectDisplayPix(x, y, width, height);
+  }
   // Desktop pixels are device pixels on Windows, so on a scaled display they
   // are more than the CSS pixels a window is sized in.
   const scale = screen.contentsScaleFactor / screen.defaultCSSScaleFactor;
@@ -179,11 +183,28 @@ function realAvailRect(win) {
   };
 }
 
+// Whether the window is where stock would show it: on the system the identity
+// claims, on a screen no larger than the claimed one. Stock derives the
+// available area from the screen size alone, so its own window is larger than
+// that area too when it is maximized and the taskbar or the Dock is small or
+// hidden, and when it is snapped to a side of the screen.
+function onClaimedScreen(win) {
+  const platform = ChromeUtils.camouGetString("navigator.platform") || "";
+  const system = platform.startsWith("Win") ? "WINNT" : platform.startsWith("Mac") ? "Darwin" : "Linux";
+  if (system !== Services.appinfo.OS) {
+    return false;
+  }
+  const real = realScreenRect(win, false);
+  return real.width <= ChromeUtils.camouGetInt("screen.width") &&
+         real.height <= ChromeUtils.camouGetInt("screen.height");
+}
+
 // Keeps the window inside the claimed screen once the startup hold in
 // applyWindowSize is over (holding() turns false): a resize past the claimed
 // available area is undone, and a maximize on a real screen larger than the
 // claimed one gives the claimed available area instead. Fullscreen covers the
-// real screen and is left alone, so video keeps playing.
+// real screen and is left alone, so video keeps playing, and so is every window
+// that is where stock would show it (onClaimedScreen).
 function keepInsideClaimedScreen(win, holding = () => false) {
   const avail = claimedAvailSize();
   if (!avail) {
@@ -202,7 +223,7 @@ function keepInsideClaimedScreen(win, holding = () => false) {
   };
   const near = (a, b) => ["x", "y", "width", "height"].every(k => Math.abs(a[k] - b[k]) <= 2);
   const fitMaximized = () => {
-    const real = realAvailRect(win);
+    const real = realScreenRect(win, true);
     // On a screen no larger than the claimed one the window stays maximized.
     // Not a macOS identity's on Windows: a maximized window there reaches past
     // the screen by its resize border on every side (screenX -8, and an outer
@@ -249,7 +270,7 @@ function keepInsideClaimedScreen(win, holding = () => false) {
   };
   // Events it causes itself while it runs are ignored.
   const run = (state, step) => {
-    if (busy || win.closed || win.fullScreen || win.windowState !== state) {
+    if (busy || win.closed || win.fullScreen || win.windowState !== state || onClaimedScreen(win)) {
       return;
     }
     busy = true;

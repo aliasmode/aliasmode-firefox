@@ -19,6 +19,14 @@ page's own world, a page must see:
             second maximize brings back the window from before; on a real
             screen no larger than the claimed one, a maximize stays maximized,
             also right after startup
+  own       an identity of the system the browser runs on, on a real screen no
+            larger than the claimed one: every window is left as the system
+            made it, as in stock, where a window is larger than the available
+            area too (on Windows when it is maximized with a small or hidden
+            taskbar, or snapped to a side); on a larger real screen a resize
+            past the claimed area is undone. It used to be undone on both, and
+            a maximize with a 40 px taskbar gave a window that was not
+            maximized
   label     the aliasmode:windowLabel config leads the browser window's title,
             while the page's document.title is untouched
   elsewhere on a real desktop whose available area does not start at 0,0 (a
@@ -79,6 +87,10 @@ MACOS = {**CONFIG, "navigator.platform": "MacIntel", "screen.width": 1440, "scre
          "window.outerWidth": 1000, "window.outerHeight": 700}
 MACOS_SCREEN = {"MOZ_HEADLESS_WIDTH": "1600", "MOZ_HEADLESS_HEIGHT": "1000"}
 SMALL_SCREEN = {"MOZ_HEADLESS_WIDTH": "1100", "MOZ_HEADLESS_HEIGHT": "650"}
+# An identity of the system this test runs on (elsewhere() needs X11).
+OWN = {**CONFIG, "navigator.platform": "Linux x86_64", "screen.width": 1366, "screen.height": 768,
+       "screen.availWidth": 1366, "screen.availHeight": 768,
+       "window.outerWidth": 1000, "window.outerHeight": 700}
 PAGE = "data:text/html,<title>probe</title><body style='margin:0'>probe</body>"
 
 GEOMETRY = """mw:({
@@ -99,6 +111,7 @@ CHROME_WINDOW = 'const w = Services.wm.getMostRecentWindow("navigator:browser");
 CHROME_TITLE = CHROME_WINDOW + " return w.document.title;"
 CHROME_RESIZE = CHROME_WINDOW + " w.resizeTo(2400, 1600); return true;"
 CHROME_PLACE = CHROME_WINDOW + " w.moveTo(40, 30); w.resizeTo(900, 600); return true;"
+CHROME_TALL = CHROME_WINDOW + " w.resizeTo(1300, 900); return true;"
 CHROME_MAXIMIZE = CHROME_WINDOW + " w.maximize(); return true;"
 CHROME_STATE = CHROME_WINDOW + " return w.windowState;"
 STATE_MAXIMIZED = 1
@@ -142,6 +155,29 @@ def marionette(profile) -> Marionette:
     while not port_file.exists() and time.time() < deadline:
         time.sleep(0.5)
     return Marionette(int(port_file.read_text()))
+
+
+def own_system(binary, failures):
+    """An identity of this system: a window taller than the claimed available
+    area, on a real screen of the claimed size and on a larger one."""
+    for where, env, expected in (("own, the claimed screen", {}, [1300, 900]),
+                                 ("own, a larger screen", MACOS_SCREEN, [1300, 768])):
+        profile = tempfile.mkdtemp(prefix="window-geometry-own-")
+        with launch(binary, profile, env, config=OWN) as context:
+            hold_ends = time.time() + 5.5
+            page = context.pages[0] if context.pages else context.new_page()
+            page.goto(PAGE)
+            m = marionette(profile)
+            try:
+                time.sleep(max(0.0, hold_ends - time.time()))
+                m.js(CHROME_TALL)
+                time.sleep(1.5)
+                tall = page.evaluate(GEOMETRY)
+            finally:
+                m.close()
+        print(f"{where}: a window made 1300x900 reads {tall['outer']}, available area {tall['avail']}")
+        if tall["outer"] != expected:
+            failures.append(f"{where}: a window made 1300x900 reads {tall['outer']}, not {expected}")
 
 
 def elsewhere(binary, failures):
@@ -323,6 +359,7 @@ def main() -> int:
         failures.append(f"maximize: on a real screen smaller than the claimed one the window is in state {state} "
                         f"at {held['outer']}, not maximized at 1100x650")
 
+    own_system(binary, failures)
     elsewhere(binary, failures)
     macos(binary, failures)
 
@@ -338,7 +375,7 @@ def main() -> int:
     if failures:
         return 1
     print("PASS: pages read the real window, inside the claimed screen and where it really is, a maximize "
-          "keeps to that screen, and only the window title carries the label.")
+          "keeps to that screen, an identity of this system keeps the windows it is given, and only the window title carries the label.")
     return 0
 
 
