@@ -17,6 +17,22 @@ const NETWORK_DETAIL_PREF = 'juggler.networkDetail';
 // twice; every other sandbox is created fresh per call.
 const adoptedStyleSheetsWaiverInstalled = new WeakSet();
 
+// A page that loads in the parent process (about:config) has no frame tree
+// there until its window exists, which is after its load started. Keep each
+// such load's id for the frame that is made then, by browsing context id: a
+// map keyed by the docShell's JS object missed about one load in thirty on a
+// two-core machine, and the page's commit then carried no id, which the
+// driver reads as another navigation.
+const parentProcessNavigations = new Map();
+if (Services.appinfo.processType === Services.appinfo.PROCESS_TYPE_DEFAULT) {
+  Services.obs.addObserver((docShell, topic, loadIdentifier) => {
+    parentProcessNavigations.set(docShell.browsingContext.id, helper.toProtocolNavigationId(loadIdentifier));
+  }, 'juggler-navigation-started-renderer');
+  Services.obs.addObserver(browsingContext => {
+    parentProcessNavigations.delete(browsingContext.id);
+  }, 'browsing-context-discarded');
+}
+
 // Camoufox: Playwright's InitScript constructor wraps every body it is given:
 //
 //   (() => {
@@ -41,6 +57,20 @@ function mainWorldInitScript(script) {
   return body.slice(MAIN_WORLD_PREFIX.length);
 }
 
+// The frames whose embedder lives in this process. One whose own document does
+// not is reported and kept as a placeholder: its process follows what is inside.
+function localBrowsingContexts(browsingContext, isRoot = true, result = []) {
+  result.push(browsingContext);
+  if (isRoot || browsingContext.docShell) {
+    for (const child of browsingContext.children)
+      localBrowsingContexts(child, false, result);
+  }
+  return result;
+}
+
+// The part of a page that lives in this process, from a local root down: the
+// page's top frame, or a frame whose parent is in another process. In the
+// latter case the root is no main frame to the driver, only to this tree.
 export class FrameTree {
   constructor(rootBrowsingContext) {
     helper.decorateAsEventEmitter(this);
@@ -71,7 +101,7 @@ export class FrameTree {
     this._frameIdToFrame = new Map();
     this._pageReady = false;
     this._javaScriptDisabled = false;
-    for (const browsingContext of helper.collectAllBrowsingContexts(rootBrowsingContext))
+    for (const browsingContext of localBrowsingContexts(rootBrowsingContext))
       this._createFrame(browsingContext);
     this._mainFrame = this.frameForBrowsingContext(rootBrowsingContext);
 
@@ -100,10 +130,12 @@ export class FrameTree {
         const frame = this.frameForDocShell(docShell);
         if (!frame)
           return;
+        this._reportAbortedNavigation(frame);
         frame._pendingNavigationId = helper.toProtocolNavigationId(loadIdentifier);
         this.emit(FrameTree.Events.NavigationStarted, frame);
       }, 'juggler-navigation-started-renderer'),
       helper.addObserver(this._onDOMWindowCreated.bind(this), 'content-document-global-created'),
+      helper.addObserver(this._onDOMWindowCreated.bind(this), 'chrome-document-global-created'),
       helper.addObserver(this._onDOMWindowCreated.bind(this), 'juggler-dom-window-reused'),
       // The observer topic, not the DOMDocElementInserted event, for the reason
       // in components/Juggler.js.
@@ -143,8 +175,10 @@ export class FrameTree {
       world._scriptsToEvaluateOnNewDocument.push(script);
       // FIXME: 'should inherit http credentials from browser context' fails without this
       if (worldName && !existing) {
-        for (const frame of this.frames())
-          frame._createIsolatedContext(worldName);
+        for (const frame of this.frames()) {
+          if (frame.domWindow())
+            frame._createIsolatedContext(worldName);
+        }
       }
     }
   }
@@ -222,8 +256,8 @@ export class FrameTree {
           // Try accessing docShell and domWindow to filter out dead frames.
           // This might happen for print-preview frames, but maybe for something else as well.
           frame.docShell();
-          frame.domWindow();
-          frames.push(frame);
+          if (frame.domWindow())
+            frames.push(frame);
         } catch (e) {
           dump(`WARNING: unable to access docShell and domWindow of the frame[id=${frame.id()}]\n`);
         }
@@ -244,6 +278,10 @@ export class FrameTree {
     return true;
   }
 
+  hasBinding(worldName, name, script) {
+    return this._isolatedWorlds.get(worldName || '')?._bindings.get(name) === script;
+  }
+
   addBinding(worldName, name, script) {
     worldName = worldName || '';
     const world = this._ensureWorld(worldName);
@@ -255,15 +293,14 @@ export class FrameTree {
   frameForBrowsingContext(browsingContext) {
     if (!browsingContext)
       return null;
-    const frameId = helper.browsingContextToFrameId(browsingContext);
-    return this._frameIdToFrame.get(frameId) ?? null;
+    const frame = this._frameIdToFrame.get(helper.browsingContextToFrameId(browsingContext));
+    // A page in the bfcache and the one shown in its place have the same main
+    // frame id, and can be in the same process.
+    return frame?._browsingContext === browsingContext ? frame : null;
   }
 
   frameForDocShell(docShell) {
-    if (!docShell)
-      return null;
-    const frameId = helper.browsingContextToFrameId(docShell.browsingContext);
-    return this._frameIdToFrame.get(frameId) ?? null;
+    return docShell ? this.frameForBrowsingContext(docShell.browsingContext) : null;
   }
 
   frame(frameId) {
@@ -284,6 +321,11 @@ export class FrameTree {
 
   mainFrame() {
     return this._mainFrame;
+  }
+
+  // Whether this tree starts at a frame whose parent is in another process.
+  isSubtree() {
+    return !!this._rootBrowsingContext.parent;
   }
 
   dispose() {
@@ -334,10 +376,18 @@ export class FrameTree {
     const navigationId = frame._pendingNavigationId;
     frame._pendingNavigationId = null;
     frame._lastCommittedNavigationId = navigationId;
+    frame._restoredFromNavigationId = null;
     frame._url = url;
     this.emit(FrameTree.Events.NavigationCommitted, frame);
     if (frame === this._mainFrame)
       this.forcePageReady();
+  }
+
+  _reportAbortedNavigation(frame) {
+    const aborted = frame._abortedNavigation;
+    frame._abortedNavigation = null;
+    if (aborted)
+      this.emit(FrameTree.Events.NavigationAborted, frame, aborted.navigationId, aborted.errorText);
   }
 
   onStateChange(progress, request, flag, status) {
@@ -362,6 +412,16 @@ export class FrameTree {
       frame._pendingNavigationId = null;
       // Always report download navigation as failure to match other browsers.
       const errorText = helper.getNetworkErrorStatusText(status);
+      if (status === Cr.NS_BINDING_ABORTED && frame._browsingContext.parent) {
+        // So ends, here, the load of a frame that moves to another process. Its
+        // docShell is gone once this is over, and nothing was aborted.
+        frame._abortedNavigation = {navigationId, errorText};
+        Services.tm.dispatchToMainThread(() => {
+          if (frame.docShell())
+            this._reportAbortedNavigation(frame);
+        });
+        return;
+      }
       this.emit(FrameTree.Events.NavigationAborted, frame, navigationId, errorText);
       if (frame === this._mainFrame && status !== Cr.NS_BINDING_ABORTED)
         this.forcePageReady();
@@ -380,9 +440,23 @@ export class FrameTree {
 
   _onBrowsingContextAttached(browsingContext) {
     // If this browsing context doesn't belong to our frame tree - do nothing.
-    if (browsingContext.top !== this._rootBrowsingContext)
+    // A frame inside one that lives in another process is that process's.
+    if (!this.frameForBrowsingContext(browsingContext.parent)?.docShell())
       return;
     this._createFrame(browsingContext);
+  }
+
+  // A frame's window is gone while the frame stays. With no docShell left, the
+  // frame's next document is in another process, whose agents report it.
+  onFrameWindowDestroyed(browsingContext) {
+    const frame = this.frameForBrowsingContext(browsingContext);
+    if (!frame || frame === this._mainFrame || frame.docShell())
+      return;
+    for (const subframe of frame._children)
+      this._detachFrame(subframe);
+    frame.dispose();
+    frame._pendingNavigationId = null;
+    frame._abortedNavigation = null;
   }
 
   _onBrowsingContextDetached(browsingContext) {
@@ -404,6 +478,7 @@ export class FrameTree {
     const docShell = browsingContext.docShell;
     if (docShell?.domWindow && docShell.QueryInterface(Ci.nsIWebNavigation).currentURI)
       frame._url = docShell.currentURI.spec;
+    frame._lastCommittedNavigationId = parentProcessNavigations.get(browsingContext.id) ?? null;
     this.emit(FrameTree.Events.FrameAttached, frame);
     // Create execution context **after** reporting frame.
     // This is our protocol contract.
@@ -475,7 +550,10 @@ class Frame {
     this._masterSandbox = null;
 
     this._lastCommittedNavigationId = null;
+    this._restoredFromNavigationId = null;
     this._pendingNavigationId = null;
+    // A navigation whose end is yet to be told (onStateChange).
+    this._abortedNavigation = null;
 
     this._textInputProcessor = null;
 
@@ -624,12 +702,18 @@ class Frame {
     if (useMaster && ChromeUtils.camouGetBool('forceScopeAccess', false)) {
       sandbox = this._getMasterSandbox();
     } else {
-      const principal = [this.domWindow()]; // extended principal
+      // An expanded principal cannot hold the system principal, which
+      // about:config and the other privileged pages run with. Their world
+      // needs its own compartment too, for the debugger to attach to it.
+      const documentPrincipal = this.domWindow().document.nodePrincipal;
+      const isSystem = documentPrincipal.isSystemPrincipal;
+      const principal = isSystem ? documentPrincipal : [this.domWindow()]; // extended principal
       sandbox = Cu.Sandbox(principal, {
         sandboxPrototype: this.domWindow(),
         wantComponents: false,
         wantExportHelpers: false,
         wantXrays: true,
+        freshCompartment: isSystem,
       });
     }
     // Camoufox: make the world's self-references mean the world's own global.
@@ -658,7 +742,7 @@ class Frame {
     // resolve exactly as before.
     const domWindow = this.domWindow();
     const selfNames = ['window', 'self', 'frames'];
-    if (domWindow === domWindow.top)
+    if (!this._browsingContext.parent)
       selfNames.push('top', 'parent');
     for (const selfName of selfNames) {
       Object.defineProperty(sandbox, selfName, {
@@ -765,6 +849,8 @@ class Frame {
   }
 
   _addBinding(worldName, name, script) {
+    if (!this.domWindow())
+      return;
     let executionContext = this._worldNameToContext.get(worldName);
     if (worldName && !executionContext)
       executionContext = this._createIsolatedContext(worldName);
@@ -856,7 +942,8 @@ class Frame {
     ChromeUtils.camouSealFingerprintSetters(camouInnerWindowId);
 
     const url = this.docShell().QueryInterface(Ci.nsIWebNavigation).currentURI?.spec;
-    if (url === 'about:blank' && !this._url) {
+    // With a navigation to about:blank pending, its own commit follows.
+    if (url === 'about:blank' && !this._url && !this._pendingNavigationId) {
       // Sometimes FrameTree is created too early, before the location has been set.
       this._url = url;
       this._frameTree.emit(FrameTree.Events.NavigationCommitted, this);
@@ -936,6 +1023,18 @@ class Frame {
     return this._pendingNavigationId;
   }
 
+  // The document is back as it was left: to the driver, a navigation of its own.
+  restoredFromBFCache() {
+    this._pendingNavigationId = null;
+    this._restoredFromNavigationId = this._lastCommittedNavigationId;
+    this._lastCommittedNavigationId = `nav-restored-${helper.generateId()}`;
+  }
+
+  // The navigation the bfcache brought back, while that is the last one.
+  restoredFromNavigationId() {
+    return this._restoredFromNavigationId;
+  }
+
   lastCommittedNavigationId() {
     return this._lastCommittedNavigationId;
   }
@@ -949,7 +1048,9 @@ class Frame {
   }
 
   name() {
-    const frameElement = this.domWindow()?.frameElement;
+    // Null for a frame whose element is in another process (PageHandler keeps
+    // its name); a page's own element is in the browser's.
+    const frameElement = this._browsingContext.parent && this._browsingContext.embedderElement;
     let name = '';
     if (frameElement)
       name = frameElement.getAttribute('name') || frameElement.getAttribute('id') || '';

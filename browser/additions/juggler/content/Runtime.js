@@ -12,9 +12,12 @@ if (!this.Debugger) {
   addDebuggerToGlobal(Components.utils.getGlobalForObject(globalThis));
 }
 
+// A page's frames may be spread over several processes, and the driver names an
+// execution context by its id alone.
+const idPrefix = typeof Services === 'undefined' ? 'id-' : `id-${Services.appinfo.processID}-`;
 let lastId = 0;
 function generateId() {
-  return 'id-' + (++lastId);
+  return idPrefix + (++lastId);
 }
 
 const consoleLevelToProtocolType = {
@@ -623,8 +626,24 @@ class Runtime {
     // and sweep the pending promises from onDebuggerStatement.
     if (!this._debugger.onDebuggerStatement)
       this._debugger.onDebuggerStatement = this._onDebuggerStatement.bind(this);
-    executionContext._debuggee.executeInGlobalWithBindings(
-        'p.then(() => { debugger; }, () => { debugger; })', {p: obj}, executionContext._evalOptions({useInnerBindings: true}));
+    // The worker's own script can replace Promise.prototype.then. The pending
+    // entry is already registered, so a failed attach must remove it and
+    // report an evaluation error, or the evaluate would wait forever.
+    let attached;
+    try {
+      attached = executionContext._debuggee.executeInGlobalWithBindings(
+          'p.then(() => { debugger; }, () => { debugger; })', {p: obj}, executionContext._evalOptions({useInnerBindings: true}));
+    } catch (e) {
+      attached = null;
+    }
+    if (!attached || 'throw' in attached) {
+      this._pendingPromises.delete(obj);
+      if (!this._pendingPromises.size)
+        this._debugger.onDebuggerStatement = undefined;
+      exceptionDetails.text =
+          'Cannot await promise: failed to observe when it settles';
+      return {success: false, obj: null};
+    }
     return await promise;
   }
 
@@ -678,7 +697,16 @@ class Runtime {
     }
     if (!this._pendingPromises.size)
       this._debugger.onDebuggerStatement = undefined;
-    this._debugger.removeDebuggee(context._contextGlobal);
+    this._removeDebuggee(context._contextGlobal);
+  }
+
+  // The window of a frame that has left can be gone already, and the debugger
+  // with it: it then refuses the global, and the rest of the cleanup must run.
+  _removeDebuggee(global) {
+    try {
+      this._debugger.removeDebuggee(global);
+    } catch (e) {
+    }
   }
 
   destroyExecutionContext(destroyedContext) {
@@ -696,7 +724,7 @@ class Runtime {
     }
     if (!this._pendingPromises.size)
       this._debugger.onDebuggerStatement = undefined;
-    this._debugger.removeDebuggee(destroyedContext._contextGlobal);
+    this._removeDebuggee(destroyedContext._contextGlobal);
     this._executionContexts.delete(destroyedContext._id);
     if (destroyedContext._domWindow)
       this._windowToExecutionContext.delete(destroyedContext._domWindow);

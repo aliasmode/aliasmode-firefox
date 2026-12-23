@@ -31,6 +31,9 @@ const MAX_RESPONSE_STORAGE_SIZE = 100 * 1024 * 1024;
 // keeping up to 100 MB per page slowed page loads and grew memory with no reader.
 const NETWORK_DETAIL_PREF = 'juggler.networkDetail';
 
+// Firefox keeps far fewer pages than this in the bfcache.
+const MAX_DOCUMENT_EXCHANGES = 50;
+
 const pageNetworkSymbol = Symbol('PageNetwork');
 
 export class PageNetwork {
@@ -57,6 +60,47 @@ export class PageNetwork {
     // This is requestId => NetworkRequest map, only contains requests that are
     // awaiting interception action (abort, resume, fulfill) over the protocol.
     this._interceptedRequests = new Map();
+    // requestId => the events told of a request for the page's own document.
+    this._documentExchanges = new Map();
+    helper.on(this, PageNetwork.Events.Request, request => {
+      if (request.cause !== 'TYPE_DOCUMENT')
+        return;
+      this._documentExchanges.set(request.requestId, { request });
+      if (this._documentExchanges.size > MAX_DOCUMENT_EXCHANGES)
+        this._documentExchanges.delete(this._documentExchanges.keys().next().value);
+    });
+    helper.on(this, PageNetwork.Events.Response, response => {
+      const exchange = this._documentExchanges.get(response.requestId);
+      if (exchange)
+        exchange.response = response;
+    });
+    helper.on(this, PageNetwork.Events.RequestFinished, finished => {
+      const exchange = this._documentExchanges.get(finished.requestId);
+      if (exchange)
+        exchange.finished = finished;
+    });
+  }
+
+  // A page that returns from the bfcache asks the network for nothing, and the
+  // driver takes a navigation's response from its request: go_back() had none.
+  // Tells the document's request again, for the navigation that brought it back.
+  replayDocument(navigationId, restoredNavigationId) {
+    const exchange = [...this._documentExchanges.values()].findLast(({ request }) => request.navigationId === navigationId);
+    if (!exchange?.response || !exchange.finished)
+      return;
+    const { requestId: oldId, frameId } = exchange.request;
+    const requestId = `${oldId}-${restoredNavigationId}`;
+    this._documentExchanges.delete(oldId);
+    this._responseStorage.shareResponse(oldId, requestId);
+    this.emit(PageNetwork.Events.Request, {
+      ...exchange.request,
+      requestId,
+      navigationId: restoredNavigationId,
+      isIntercepted: false,
+      redirectedFrom: undefined,
+    }, frameId);
+    this.emit(PageNetwork.Events.Response, { ...exchange.response, requestId, fromCache: true }, frameId);
+    this.emit(PageNetwork.Events.RequestFinished, { ...exchange.finished, requestId }, frameId);
   }
 
   setExtraHTTPHeaders(headers) {
@@ -477,6 +521,14 @@ class NetworkRequest {
         pageNetwork._responseStorage.addResponseBody(this, body);
       this._sendOnRequestFinished();
     } else {
+      // A request that ended part-way (NS_ERROR_NET_PARTIAL_TRANSFER from a
+      // dropped connection, say) still delivered the bytes the page read, so
+      // keep them retrievable by Network.getResponseBody; requestfailed still
+      // reports the error. Storing nothing when no chunk arrived keeps the
+      // empty-body "not found" behaviour for requests that never sent data.
+      const pageNetwork = this._pageNetwork;
+      if (pageNetwork && this._responseBodyChunks.length)
+        pageNetwork._responseStorage.addResponseBody(this, this._responseBodyChunks.join(''));
       this._sendOnRequestFailed(aStatusCode);
     }
 
@@ -1064,6 +1116,12 @@ class ResponseStorage {
           break;
       }
     }
+  }
+
+  shareResponse(requestId, otherRequestId) {
+    const response = this._responses.get(requestId);
+    if (response)
+      this._responses.set(otherRequestId, response);
   }
 
   getBase64EncodedResponse(requestId) {
