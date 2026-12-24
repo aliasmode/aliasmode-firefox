@@ -170,6 +170,19 @@ function claimedAvailSize() {
   return { width, height: height - offset };
 }
 
+// The invisible border of a window on Windows, in CSS pixels, for an identity of
+// another system: a page of it reads the window without that border
+// (nsGlobalWindowOuter::ClaimedFrame), so the real one is larger by it at the
+// left, the right and the bottom. 0 for every other identity.
+function hiddenBorder(win) {
+  const platform = ChromeUtils.camouGetString("navigator.platform") || "";
+  if (Services.appinfo.OS !== "WINNT" || !platform || platform.startsWith("Win")) {
+    return 0;
+  }
+  const scale = win.devicePixelRatio;
+  return Math.round((3 + Math.round(scale) + Math.round(4 * scale)) / scale);
+}
+
 // The real screen the window is on, or its available area, in the window's CSS
 // pixels. window.screen reports the claimed screen, also to chrome code.
 function realScreenRect(win, availableOnly) {
@@ -235,14 +248,7 @@ function keepInsideClaimedScreen(win, holding = () => false) {
   const fitMaximized = () => {
     const real = realScreenRect(win, true);
     // On a screen no larger than the claimed one the window stays maximized.
-    // Not a macOS identity's on Windows: a maximized window there reaches past
-    // the screen by its resize border on every side (screenX -8, and an outer
-    // size 16 more than the available area), and a Mac's zoomed window is its
-    // available area. It gets that area as a normal window, as below.
-    const borderShows =
-      Services.appinfo.OS === "WINNT" &&
-      (ChromeUtils.camouGetString("navigator.platform") || "").startsWith("Mac");
-    if (!borderShows && real.width <= avail.width && real.height <= avail.height) {
+    if (real.width <= avail.width && real.height <= avail.height) {
       return;
     }
     // On a larger screen it gets what a maximize gives on the claimed screen,
@@ -255,8 +261,14 @@ function keepInsideClaimedScreen(win, holding = () => false) {
       maximized = null;
       return;
     }
+    const border = hiddenBorder(win);
     maximized = {
-      window: { x: real.x, y: real.y, width: Math.min(real.width, avail.width), height: Math.min(real.height, avail.height) },
+      window: {
+        x: real.x - border,
+        y: real.y,
+        width: Math.min(real.width, avail.width) + 2 * border,
+        height: Math.min(real.height, avail.height) + border,
+      },
       before,
     };
     place(maximized.window);
@@ -266,8 +278,9 @@ function keepInsideClaimedScreen(win, holding = () => false) {
       return;
     }
     // A resize past the claimed screen is undone.
-    const width = Math.min(win.outerWidth, avail.width);
-    const height = Math.min(win.outerHeight, avail.height);
+    const border = hiddenBorder(win);
+    const width = Math.min(win.outerWidth, avail.width + 2 * border);
+    const height = Math.min(win.outerHeight, avail.height + border);
     if (width === win.outerWidth && height === win.outerHeight) {
       refused = "";
       return;
@@ -328,8 +341,9 @@ function applyWindowSize(win) {
   // AliasMode: the identity's size is the first size only, and never more
   // than its screen.
   const avail = claimedAvailSize();
-  const outerWidth = Math.min(ChromeUtils.camouGetInt("window.outerWidth"), avail?.width ?? Infinity);
-  const outerHeight = Math.min(ChromeUtils.camouGetInt("window.outerHeight"), avail?.height ?? Infinity);
+  const border = hiddenBorder(win);
+  const outerWidth = Math.min(ChromeUtils.camouGetInt("window.outerWidth"), (avail?.width ?? Infinity) + 2 * border);
+  const outerHeight = Math.min(ChromeUtils.camouGetInt("window.outerHeight"), (avail?.height ?? Infinity) + border);
   const innerWidth = ChromeUtils.camouGetInt("window.innerWidth");
   const innerHeight = ChromeUtils.camouGetInt("window.innerHeight");
   if (!(outerWidth || outerHeight || innerWidth || innerHeight)) {

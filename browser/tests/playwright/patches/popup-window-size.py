@@ -26,11 +26,12 @@ identity here carries both sizes, and a 300x150 iframe must report 300x150.
 The popup's size is read several times across the startup hold, so a late
 resize to the identity's size is caught too.
 
-Every OS's identity is checked: the launcher used to draw one at random. A
-macOS identity off a Mac reads every window below the 25 px menu bar
-(zz-window-menu-bar.patch), so on this headless screen, whose top has no menu
-bar, the identity's position and the popup's requested one, which place the
-real windows, read 25 px lower.
+Every OS's identity is checked: the launcher used to draw one at random. The
+identity's position places the real window, and a page reads that window as its
+OS has it: a macOS identity off a Mac below the 25 px menu bar
+(zz-window-menu-bar.patch), a Windows identity off Windows with the 8 px border
+at the left (zzz-identity-window-frame.patch). A page gives a popup's position
+as it reads it, so that one is the requested one on every OS.
 
     python browser/tests/playwright/patches/popup-window-size.py
 """
@@ -101,7 +102,8 @@ def main() -> int:
     for os_name in ("windows", "macos", "linux"):
         main_size, main_pos, frame_size, readings, positions = asyncio.run(probe(resolve_binary(), os_name))
         menu_bar = 25 if os_name == "macos" and sys.platform != "darwin" else 0
-        claimed, placed = [CLAIMED[0], CLAIMED[1] + menu_bar], [PLACED[0], PLACED[1] + menu_bar]
+        border = 8 if os_name == "windows" and sys.platform != "win32" else 0
+        claimed, placed = [CLAIMED[0] - border, CLAIMED[1] + menu_bar], PLACED
         print(f"{os_name}: main window inner and outer {main_size} at {main_pos}, iframe inner {frame_size}, "
               f"popup inner {readings} at {positions}")
         if main_size[:2] != [CONFIG["window.innerWidth"], CONFIG["window.innerHeight"]]:

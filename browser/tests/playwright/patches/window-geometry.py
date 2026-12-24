@@ -10,6 +10,12 @@ a page must see:
             and never smaller than innerWidth/innerHeight
   position  screenX/screenY inside the claimed available area, and
             mozInnerScreenX/Y no further from them than the window frame
+  frame     the invisible resize border of a window on Windows, where the
+            browser runs on another system (zzz-identity-window-frame.patch): 8 px
+            at the left, the right and the bottom, and at the top too of a window
+            as large as the available area, which reaches past the screen by it,
+            as a maximized window on Windows does. All sizes and positions below
+            are with it
   pointer   a real click's screenX - clientX equal to mozInnerScreenX; an event
             the page builds keeps the screenX it was given
   resize    a resize past the claimed area is undone
@@ -33,8 +39,9 @@ a page must see:
             monitor), with an identity whose available area starts at
             x=1920, the window's real position, as stock Firefox reports it:
             the page reads baseline protection's 0,0 area, and screenX/Y,
-            mozInnerScreenX/Y and a click's screenX where the window is. They
-            used to be moved by the offset between the two areas
+            mozInnerScreenX/Y and a click's screenX where the window is, less the
+            height of the panel, which Windows does not have. They used to be
+            moved by the offset between the two areas
             (window-screen-position.patch, removed), so a window at the
             desktop's corner read -70,-32.
   macos     a macOS identity, whose available area starts below the 25 px menu
@@ -96,6 +103,8 @@ OWN = {**CONFIG, "navigator.platform": "Linux x86_64", "screen.width": 1366, "sc
        "screen.availWidth": 1366, "screen.availHeight": 768,
        "window.outerWidth": 1000, "window.outerHeight": 700}
 PAGE = "data:text/html,<title>probe</title><body style='margin:0'>probe</body>"
+# The border of a window on Windows, which its identity reads on other systems.
+FRAME = 0 if sys.platform == "win32" else 8
 
 GEOMETRY = """mw:({
   outer: [outerWidth, outerHeight], inner: [innerWidth, innerHeight],
@@ -124,12 +133,12 @@ STATE_MAXIMIZED = 1
 def check_geometry(g, where, failures):
     (ow, oh), (iw, ih) = g["outer"], g["inner"]
     left, top, width, height = g["avail"]
-    if ow > width or oh > height:
+    if ow > width + 2 * FRAME or oh > height + 2 * FRAME:
         failures.append(f"{where}: outer {ow}x{oh} is larger than the claimed available area {width}x{height}")
     if ow < iw or oh < ih:
         failures.append(f"{where}: outer {ow}x{oh} is smaller than inner {iw}x{ih}")
     (x, y), (mx, my) = g["screen"], g["mozInner"]
-    if x < left or y < top or x + ow > left + width or y + oh > top + height:
+    if x < left - FRAME or y < top - FRAME or x + ow > left + width + FRAME or y + oh > top + height + FRAME:
         failures.append(f"{where}: window at {x},{y} {ow}x{oh} is outside the claimed area {g['avail']}")
     if not (0 <= mx - x <= ow - iw and 0 <= my - y <= oh - ih):
         failures.append(f"{where}: mozInnerScreen {mx},{my} is not inside the window frame at {x},{y}")
@@ -226,8 +235,9 @@ def elsewhere(binary, failures):
         if g["avail"] != [0, 0, 1280, 752]:
             failures.append(f"{where}: the page reads the available area {g['avail']}, "
                             "not baseline protection's 1280x752 at 0,0")
-        if g["screen"] != real:
-            failures.append(f"{where}: the page reads the window at {g['screen']}, not where it is, {real}")
+        expected = [real[0] - FRAME, real[1] - (WORKAREA[1] if FRAME else 0)]
+        if g["screen"] != expected:
+            failures.append(f"{where}: the page reads the window at {g['screen']}, not where it is, {expected}")
         if not (0 <= g["mozInner"][0] - g["screen"][0] <= g["outer"][0] - g["inner"][0]
                 and 0 <= g["mozInner"][1] - g["screen"][1] <= g["outer"][1] - g["inner"][1]):
             failures.append(f"{where}: mozInnerScreen {g['mozInner']} is not inside the window frame at {g['screen']}")
@@ -360,10 +370,15 @@ def main() -> int:
             m.close()
         print(f"maximize: before {placed['outer']} at {placed['screen']}, maximized {maximized['outer']} at "
               f"{maximized['screen']}, maximized again {again['outer']} at {again['screen']}")
+        # Placed at 40,30 with 900x600.
+        if placed["outer"] != [900 + 2 * FRAME, 600 + FRAME] or placed["screen"] != [40 - FRAME, 30]:
+            failures.append(f"frame: a window of 900x600 at 40,30 reads {placed['outer']} at {placed['screen']}")
+        if placed["mozInner"][0] != 40:
+            failures.append(f"frame: the page's own position moved to {placed['mozInner']}")
         check_geometry(maximized, "maximize", failures)
-        if maximized["outer"] != [1200, 692] or maximized["screen"] != [0, 0]:
+        if maximized["outer"] != [1200 + 2 * FRAME, 692 + 2 * FRAME] or maximized["screen"] != [-FRAME, -FRAME]:
             failures.append(f"maximize: on a larger real screen a maximize gave {maximized['outer']} at {maximized['screen']}, "
-                            "not the claimed available area 1200x692 at 0,0")
+                            "not the claimed available area 1200x692 at 0,0 and its border")
         if (again["outer"], again["screen"]) != (placed["outer"], placed["screen"]):
             failures.append(f"maximize: a second maximize gave {again['outer']} at {again['screen']}, "
                             f"not the window from before, {placed['outer']} at {placed['screen']}")
@@ -383,9 +398,9 @@ def main() -> int:
         held = page.evaluate(GEOMETRY)
     print(f"maximize on a smaller screen: state {state}, {held}")
     check_geometry(held, "maximize on a smaller screen", failures)
-    if state != STATE_MAXIMIZED or held["outer"] != [1100, 650]:
+    if state != STATE_MAXIMIZED or held["outer"] != [1100 + 2 * FRAME, 650 + 2 * FRAME]:
         failures.append(f"maximize: on a real screen smaller than the claimed one the window is in state {state} "
-                        f"at {held['outer']}, not maximized at 1100x650")
+                        f"at {held['outer']}, not maximized at 1100x650 and its border")
 
     own_system(binary, failures)
     elsewhere(binary, failures)
