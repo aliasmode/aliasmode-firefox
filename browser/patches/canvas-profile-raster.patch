@@ -155,7 +155,7 @@ diff --git a/gfx/2d/ProfileRaster.cpp b/gfx/2d/ProfileRaster.cpp
 new file mode 100644
 --- /dev/null
 +++ b/gfx/2d/ProfileRaster.cpp
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,139 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -277,12 +277,29 @@ new file mode 100644
 +  return weights;
 +}
 +
++Array<double, 4> VertexPlacement() {
++  Array<double, 4> amounts{};
++  if (!Seed()) {
++    return amounts;
++  }
++  uint64_t draw = Mix(Seed() ^ 0x7765626c67656full);
++  for (size_t i = 0; i < 4; ++i) {
++    // In 1/256 of a pixel: the move from 2 to 14, on each axis, then what the
++    // place adds to it from 2 to 9.
++    draw = Mix(draw + 0x9e3779b97f4a7c15ull);
++    const double size =
++        (2 + (i < 2 ? 12 : 7) * (double(draw & 0xFFFFFF) / 0x1000000)) / 256;
++    amounts[i] = (draw >> 63) ? -size : size;
++  }
++  return amounts;
++}
++
 +}  // namespace mozilla::gfx::profile_raster
 diff --git a/gfx/2d/ProfileRaster.h b/gfx/2d/ProfileRaster.h
 new file mode 100644
 --- /dev/null
 +++ b/gfx/2d/ProfileRaster.h
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,60 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -334,6 +351,11 @@ new file mode 100644
 +// The weights of the wave that moves the covers of a path drawn on the GPU, or
 +// none for anything else.
 +const Array<float, 8>& CoverWave(bool aPath);
++
++// How far the vertices of WebGL and WebGPU land from where a shader puts them,
++// in pixels: a move on each axis, then two amounts for what the place of the
++// vertex adds to it. WebGLShader.cpp has the rule. All zero without a seed.
++Array<double, 4> VertexPlacement();
 +
 +}  // namespace mozilla::gfx::profile_raster
 +

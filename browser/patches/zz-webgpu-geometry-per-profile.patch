@@ -1,0 +1,775 @@
+AliasMode: a profile draws WebGPU geometry in its own places.
+
+Two profiles on one computer share a GPU, so stock draws the same WebGPU image
+for both and links them. zz-webgl-geometry-per-profile.patch solves this for
+WebGL, and this one does the same for WebGPU, with the same rule and the same
+amounts: a vertex lands a fraction of a pixel from where its shader puts it, and
+a picture copied over the viewport, tiles, shapes on whole and half pixels, and
+one shape at two places are drawn as on every computer. wgpu-core adds it to the
+vertex shaders after it checked them, so nothing a page can ask about changes.
+
+Cargo refuses a crate whose files differ from the checksums in its folder, so
+wgpu-core has none.
+
+diff --git a/dom/webgpu/ipc/WebGPUParent.cpp b/dom/webgpu/ipc/WebGPUParent.cpp
+--- a/dom/webgpu/ipc/WebGPUParent.cpp
++++ b/dom/webgpu/ipc/WebGPUParent.cpp
+@@ -11,6 +11,7 @@
+ #include "mozilla/dom/WebGPUBinding.h"
+ #include "mozilla/gfx/FileHandleWrapper.h"
+ #include "mozilla/gfx/Logging.h"
++#include "mozilla/gfx/ProfileRaster.h"
+ #include "mozilla/gfx/gfxVars.h"
+ #include "mozilla/layers/ImageDataSerializer.h"
+ #include "mozilla/layers/RemoteTextureMap.h"
+@@ -444,6 +445,11 @@ class PresentationData {
+ 
+ WebGPUParent::WebGPUParent(const dom::ContentParentId& aContentId)
+     : mContentId(aContentId), mContext(ffi::wgpu_server_new(this)) {
++  // AliasMode: vertices land where they do for this profile, as in WebGL.
++  const auto amounts = gfx::profile_raster::VertexPlacement();
++  ffi::wgpu_server_set_vertex_placement(float(amounts[0]), float(amounts[1]),
++                                        float(amounts[2]), float(amounts[3]));
++
+   mTimer.Start(base::TimeDelta::FromMilliseconds(POLL_TIME_MS), this,
+                &WebGPUParent::MaintainDevices);
+ }
+diff --git a/gfx/wgpu_bindings/src/server.rs b/gfx/wgpu_bindings/src/server.rs
+--- a/gfx/wgpu_bindings/src/server.rs
++++ b/gfx/wgpu_bindings/src/server.rs
+@@ -380,6 +380,18 @@ pub extern "C" fn wgpu_server_new(owner: WebGPUParentPtr) -> *mut Global {
+     Box::into_raw(Box::new(global))
+ }
+ 
++/// AliasMode: sets how far the vertices of every draw land from where their
++/// shader puts them, in pixels. To be called before a page has a device.
++#[no_mangle]
++pub extern "C" fn wgpu_server_set_vertex_placement(
++    move_x: f32,
++    move_y: f32,
++    more_x: f32,
++    more_y: f32,
++) {
++    wgc::vertex_placement::set_vertex_placement([move_x, move_y, more_x, more_y]);
++}
++
+ /// # Safety
+ ///
+ /// This function is unsafe because improper use may lead to memory
+diff --git a/third_party/rust/wgpu-core/.cargo-checksum.json b/third_party/rust/wgpu-core/.cargo-checksum.json
+--- a/third_party/rust/wgpu-core/.cargo-checksum.json
++++ b/third_party/rust/wgpu-core/.cargo-checksum.json
+@@ -1 +1 @@
+-{"files":{"Cargo.toml":"3c43f68baa08290c0602bf5e3bd22fd2c137fdf268d88bbdb637471652214da8","LICENSE.APACHE":"a6cba85bc92e0cff7a450b1d873c0eaa2e9fc96bf472df0247a26bec77bf3ff9","LICENSE.MIT":"dc0d97139e8205818c703741c7be7cb3b96888bd5917b8d6fc6133731e403c21","build.rs":"161c54609f575528187cac98340aa39c46b15dc95a8d4f895aa61bf89a57d399","src/as_hal.rs":"388077261095ff59720337177bacb0c39191f7b8897c309116f44cc14972a2be","src/binding_model.rs":"78d2e6e096a9aa0026d5aad9c41181ff86863b2f7a5e4f70beba31289c53904c","src/command/allocator.rs":"386cb6e60bd332a881dbbe57ff66a0fa83f35e3ee924559f1689418ac6c7273a","src/command/bind.rs":"188d8507f2399db23c5614151a0c3489fd9edd73ca94d4a539a4fd36d823e832","src/command/bundle.rs":"1c224ea936e9f9d03eac0a2b721b8c9288a2f49949449ddb8c97dc87fa6db931","src/command/clear.rs":"8d79403fcf4f45275b95dc4eafa103c11449360759bcd2dc1a1b086f2154a7f5","src/command/compute.rs":"6df2f56bb2f6ae6eed57827694162accb4968d8c474ff81ec2b4a44e628de690","src/command/compute_command.rs":"c47720f4d6312ff6dbea45228660a17ca27629c6e7c682fb431f2032087a350e","src/command/draw.rs":"f5d30342a9aefebc17f30046055aea1723aff657f30a54768b47485cc4f1eca0","src/command/encoder.rs":"b13ca12960f39925f0f36500b8107fb6c5a21da05a433ac8e8a5d6d9b3200691","src/command/encoder_command.rs":"593427019c74080db6846d60217e557a788857a6d9b3d8bec1e3aed2e6197a0f","src/command/memory_init.rs":"2050aec8dc980d961462848972d568bccf286f8b8d5a2e9d471634b1c9ec033d","src/command/mod.rs":"5534bcf69cf583f1ec2d47ae260500c82f317823b469d56472910f82dc68dbb2","src/command/pass.rs":"dd640af585139593737e59cae35c5d656b4c8e3aeb01c6639e14c268d9114594","src/command/query.rs":"24617ed3699af982044170f183edb1bac9f7c4eebbf30300446c1dd710a8a863","src/command/ray_tracing.rs":"d605e659fbacbb6cc29bfaefa447823d3ddaaca3ca30a60362148875ff2a6928","src/command/render.rs":"f400acad065eb10f7a13949787d14c5a7579fef0e0c580b2392413d45ca8242e","src/command/render_command.rs":"b583a841679cf7fe52f74ddd982e769d9cb8cd09e38f26988054000535a6c77f","src/command/timestamp_writes.rs":"02093bff4e53ec8d423ef690ccf674753b041c0e201fd6243d39e3a8f7134000","src/command/transfer.rs":"6510266968b8dfa0755b5229234cf705097265a9e3044578d92a6143713c1fb3","src/command/transition_resources.rs":"6d5d956aa2de4cdbb2380fd2ccf3e967e1a9660e158b3715db1f601dd4e6b0b0","src/conv.rs":"43f6ef7dd80ded61e1e1b8edd18dae4a41ac690c917fe9519ed936289a32266d","src/device/bgl.rs":"b081fe1393f1dd917151efc3a10ee0269fecd3920eac3b45411c1197a98c5a06","src/device/life.rs":"87c164972fec62247a35b3199ba12f09141f7160deeb2052d92a7bc46bf4c484","src/device/mod.rs":"f310efb03165aef703519b4c72ec1a9e45db65ed4f2ac063aeb1e9bf65fb1117","src/device/queue.rs":"ab393a41f19011fe2f9b2534633279ae113eb14d47ab033cfb12fe13554fdf39","src/device/ray_tracing.rs":"c71b55a90eaae2cc29851c19f86043b4dbb75b138c337bcbecbe8284ae6126ee","src/device/resource.rs":"3727ced332e2468f0046fb6b7d834e272c25f64b2fb7ee53f383e24fe0125000","src/device/surface_config.rs":"d44273674bc13e410a18a5bd3a260be6388d287a995a25d883edb9452d7de48e","src/device/trace.rs":"b76b9bd7690aad6292b93da59671addec6cd57ce74fd9e43933cbab68e92aa38","src/device/trace/record.rs":"54afdb4929e5f68331ca516c07e5613aea5337695eb6b11414f34388f04542f8","src/device/trace/replay.rs":"24cd8e175810071114855793a1219de0ed01c33daa7d1329195a64df5f11c626","src/error.rs":"2bd746efb1a3e13e432cd45119e78e74789b0212fe8a973833649097c2fedf35","src/id.rs":"94d50a500f08bda1a5a236a1d57f743b3bbdacfceca02e00f023160e91e314d7","src/indirect_validation/dispatch.rs":"938d87cd01df6b02c240be9c1d53a5168286b07b5b49102eb15058391ddfda06","src/indirect_validation/draw.rs":"633686e3aa4616034634758636c24a11dc98075b868b9d532341be2774bcdf66","src/indirect_validation/mod.rs":"81c531a6ee3d29114b9f2eab0aa07c1db0889fff350afd504aee89264f1923c8","src/indirect_validation/utils.rs":"a7fc3c2d81b6f4ce3facbc9b007012c5bd8d5e89d78b41bb8ba154e08cb94cb8","src/indirect_validation/validate_draw.wgsl":"75ed361eb7f3ca4d0c7841f1077ed2e1c5f97e0150734a2d1535874e55465a86","src/init_tracker/buffer.rs":"6167a400ab271ba857f1c507e60a46fbd318c185aff87eecf7eb05f7f09b6963","src/init_tracker/mod.rs":"20da452d40113e8ee72168b54e16f8cb4b4154a5d9eedc3ec53b725ac057463e","src/init_tracker/texture.rs":"3c65a57869d7679a1c9e65e0989aebd24996b6b546ae835e08e366a313205a9f","src/instance.rs":"a3cc44f0b508d90e4f092aa751e6f1906d2d0d77fc4b854d95f46ad154424e92","src/lib.rs":"96b7c4fca25f62a7dc2b89a17eb95d983c838a3fb6e7c152d4d5c7da83a8feba","src/limits.rs":"bff56a165604fa22764e46c51de606e09be4adcacbbf593edf17f789f2cfd63c","src/lock/mod.rs":"05656c61f8a056d5606d647f65687a2950e8f4180bd39898c2c521242c7f7a90","src/lock/observing.rs":"8aa56f38c1d540eafc78eda52402f8b1c339c8db084c352393654037aa7e3042","src/lock/rank.rs":"5f308e5eae3f820858dd32597330fd45f23b18ad4a055059e9327e0272a699ce","src/lock/ranked.rs":"e32f53512c07804673aaa52bede193b2e3ac0f7164bf3e7d2ce81778f73b602e","src/lock/vanilla.rs":"dc8e43232823277696acda3a4ec8be736c0dfec2607ac6f88fc84980cc85dba4","src/pipeline.rs":"842510cb01fd29408ee14728e04cf87577c2f617bb4832bceb298af7cadf45df","src/pipeline_cache.rs":"2e15a195b1e7a25fa2d21aa922acf07cf78c1fe09002db67915e0a6ac2e76c23","src/pool.rs":"733955ce03c905890059099c0e2a340c82459b9667773b8f9719889dbd6dd477","src/present.rs":"634ea487fcda953d0962327c4ccee652fd314d77899eadd1bf66b95f0d579d76","src/ray_tracing.rs":"05e6950f8f1faf4b3915ef4874559816814b762976e084c49f7671a7a911370e","src/resource.rs":"f0505fd5e5cf6d5789fcd05bdecfc053670c1169fed9b725628400c70e4a7fcd","src/scratch.rs":"ea5c40e4d18a12f09cc1038f2dcdddb69b13e99275ac987d826658229a39b326","src/snatch.rs":"4cb9af4e6f0925590f0a6a126662ba3e40f0acec9aac95d8614d57aab733284c","src/storage.rs":"2341c956340bff1fec6afa894fb7157907e945eeb70e06868aaf8eeeec5210d0","src/timestamp_normalization/common.wgsl":"9f65aef0526ff9dde945fae70cef064ad961b0aee4291759ae82974cd2ead0a7","src/timestamp_normalization/mod.rs":"c5da2e5b9d650c05ebf7306790cf2f5444082dbb639352c0a8d83bc1c4cf76c6","src/timestamp_normalization/timestamp_normalization.wgsl":"c0225bf02fdd741542bd20664a6d9195b91936e6f7758c9c4c0ac05b08122e79","src/track/blas.rs":"18c7b5b89a60ab49bbc0f4f8b85a24502c1d968714ef4c586095e119848d902a","src/track/buffer.rs":"9bd9d462f9ea33581267962285fa07024eb9b3aaed1c39047786d0df77c7aa4f","src/track/metadata.rs":"b3140163ef3ac1682ed11183d16a19562f11ffe081d9aa7b128bff1ec4db2fdb","src/track/mod.rs":"39c7617109c01e4ec2f5914b021946cd86d53d0d6941fa5e041611aac72856fd","src/track/query_set.rs":"52f73250082af6a9e8d6e574e2c370f1da4d47d8a1d22bd3c60df60b4358c4a5","src/track/range.rs":"de885c3a7f4cb1c2bf86e2203831bc1905348b8312bc4bd016f7da3f233b774e","src/track/stateless.rs":"3db699f5f48a319fa07fb16cdf51e1623d6ecac7a476467ee366e014ea665b89","src/track/texture.rs":"1d163a9831559e4d2b252e90d06a2a7663953ecd69d4b791c18e78f1a015f4f3","src/validation.rs":"34ccc447f32d0328e32e69fe0a95907dfb617dd1c231031ccb9a93f7dc7db284","src/validation/shader_io_deductions.rs":"7036ddf8880832af6fb23ff1ab567a05402f5ba96fcef52fa08fc3eb93b52204","src/weak_vec.rs":"592402d4994350239c7a41de3086f52c1c057142c9c86be5ef7e2d045a8379ae"},"package":null}
+\ No newline at end of file
++{"files":{},"package":null}
+\ No newline at end of file
+diff --git a/third_party/rust/wgpu-core/src/command/bundle.rs b/third_party/rust/wgpu-core/src/command/bundle.rs
+--- a/third_party/rust/wgpu-core/src/command/bundle.rs
++++ b/third_party/rust/wgpu-core/src/command/bundle.rs
+@@ -125,6 +125,7 @@ use crate::{
+         check_color_attachment_count, validate_color_attachment_bytes_per_sample,
+         WorkgroupSizeCheck,
+     },
++    vertex_placement::DrawPlacement,
+     Label, LabelHelpers,
+ };
+ 
+@@ -1478,9 +1479,11 @@ impl RenderBundle {
+         indirect_draw_validation_resources: &mut crate::indirect_validation::DrawResources,
+         indirect_draw_validation_batcher: &mut crate::indirect_validation::DrawBatcher,
+         snatch_guard: &SnatchGuard,
++        placement: &mut DrawPlacement,
+     ) -> Result<(), ExecutionError> {
+         let mut offsets = self.base.dynamic_offsets.as_slice();
+         let mut pipeline_layout = None::<Arc<PipelineLayout>>;
++        let mut current_pipeline = None::<&RenderPipeline>;
+         if !self.discard_hal_labels {
+             if let Some(ref label) = self.base.label {
+                 unsafe { raw.begin_debug_marker(label) };
+@@ -1525,6 +1528,8 @@ impl RenderBundle {
+                             .expect("PipelineLayout should be valid when executing bundle")
+                             .clone(),
+                     );
++                    current_pipeline = Some(pipeline);
++                    placement.forget();
+                 }
+                 Cmd::SetIndexBuffer {
+                     buffer,
+@@ -1562,6 +1567,8 @@ impl RenderBundle {
+                     first_vertex,
+                     first_instance,
+                 } => {
++                    let count = *vertex_count as u64 * *instance_count as u64;
++                    placement.flush(current_pipeline.unwrap(), Some(count), raw);
+                     unsafe {
+                         raw.draw(
+                             *first_vertex,
+@@ -1578,6 +1585,8 @@ impl RenderBundle {
+                     base_vertex,
+                     first_instance,
+                 } => {
++                    let count = *index_count as u64 * *instance_count as u64;
++                    placement.flush(current_pipeline.unwrap(), Some(count), raw);
+                     unsafe {
+                         raw.draw_indexed(
+                             *first_index,
+@@ -1624,6 +1633,7 @@ impl RenderBundle {
+                     } else {
+                         (buffer.try_raw(snatch_guard)?, *offset)
+                     };
++                    placement.flush(current_pipeline.unwrap(), None, raw);
+                     match family {
+                         DrawCommandFamily::Draw => unsafe { raw.draw_indirect(buffer, offset, 1) },
+                         DrawCommandFamily::DrawIndexed => unsafe {
+diff --git a/third_party/rust/wgpu-core/src/command/render.rs b/third_party/rust/wgpu-core/src/command/render.rs
+--- a/third_party/rust/wgpu-core/src/command/render.rs
++++ b/third_party/rust/wgpu-core/src/command/render.rs
+@@ -46,6 +46,7 @@ use crate::{
+     snatch::SnatchGuard,
+     track::{ResourceUsageCompatibilityError, Tracker, UsageScope},
+     validation::{self, WorkgroupSizeCheck},
++    vertex_placement::DrawPlacement,
+     Label,
+ };
+ 
+@@ -664,6 +665,7 @@ struct State<'scope, 'snatch_guard, 'cmd_enc> {
+     vertex: VertexState,
+ 
+     info: RenderPassInfo,
++    placement: DrawPlacement,
+ 
+     pass: pass::PassState<'scope, 'snatch_guard, 'cmd_enc>,
+ 
+@@ -724,12 +726,15 @@ impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
+         }
+     }
+ 
+-    fn flush_immediates(&mut self) {
++    /// `count` is the number of vertices of all instances, if it is known.
++    fn flush_immediates(&mut self, count: Option<u64>) {
+         let pipeline = self.pipeline.as_ref().unwrap();
+         let layout = pipeline.layout().unwrap();
+         self.pass
+             .immediate_state
+             .flush_immediates(layout, self.pass.base.raw_encoder);
++        self.placement
++            .flush(pipeline, count, self.pass.base.raw_encoder);
+     }
+ 
+     /// Flush binding state in preparation for a draw call.
+@@ -2335,6 +2340,7 @@ pub(super) fn encode_render_pass(
+             index: IndexState::default(),
+             vertex: VertexState::default(),
+ 
++            placement: DrawPlacement::new(info.extent.width as f32, info.extent.height as f32),
+             info,
+ 
+             pass: pass::PassState {
+@@ -2785,6 +2791,7 @@ fn set_pipeline(
+             .raw_encoder
+             .set_render_pipeline(pipeline.raw()?);
+     }
++    state.placement.forget();
+ 
+     if pipeline.flags.contains(PipelineFlags::STENCIL_REFERENCE) {
+         unsafe {
+@@ -3031,6 +3038,7 @@ fn set_viewport(
+             .raw_encoder
+             .set_viewport(&r, depth_min..depth_max);
+     }
++    state.placement.set_viewport(rect.w, rect.h);
+     Ok(())
+ }
+ 
+@@ -3086,7 +3094,7 @@ fn draw(
+     state.is_ready(DrawCommandFamily::Draw)?;
+     state.flush_vertex_buffers()?;
+     state.flush_bindings()?;
+-    state.flush_immediates();
++    state.flush_immediates(Some(vertex_count as u64 * instance_count as u64));
+ 
+     state
+         .vertex
+@@ -3123,7 +3131,7 @@ fn draw_indexed(
+     state.is_ready(DrawCommandFamily::DrawIndexed)?;
+     state.flush_vertex_buffers()?;
+     state.flush_bindings()?;
+-    state.flush_immediates();
++    state.flush_immediates(Some(index_count as u64 * instance_count as u64));
+ 
+     let last_index = first_index as u64 + index_count as u64;
+     let index_limit = state.index.limit;
+@@ -3164,7 +3172,7 @@ fn draw_mesh_tasks(
+     state.is_ready(DrawCommandFamily::DrawMeshTasks)?;
+ 
+     state.flush_bindings()?;
+-    state.flush_immediates();
++    state.flush_immediates(None);
+     validate_mesh_draw_multiview(state)?;
+ 
+     let limits = &state.pass.base.device.limits;
+@@ -3220,7 +3228,7 @@ fn multi_draw_indirect(
+     state.is_ready(family)?;
+     state.flush_vertex_buffers()?;
+     state.flush_bindings()?;
+-    state.flush_immediates();
++    state.flush_immediates(None);
+ 
+     if family == DrawCommandFamily::DrawMeshTasks {
+         validate_mesh_draw_multiview(state)?;
+@@ -3417,7 +3425,7 @@ fn multi_draw_indirect_count(
+     state.is_ready(family)?;
+     state.flush_vertex_buffers()?;
+     state.flush_bindings()?;
+-    state.flush_immediates();
++    state.flush_immediates(None);
+ 
+     if family == DrawCommandFamily::DrawMeshTasks {
+         validate_mesh_draw_multiview(state)?;
+@@ -3591,6 +3599,7 @@ fn execute_bundle(
+             state.pass.base.indirect_draw_validation_resources,
+             indirect_draw_validation_batcher,
+             state.pass.base.snatch_guard,
++            &mut state.placement,
+         )
+     }
+     .map_err(|e| match e {
+diff --git a/third_party/rust/wgpu-core/src/device/resource.rs b/third_party/rust/wgpu-core/src/device/resource.rs
+--- a/third_party/rust/wgpu-core/src/device/resource.rs
++++ b/third_party/rust/wgpu-core/src/device/resource.rs
+@@ -58,6 +58,7 @@ use crate::{
+     timestamp_normalization::TIMESTAMP_NORMALIZATION_BUFFER_USES,
+     track::{BindGroupStates, DeviceTracker, TrackerIndexAllocators, UsageScope, UsageScopePool},
+     validation::{self, check_color_attachment_count, PassthroughInterface, ShaderMetaData},
++    vertex_placement,
+     weak_vec::WeakVec,
+     FastHashMap, LabelHelpers,
+ };
+@@ -2570,6 +2571,19 @@ impl Device {
+         })?;
+ 
+         let interface = validation::Interface::new(&module, &info, self.limits.clone());
++        // AliasMode: the vertex shaders the GPU gets place geometry for this profile.
++        let (module, info) = vertex_placement::place_vertices(self.features, &module)
++            .and_then(|placed| {
++                let info = create_validator(
++                    self.features | wgt::Features::IMMEDIATES,
++                    self.downlevel.flags,
++                    naga::valid::ValidationFlags::empty(),
++                )
++                .validate(&placed)
++                .ok()?;
++                Some((Cow::Owned(placed), info))
++            })
++            .unwrap_or((module, info));
+         let hal_shader = hal::ShaderInput::Naga(hal::NagaShader {
+             module,
+             info,
+@@ -4239,7 +4253,11 @@ impl Device {
+                 | hal::PipelineLayoutFlags::NUM_WORK_GROUPS
+                 | additional_flags,
+             bind_group_layouts: &raw_bind_group_layouts,
+-            immediate_size: desc.immediate_size,
++            immediate_size: if vertex_placement::is_active(self.features) {
++                vertex_placement::IMMEDIATE_SIZE
++            } else {
++                desc.immediate_size
++            },
+         };
+ 
+         let raw = unsafe { self.raw().create_pipeline_layout(&hal_desc) }
+diff --git a/third_party/rust/wgpu-core/src/lib.rs b/third_party/rust/wgpu-core/src/lib.rs
+--- a/third_party/rust/wgpu-core/src/lib.rs
++++ b/third_party/rust/wgpu-core/src/lib.rs
+@@ -91,6 +91,7 @@ mod snatch;
+ pub mod storage;
+ mod timestamp_normalization;
+ mod track;
++pub mod vertex_placement;
+ mod weak_vec;
+ // This is public for users who pre-compile shaders while still wanting to
+ // preserve all run-time checks that `wgpu-core` does.
+diff --git a/b/third_party/rust/wgpu-core/src/vertex_placement.rs b/third_party/rust/wgpu-core/src/vertex_placement.rs
+new file mode 100644
+--- /dev/null
++++ b/third_party/rust/wgpu-core/src/vertex_placement.rs
+@@ -0,0 +1,478 @@
++//! AliasMode: where the vertices of a draw land, a fraction of a pixel from
++//! where its shader puts them, is the profile's own, so two profiles on one
++//! machine do not draw the same WebGPU image.
++//!
++//! The rule and its amounts are the ones WebGL has (`dom/canvas/WebGLShader.cpp`
++//! says what stays exact, and why), so one shape is the same picture in both.
++//! A vertex shader gets the size of the viewport, and the kind of the draw, in
++//! one word of immediate data. Pages have no immediate data of their own:
++//! Firefox does not offer [`wgt::Features::IMMEDIATES`].
++
++use alloc::{string::ToString as _, vec, vec::Vec};
++use core::sync::atomic::{AtomicU32, Ordering};
++
++use naga::{
++    AddressSpace, BinaryOperator, Binding, Block, BuiltIn, Expression, Function, FunctionArgument,
++    FunctionResult, GlobalVariable, Handle, Literal, LocalVariable, MathFunction, Module, Range,
++    RelationalFunction, Scalar, ScalarKind, ShaderStage, Span, Statement, StructMember,
++    SwizzleComponent, Type, TypeInner, VectorSize,
++};
++
++use crate::pipeline::RenderPipeline;
++
++/// The bytes of immediate data that a pipeline layout has for the placement.
++pub(crate) const IMMEDIATE_SIZE: u32 = 4;
++
++/// The four amounts, as the bits of an `f32`, in pixels. All 0: nothing moves.
++static AMOUNTS: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
++
++/// Sets how far vertices move, in pixels: `[move.x, move.y, more.x, more.y]`.
++/// To be called before the first device exists.
++pub fn set_vertex_placement(amounts: [f32; 4]) {
++    for (to, amount) in AMOUNTS.iter().zip(amounts) {
++        to.store(amount.to_bits(), Ordering::Relaxed);
++    }
++}
++
++fn amounts() -> [f32; 4] {
++    [0, 1, 2, 3].map(|i| f32::from_bits(AMOUNTS[i].load(Ordering::Relaxed)))
++}
++
++/// Whether the vertices of a device with `features` move.
++pub(crate) fn is_active(features: wgt::Features) -> bool {
++    amounts() != [0.0; 4] && !features.contains(wgt::Features::IMMEDIATES)
++}
++
++/// What the draws of a render pass tell its vertex shaders.
++pub(crate) struct DrawPlacement {
++    /// The size of the viewport: bits 0-14 the width, bits 16-30 the height.
++    viewport: u32,
++    /// The word the encoder has.
++    sent: Option<u32>,
++}
++
++impl DrawPlacement {
++    pub(crate) fn new(width: f32, height: f32) -> Self {
++        let mut this = Self {
++            viewport: 0,
++            sent: None,
++        };
++        this.set_viewport(width, height);
++        this
++    }
++
++    pub(crate) fn set_viewport(&mut self, width: f32, height: f32) {
++        let pixels = |size: f32| (size + 0.5).clamp(1.0, 32767.0) as u32;
++        self.viewport = pixels(height) << 16 | pixels(width);
++    }
++
++    /// To be called when the encoder got another pipeline.
++    pub(crate) fn forget(&mut self) {
++        self.sent = None;
++    }
++
++    /// To be called right before a draw with `pipeline`. `count` is the number of
++    /// vertices of all instances. An indirect draw has none.
++    pub(crate) fn flush(
++        &mut self,
++        pipeline: &RenderPipeline,
++        count: Option<u64>,
++        raw_encoder: &mut dyn hal::DynCommandEncoder,
++    ) {
++        if !is_active(pipeline.device.features) {
++            return;
++        }
++        let plain = match pipeline.topology {
++            wgt::PrimitiveTopology::LineList | wgt::PrimitiveTopology::LineStrip => true,
++            wgt::PrimitiveTopology::PointList => false,
++            wgt::PrimitiveTopology::TriangleList | wgt::PrimitiveTopology::TriangleStrip => {
++                count == Some(3)
++            }
++        };
++        let word = self.viewport | u32::from(plain) << 31;
++        if self.sent == Some(word) {
++            return;
++        }
++        let Some(layout) = pipeline.layout().ok().and_then(|layout| layout.raw().ok()) else {
++            return;
++        };
++        // SAFETY: every layout of the device has `IMMEDIATE_SIZE` bytes of immediate data.
++        unsafe { raw_encoder.set_immediates(layout, 0, &[word]) };
++        self.sent = Some(word);
++    }
++}
++
++/// Returns `module` with vertex shaders that move their vertices, or `None` if
++/// nothing moves on a device with `features` or it has no vertex shader.
++pub(crate) fn place_vertices(features: wgt::Features, module: &Module) -> Option<Module> {
++    let is_vertex = |ep: &naga::EntryPoint| ep.stage == ShaderStage::Vertex;
++    if !is_active(features) || !module.entry_points.iter().any(is_vertex) {
++        return None;
++    }
++
++    let mut module = module.clone();
++    let place = add_place_function(&mut module, amounts());
++    let types = &module.types;
++    for ep in module.entry_points.iter_mut() {
++        if ep.stage != ShaderStage::Vertex {
++            continue;
++        }
++        let function = &mut ep.function;
++        let Some(ref result) = function.result else {
++            continue;
++        };
++        let is_position =
++            |binding: &Option<Binding>| matches!(binding, Some(Binding::BuiltIn(BuiltIn::Position { .. })));
++        // The position is what the function returns, or a member of it.
++        let member = match types[result.ty].inner {
++            TypeInner::Struct { ref members, .. } => {
++                match members.iter().position(|member| is_position(&member.binding)) {
++                    Some(index) => Some(index as u32),
++                    None => continue,
++                }
++            }
++            _ if is_position(&result.binding) => None,
++            _ => continue,
++        };
++        let result_ty = result.ty;
++        let variable = member.map(|member| {
++            let variable = function.local_variables.append(
++                LocalVariable {
++                    name: Some("placed".to_string()),
++                    ty: result_ty,
++                    init: None,
++                },
++                Span::UNDEFINED,
++            );
++            let pointer = function
++                .expressions
++                .append(Expression::LocalVariable(variable), Span::UNDEFINED);
++            (pointer, member)
++        });
++        let body = core::mem::take(&mut function.body);
++        function.body = place_returns(body, function, place, variable);
++    }
++    Some(module)
++}
++
++/// Returns `block` with a position that `place` moved in every return. `variable`
++/// is the pointer to a variable of the type of the result, and the member of it
++/// that is the position. `None` if the result is the position.
++fn place_returns(
++    block: Block,
++    function: &mut Function,
++    place: Handle<Function>,
++    variable: Option<(Handle<Expression>, u32)>,
++) -> Block {
++    let mut out = Block::with_capacity(block.len());
++    for (statement, span) in block.span_into_iter() {
++        let statement = match statement {
++            Statement::Block(block) => {
++                Statement::Block(place_returns(block, function, place, variable))
++            }
++            Statement::If {
++                condition,
++                accept,
++                reject,
++            } => Statement::If {
++                condition,
++                accept: place_returns(accept, function, place, variable),
++                reject: place_returns(reject, function, place, variable),
++            },
++            Statement::Switch { selector, cases } => Statement::Switch {
++                selector,
++                cases: cases
++                    .into_iter()
++                    .map(|case| naga::SwitchCase {
++                        body: place_returns(case.body, function, place, variable),
++                        ..case
++                    })
++                    .collect(),
++            },
++            Statement::Loop {
++                body,
++                continuing,
++                break_if,
++            } => Statement::Loop {
++                body: place_returns(body, function, place, variable),
++                continuing,
++                break_if,
++            },
++            Statement::Return { value: Some(value) } => {
++                let expressions = &mut function.expressions;
++                let mut append = |expression| expressions.append(expression, span);
++                let one = |handle| Statement::Emit(Range::new_from_bounds(handle, handle));
++                let value = match variable {
++                    None => {
++                        let result = append(Expression::CallResult(place));
++                        out.push(
++                            Statement::Call {
++                                function: place,
++                                arguments: vec![value],
++                                result: Some(result),
++                            },
++                            span,
++                        );
++                        result
++                    }
++                    Some((pointer, index)) => {
++                        out.push(Statement::Store { pointer, value }, span);
++                        let position = append(Expression::AccessIndex {
++                            base: pointer,
++                            index,
++                        });
++                        let from = append(Expression::Load { pointer: position });
++                        out.push(
++                            Statement::Emit(Range::new_from_bounds(position, from)),
++                            span,
++                        );
++                        let result = append(Expression::CallResult(place));
++                        out.push(
++                            Statement::Call {
++                                function: place,
++                                arguments: vec![from],
++                                result: Some(result),
++                            },
++                            span,
++                        );
++                        out.push(
++                            Statement::Store {
++                                pointer: position,
++                                value: result,
++                            },
++                            span,
++                        );
++                        let all = append(Expression::Load { pointer });
++                        out.push(one(all), span);
++                        all
++                    }
++                };
++                Statement::Return { value: Some(value) }
++            }
++            other => other,
++        };
++        out.push(statement, span);
++    }
++    out
++}
++
++/// Adds the function that moves a position in clip space:
++///
++/// ```wgsl
++/// struct Placement { draw: u32 }
++/// var<immediate> placement: Placement;
++/// fn place(position: vec4<f32>) -> vec4<f32> {
++///     let size = vec2<f32>(vec2(placement.draw, placement.draw >> 16) & vec2(0x7fff));
++///     let at = position.xy;
++///     // By where in its pixel the vertex is, from the centre. Nothing on a whole pixel.
++///     let off = fract((at * 0.5 + 0.5) * size) - 0.5;
++///     let by_pixel = select(4 * move * off * off + 16 * more * off * (0.5 - abs(off)),
++///                           vec2(0), all(abs(off) > vec2(0.498)));
++///     // By where in the viewport the vertex is. Nothing at or past a corner.
++///     let by_viewport = select(move + vec2(more.x, -more.y) * at.x + more.yx * at.y,
++///                              vec2(0), all(abs(at) >= vec2(0.9999)));
++///     // Bit 31: lines, or one triangle. A vertex in perspective keeps `move`.
++///     let flat = select(by_pixel, by_viewport, placement.draw > 0x7fffffff);
++///     let moved = select(move, flat, position.w == 1);
++///     return vec4(at + moved * 2 / size * position.w, position.zw);
++/// }
++/// ```
++fn add_place_function(module: &mut Module, amounts: [f32; 4]) -> Handle<Function> {
++    let mut add_type = |name: Option<&str>, inner| {
++        module.types.insert(
++            Type {
++                name: name.map(|name| name.to_string()),
++                inner,
++            },
++            Span::UNDEFINED,
++        )
++    };
++    let vector = |size, scalar| TypeInner::Vector { size, scalar };
++    let u32_ty = add_type(None, TypeInner::Scalar(Scalar::U32));
++    let vec2u = add_type(None, vector(VectorSize::Bi, Scalar::U32));
++    let vec2f = add_type(None, vector(VectorSize::Bi, Scalar::F32));
++    let vec4f = add_type(None, vector(VectorSize::Quad, Scalar::F32));
++    let placement_ty = add_type(
++        Some("Placement"),
++        TypeInner::Struct {
++            members: vec![StructMember {
++                name: Some("draw".to_string()),
++                ty: u32_ty,
++                binding: None,
++                offset: 0,
++            }],
++            span: IMMEDIATE_SIZE,
++        },
++    );
++    let placement = module.global_variables.append(
++        GlobalVariable {
++            name: Some("placement".to_string()),
++            space: AddressSpace::Immediate,
++            binding: None,
++            ty: placement_ty,
++            init: None,
++            memory_decorations: Default::default(),
++        },
++        Span::UNDEFINED,
++    );
++
++    let mut function = Function {
++        name: Some("place".to_string()),
++        arguments: vec![FunctionArgument {
++            name: Some("position".to_string()),
++            ty: vec4f,
++            binding: None,
++        }],
++        result: Some(FunctionResult {
++            ty: vec4f,
++            binding: None,
++        }),
++        ..Default::default()
++    };
++    let mut add =
++        |expression| function.expressions.append(expression, Span::UNDEFINED);
++
++    // What a function has without a statement comes first.
++    let position = add(Expression::FunctionArgument(0));
++    let placement = add(Expression::GlobalVariable(placement));
++    let zero = add(Expression::ZeroValue(vec2f));
++    let float = |value: f32| Expression::Literal(Literal::F32(value));
++    let [move_x, move_y, more_x, more_y] = amounts;
++    let numbers: Vec<_> = [
++        0.5,
++        2.0,
++        0.498,
++        0.9999,
++        1.0,
++        move_x,
++        move_y,
++        4.0 * move_x,
++        4.0 * move_y,
++        16.0 * more_x,
++        16.0 * more_y,
++        more_x,
++        more_y,
++        -more_y,
++    ]
++    .into_iter()
++    .map(|value| add(float(value)))
++    .collect();
++    let bits = add(Expression::Literal(Literal::U32(16)));
++    let mask = add(Expression::Literal(Literal::U32(0x7fff)));
++    let flat_max = add(Expression::Literal(Literal::U32(0x7fff_ffff)));
++
++    let pair = |x, y| Expression::Compose {
++        ty: vec2f,
++        components: vec![x, y],
++    };
++    let both = |value| Expression::Splat {
++        size: VectorSize::Bi,
++        value,
++    };
++    let binary = |op, left, right| Expression::Binary { op, left, right };
++    let math = |fun, arg| Expression::Math {
++        fun,
++        arg,
++        arg1: None,
++        arg2: None,
++        arg3: None,
++    };
++    let select = |condition, accept, reject| Expression::Select {
++        condition,
++        accept,
++        reject,
++    };
++    let all = |argument| Expression::Relational {
++        fun: RelationalFunction::All,
++        argument,
++    };
++    let part = |base, index| Expression::AccessIndex { base, index };
++    use BinaryOperator as Op;
++    use SwizzleComponent as Sc;
++    let swizzle = |vector, x, y| Expression::Swizzle {
++        size: VectorSize::Bi,
++        vector,
++        pattern: [x, y, Sc::X, Sc::X],
++    };
++
++    let half = add(both(numbers[0]));
++    let first = half;
++    let two = add(both(numbers[1]));
++    let move_ = add(pair(numbers[5], numbers[6]));
++
++    let draw = add(part(placement, 0));
++    let draw = add(Expression::Load { pointer: draw });
++    let high = add(binary(Op::ShiftRight, draw, bits));
++    let size = add(Expression::Compose {
++        ty: vec2u,
++        components: vec![draw, high],
++    });
++    let mask = add(both(mask));
++    let size = add(binary(Op::And, size, mask));
++    let size = add(Expression::As {
++        expr: size,
++        kind: ScalarKind::Float,
++        convert: Some(4),
++    });
++
++    let at = add(swizzle(position, Sc::X, Sc::Y));
++    let z = add(part(position, 2));
++    let w = add(part(position, 3));
++
++    let pixels = add(binary(Op::Multiply, at, half));
++    let pixels = add(binary(Op::Add, pixels, half));
++    let pixels = add(binary(Op::Multiply, pixels, size));
++    let off = add(math(MathFunction::Fract, pixels));
++    let off = add(binary(Op::Subtract, off, half));
++    let reach = add(math(MathFunction::Abs, off));
++    let bend = add(pair(numbers[7], numbers[8]));
++    let bend = add(binary(Op::Multiply, bend, off));
++    let bend = add(binary(Op::Multiply, bend, off));
++    let lean = add(pair(numbers[9], numbers[10]));
++    let lean = add(binary(Op::Multiply, lean, off));
++    let rest = add(binary(Op::Subtract, half, reach));
++    let lean = add(binary(Op::Multiply, lean, rest));
++    let by_pixel = add(binary(Op::Add, bend, lean));
++    let whole = add(both(numbers[2]));
++    let whole = add(binary(Op::Greater, reach, whole));
++    let whole = add(all(whole));
++    let by_pixel = add(select(whole, zero, by_pixel));
++
++    let across = add(pair(numbers[11], numbers[13]));
++    let x = add(swizzle(position, Sc::X, Sc::X));
++    let across = add(binary(Op::Multiply, across, x));
++    let along = add(pair(numbers[12], numbers[11]));
++    let y = add(swizzle(position, Sc::Y, Sc::Y));
++    let along = add(binary(Op::Multiply, along, y));
++    let by_viewport = add(binary(Op::Add, across, along));
++    let by_viewport = add(binary(Op::Add, move_, by_viewport));
++    let far = add(math(MathFunction::Abs, at));
++    let corner = add(both(numbers[3]));
++    let corner = add(binary(Op::GreaterEqual, far, corner));
++    let corner = add(all(corner));
++    let by_viewport = add(select(corner, zero, by_viewport));
++
++    let plain = add(binary(Op::Greater, draw, flat_max));
++    let moved = add(select(plain, by_viewport, by_pixel));
++    let level = add(binary(Op::Equal, w, numbers[4]));
++    let moved = add(select(level, moved, move_));
++
++    let clip = add(binary(Op::Multiply, moved, two));
++    let clip = add(binary(Op::Divide, clip, size));
++    let depth = add(both(w));
++    let clip = add(binary(Op::Multiply, clip, depth));
++    let to = add(binary(Op::Add, at, clip));
++    let last = add(Expression::Compose {
++        ty: vec4f,
++        components: vec![to, z, w],
++    });
++
++    function.body.push(
++        Statement::Emit(Range::new_from_bounds(first, last)),
++        Span::UNDEFINED,
++    );
++    function
++        .body
++        .push(Statement::Return { value: Some(last) }, Span::UNDEFINED);
++    module.functions.append(function, Span::UNDEFINED)
++}

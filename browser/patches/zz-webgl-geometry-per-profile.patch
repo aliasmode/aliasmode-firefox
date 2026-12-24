@@ -116,7 +116,7 @@ diff --git a/dom/canvas/WebGLShader.cpp b/dom/canvas/WebGLShader.cpp
  #include "nsPrintfCString.h"
  #include "nsString.h"
  #include "prenv.h"
-@@ -55,6 +57,93 @@ static void GetCompilationStatusAndLog(gl::GLContext* gl, GLuint shader,
+@@ -55,6 +57,87 @@ static void GetCompilationStatusAndLog(gl::GLContext* gl, GLuint shader,
    *out_success = (compileStatus == LOCAL_GL_TRUE);
  }
  
@@ -147,22 +147,16 @@ diff --git a/dom/canvas/WebGLShader.cpp b/dom/canvas/WebGLShader.cpp
 +// which draws 2D canvases, varies in another way (mozilla/gfx/ProfileRaster.h).
 +static std::string WithProfilePlacement(
 +    const webgl::ShaderValidatorResults& shader, const int maxUniformVectors) {
-+  const auto seed = gfx::profile_raster::Seed();
++  const auto amounts = gfx::profile_raster::VertexPlacement();
 +  // The placement takes one uniform vector beside the page's own.
-+  if (!seed || !sh::CheckVariablesWithinPackingLimits(maxUniformVectors - 1,
-+                                                      shader.mUniforms)) {
++  if (!amounts[0] || !sh::CheckVariablesWithinPackingLimits(
++                         maxUniformVectors - 1, shader.mUniforms)) {
 +    return {};
 +  }
 +
-+  auto draw = gfx::profile_raster::Mix(seed ^ 0x7765626c67656full);
 +  nsAutoCString numbers[4];
 +  for (size_t i = 0; i < 4; ++i) {
-+    // In 1/256 of a pixel: the move from 2 to 14, on each axis, then what the
-+    // place adds to it from 2 to 9.
-+    draw = gfx::profile_raster::Mix(draw + 0x9e3779b97f4a7c15ull);
-+    const double size =
-+        (2 + (i < 2 ? 12 : 7) * (double(draw & 0xFFFFFF) / 0x1000000)) / 256;
-+    numbers[i].AppendFloat((draw >> 63) ? -size : size);
++    numbers[i].AppendFloat(amounts[i]);
 +  }
 +
 +  static constexpr std::string_view kMain = "void main(";
@@ -210,7 +204,7 @@ diff --git a/dom/canvas/WebGLShader.cpp b/dom/canvas/WebGLShader.cpp
  ////////////////////////////////////////////////////////////////////////////////
  
  WebGLShader::WebGLShader(WebGLContext* webgl, GLenum type)
-@@ -108,8 +197,13 @@ void WebGLShader::CompileShader() {
+@@ -108,8 +191,13 @@ void WebGLShader::CompileShader() {
  
    if (!success) return;
  
