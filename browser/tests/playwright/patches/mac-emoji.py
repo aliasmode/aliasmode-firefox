@@ -1,10 +1,10 @@
 """
 Emoji of a macOS identity measure and look as on a Mac.
 
-Core Text draws the pictures of Apple Color Emoji larger than the font up to 24 px
-and gives them widths of their own in whole pixels. The numbers here are those of
-stock Firefox 159.0.1 on macOS 15 (zzz-identity-mac-emoji.patch). Firefox on
-Windows draws no fonts of bitmaps itself, and an identity of macOS there had no
+Core Text draws the pictures of Apple Color Emoji larger than the font up to 24 px,
+puts them on whole pixels and gives them widths of their own. The numbers here are
+those of stock Firefox 159.0.1 on macOS 15 (zzz-identity-mac-emoji.patch). Firefox
+on Windows draws no fonts of bitmaps itself, and an identity of macOS there had no
 emoji. The font of this guard has one picture, a red square, under Apple's name.
 
     python browser/tests/playwright/patches/mac-emoji.py
@@ -21,22 +21,31 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from helpers import font_folder, launch_kwargs  # noqa: E402
 
 FONTS = Path(__file__).resolve().parent / "assets" / "picture-emoji"
-# Font size: the width of an emoji, the side of its picture, how far that reaches below the line.
-STOCK = {8: (11, 10, 2), 12: (16, 15, 3), 16: (21, 20, 4), 20: (23, 22, 3.5), 24: (25, 24, 3), 28: (28, 28, 3.5),
-         32: (32, 32, 4), 64: (64, 64, 8)}
+# Font size: the width of an emoji, the side of its picture, how far that reaches below the line, and where it
+# begins when the text is drawn at 20.25.
+STOCK = {8: (11, 10, 2, 20), 12: (16, 15, 3, 21), 16: (21, 20, 4, 21), 20: (23, 22, 3, 21), 24: (25, 24, 3, 21),
+         28: (28, 28, 3, 20), 32: (32, 32, 4, 20), 64: (64, 64, 8, 20)}
 
 PAGE = """<!doctype html><title>EMOJI</title><body><p id="log"></p><span id="line" style="font:16px 'Apple Color Emoji'">&#x1F600;</span><script>
   const c = document.createElement("canvas"); c.width = c.height = 120;
   const x = c.getContext("2d", {willReadFrequently: true}), out = {}, face = "\\u{1F600}";
+  const ink = (draw) => {
+    x.clearRect(0, 0, 120, 120); draw();
+    const d = x.getImageData(0, 0, 120, 120).data; let l = 999, t = 999, r = -1, b = -1, most = 0;
+    for (let i = 0; i < 14400; i++) if (d[i * 4 + 3] > 63) {
+      l = Math.min(l, i % 120); r = Math.max(r, i % 120); t = Math.min(t, i / 120 | 0); b = Math.max(b, i / 120 | 0);
+      most = Math.max(most, d[i * 4 + 3]); }
+    return [l, t, r, b, most, d[36096]];
+  };
   for (const s of SIZES) {
-    x.clearRect(0, 0, 120, 120); x.font = `${s}px "Apple Color Emoji"`;
-    const m = x.measureText(face); x.fillText(face, 20, 80);
-    const d = x.getImageData(0, 0, 120, 120).data; let l = 999, t = 999, r = -1, b = -1;
-    for (let i = 0; i < 14400; i++) if (d[i * 4 + 3] > 127) {
-      l = Math.min(l, i % 120); r = Math.max(r, i % 120); t = Math.min(t, i / 120 | 0); b = Math.max(b, i / 120 | 0); }
+    x.font = `${s}px "Apple Color Emoji"`; const m = x.measureText(face);
     out[s] = {width: m.width, box: [m.actualBoundingBoxLeft, m.actualBoundingBoxRight, m.actualBoundingBoxAscent,
-      m.actualBoundingBoxDescent], ink: [l, t, r, b], space: x.measureText(" ").width, colour: [...d.slice(36096, 36100)]};
+      m.actualBoundingBoxDescent], space: x.measureText(" ").width, ink: ink(() => x.fillText(face, 20, 80)),
+      between: ink(() => x.fillText(face, 20.25, 80.5))};
   }
+  x.font = '32px "Apple Color Emoji"'; out.stroke = ink(() => x.strokeText(face, 20, 80));
+  x.globalAlpha = 0.5; out.half = ink(() => x.fillText(face, 20, 80)); x.globalAlpha = 1;
+  x.font = 'bold 32px "Apple Color Emoji"'; out.bold = ink(() => x.fillText(face, 20, 80));
   const box = line.getBoundingClientRect(); out.page = [box.width, box.height];
   log.textContent = JSON.stringify(out);
 </script>"""
@@ -65,17 +74,20 @@ def main() -> int:
         page = browser.new_page()
         page.goto(f"http://127.0.0.1:{server.server_port}/")
         seen = json.loads(page.evaluate("() => document.getElementById('log').textContent"))
-    for size, (width, side, depth) in STOCK.items():
+    for size, (width, side, depth, left) in STOCK.items():
         got = seen[str(size)]
         print(f"  {size:3} px {got}")
         want = {"width": width, "box": [1, size + 1, size, math.ceil(size * 0.3125)], "space": size}
         failures += [f"{size} px: {k} {got[k]}, macOS has {v}" for k, v in want.items()
                      if not all(abs(a - b) < 0.02 for a, b in zip(*[x if isinstance(x, list) else [x] for x in (got[k], v)]))]
-        ink = [20, 80 + depth - side, 20 + side - 1, 80 + depth - 1]
-        if max(abs(a - b) for a, b in zip(got["ink"], ink)) > 0.5:
-            failures.append(f"{size} px: the picture is at {got['ink']}, macOS has it at {ink}")
-    if seen["32"]["colour"] != [255, 0, 0, 255]:
-        failures.append(f"the picture has the colour {seen['32']['colour']}, not red")
+        for name, x, y in (("ink", 20, 80), ("between", left, 81)):
+            ink = [x, y + depth - side, x + side - 1, y + depth - 1, 255, 255]
+            if got[name] != ink:
+                failures.append(f"{size} px: the picture is at {got[name]}, macOS has it at {ink}")
+    for name, ink in (("bold", [20, 52, 52, 83, 255, 255]), ("half", [20, 52, 51, 83, 128, 255]), ("stroke", [999, 999, -1, -1, 0, 0])):
+        print(f"  {name} {seen[name]}")
+        if max(abs(a - b) for a, b in zip(seen[name], ink)) > 1 or seen[name][:4] != ink[:4]:
+            failures.append(f"{name}: {seen[name]}, macOS has {ink}")
     if seen["page"] != [21, 21]:
         failures.append(f"in the page an emoji of 16 px is {seen['page']}, macOS has [21, 21]")
     for failure in failures:

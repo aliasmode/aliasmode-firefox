@@ -36,13 +36,22 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
  #include "nsStyleConsts.h"
  #include "nsTextRunTransformations.h"
  #include "nsUGenCategory.h"
-@@ -2232,6 +2235,13 @@ void gfxFont::DrawOneGlyph(uint32_t aGlyphID, const gfx::Point& aPt,
+@@ -2232,6 +2235,22 @@ void gfxFont::DrawOneGlyph(uint32_t aGlyphID, const gfx::Point& aPt,
        }
      }
  
 +    if (mClaimedEmoji) {
-+      if (int(runParams.drawMode) & int(DrawMode::GLYPH_FILL)) {
-+        DrawClaimedEmoji(runParams.dt, textDrawer, fontParams, devPt, aGlyphID);
++      // A stroke draws no pictures on macOS, and bold draws them once more, a
++      // pixel further.
++      if (runParams.drawMode & DrawMode::GLYPH_FILL) {
++        for (int32_t i = 0; i <= fontParams.extraStrikes; ++i) {
++          DrawClaimedEmoji(runParams, fontParams, devPt, aGlyphID);
++          if (fontParams.isVerticalFont) {
++            devPt.y += fontParams.synBoldOnePixelOffset;
++          } else {
++            devPt.x += fontParams.synBoldOnePixelOffset;
++          }
++        }
 +      }
 +      return;
 +    }
@@ -50,7 +59,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
      if (fontParams.haveColorGlyphs && !UseNativeColrFontSupport() &&
          RenderColorGlyph(runParams.dt, runParams.context, textDrawer,
                           fontParams, devPt, aGlyphID)) {
-@@ -2626,7 +2636,7 @@ void gfxFont::Draw(const gfxTextRun* aTextRun, uint32_t aStart, uint32_t aEnd,
+@@ -2626,7 +2645,7 @@ void gfxFont::Draw(const gfxTextRun* aTextRun, uint32_t aStart, uint32_t aEnd,
      // is specified.
      GlyphBufferAzure buffer(aRunParams, fontParams, aImgParams);
      if (fontParams.haveSVGGlyphs || fontParams.haveColorGlyphs ||
@@ -59,13 +68,13 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
          (fontParams.obliqueSkew != 0.0f && fontParams.isVerticalFont &&
           !textDrawer)) {
        if (aRunParams.spacing) {
-@@ -2857,6 +2867,108 @@ bool gfxFont::RenderColorGlyph(DrawTarget* aDrawTarget, gfxContext* aContext,
+@@ -2857,6 +2876,129 @@ bool gfxFont::RenderColorGlyph(DrawTarget* aDrawTarget, gfxContext* aContext,
    return false;
  }
  
 +// AliasMode: how Core Text scales the pictures of Apple Color Emoji, measured in
 +// stock Firefox at 550 sizes: the side of a picture, how far it reaches below
-+// the line, and the width of the glyph, which is rounded.
++// the line, and the tracking, which counts for the width of the glyph.
 +static gfxFloat EmojiSide(gfxFloat aSize) {
 +  return aSize < 16.0 ? aSize * 1.25 : aSize < 24.0 ? aSize / 2 + 12.0 : aSize;
 +}
@@ -76,7 +85,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 +                        : aSize / 8;
 +}
 +
-+static int32_t EmojiAdvance(gfxFloat aSize) {
++static gfxFloat EmojiTracking(gfxFloat aSize) {
 +  static constexpr gfxFloat kSizes[] = {6, 10, 18, 28, 100};
 +  static constexpr gfxFloat kTracking[] = {36, 65.6, 50.5, 3.2, 0};
 +  const gfxFloat size = std::clamp(aSize, kSizes[0], std::end(kSizes)[-1]);
@@ -84,10 +93,9 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 +  while (size > kSizes[i]) {
 +    ++i;
 +  }
-+  const gfxFloat tracking =
-+      std::lerp(kTracking[i - 1], kTracking[i],
-+                (size - kSizes[i - 1]) / (kSizes[i] - kSizes[i - 1]));
-+  return int32_t(floor(EmojiSide(aSize) + aSize * tracking / 800 + 0.5));
++  return aSize / 800 *
++         std::lerp(kTracking[i - 1], kTracking[i],
++                   (size - kSizes[i - 1]) / (kSizes[i] - kSizes[i - 1]));
 +}
 +
 +bool gfxFont::HasEmojiPicture(uint32_t aGID) const {
@@ -96,25 +104,25 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 +  return hb_blob_get_length(png) > 0;
 +}
 +
-+void gfxFont::DrawClaimedEmoji(DrawTarget* aDrawTarget,
-+                               layout::TextDrawTarget* aTextDrawer,
++void gfxFont::DrawClaimedEmoji(const TextRunDrawParams& aRunParams,
 +                               const FontDrawParams& aFontParams,
 +                               const Point& aPoint, uint32_t aGlyphId) {
-+  if (aTextDrawer) {
-+    aTextDrawer->FoundUnsupportedFeature();
++  if (aRunParams.textDrawer) {
++    aRunParams.textDrawer->FoundUnsupportedFeature();
 +    return;
 +  }
 +
-+  // The scale of the canvas counts for the size of the picture.
-+  const Matrix transform = aDrawTarget->GetTransform();
++  // The scale of the canvas counts for the size of the picture, whose side is a
++  // whole number of pixels.
++  const Matrix transform = aRunParams.dt->GetTransform();
 +  const gfxFloat scale = sqrt(fabs(transform.Determinant()));
 +  if (!(scale > 0.0)) {
 +    return;
 +  }
 +  const gfxFloat size = GetAdjustedSize() * scale;
-+  const gfxFloat side = EmojiSide(size);
++  const Float side = Float(std::max(floor(EmojiSide(size) + 0.5), 1.0));
 +  constexpr int32_t kPictureSide = 160;
-+  const int32_t pixels = int32_t(std::clamp(ceil(side), 1.0, gfxFloat(kPictureSide)));
++  const int32_t pixels = std::min(int32_t(side), kPictureSide);
 +
 +  RefPtr<SourceSurface> picture;
 +  {
@@ -157,18 +165,40 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 +  if (!picture) {
 +    return;
 +  }
-+  aDrawTarget->DrawSurface(
-+      picture,
-+      Rect(aPoint.x, aPoint.y + Float((EmojiDepth(size) - side) / scale),
-+           Float(side / scale), Float(side / scale)),
-+      Rect(Point(), Size(picture->GetSize())), DrawSurfaceOptions(),
-+      aFontParams.drawOptions);
++
++  DrawOptions options = aFontParams.drawOptions;
++  DeviceColor color;
++  if (aRunParams.context->GetDeviceColor(color)) {
++    options.mAlpha *= color.a;
++  }
++
++  // Where the picture begins from the origin of the glyph, in pixels.
++  const Point start(Float(EmojiTracking(size) * 0.39),
++                    Float(ceil(EmojiDepth(size) - 0.5)) - side);
++  Rect place(aPoint + start / Float(scale), Size(side, side) / Float(scale));
++  const bool upright = FuzzyEqual(transform._12, 0.0f) &&
++                       FuzzyEqual(transform._21, 0.0f) &&
++                       transform._11 > 0.0f && transform._22 > 0.0f;
++  if (upright) {
++    // It stands on whole pixels. Skia knows its place in quarters of a pixel.
++    const Point at = transform.TransformPoint(aPoint);
++    place.MoveTo(floorf(floorf(at.x * 4 + 0.5f) / 4 + start.x + 0.5f),
++                 floorf(at.y + 0.5f) + start.y);
++    place.SizeTo(side, side);
++    aRunParams.dt->SetTransform(Matrix());
++  }
++  aRunParams.dt->DrawSurface(picture, place,
++                             Rect(Point(), Size(picture->GetSize())),
++                             DrawSurfaceOptions(), options);
++  if (upright) {
++    aRunParams.dt->SetTransform(transform);
++  }
 +}
 +
  void gfxFont::ColorGlyphCache::SetColors(sRGBColor aCurrentColor,
                                           FontPalette* aPalette) {
    if (aCurrentColor != mCurrentColor || aPalette != mPalette) {
-@@ -4513,11 +4625,13 @@ void gfxFont::InitClaimedMetrics() {
+@@ -4513,11 +4655,13 @@ void gfxFont::InitClaimedMetrics() {
      return mFontEntry->HasFontTable(aTag);
    };
    const uint32_t upem = mFontEntry->UnitsPerEm();
@@ -183,7 +213,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
          has(TRUETYPE_TAG('C', 'F', 'F', ' ')) ||
          has(TRUETYPE_TAG('C', 'F', 'F', '2')))) {
      return;
-@@ -4532,6 +4646,7 @@ void gfxFont::InitClaimedMetrics() {
+@@ -4532,6 +4676,7 @@ void gfxFont::InitClaimedMetrics() {
  
    mAdjustedSize = GetAdjustedSize();
    mFUnitsConvFactor = float(mAdjustedSize / upem);
@@ -191,17 +221,19 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
  
    // DirectWrite simulates bold for fonts of the computer
    // (gfx.font_rendering.directwrite.bold_simulation); all others are drawn more
-@@ -4701,6 +4816,9 @@ void gfxFont::InitClaimedMetrics() {
+@@ -4701,6 +4846,11 @@ void gfxFont::InitClaimedMetrics() {
  
  int32_t gfxFont::GetClaimedGlyphAdvance(uint32_t aGID) const {
    int32_t units = hb_font_get_glyph_h_advance(mDesignFont, aGID);
 +  if (mClaimedEmoji && units > 0 && HasEmojiPicture(aGID)) {
-+    return EmojiAdvance(mAdjustedSize) * 65536;
++    return int32_t(floor(EmojiSide(mAdjustedSize) +
++                         EmojiTracking(mAdjustedSize) + 0.5)) *
++           65536;
 +  }
    hb_glyph_extents_t box;
    if (mClaimedBoldUnits && units > 0 &&
        hb_font_get_glyph_extents(mDesignFont, aGID, &box) && box.width) {
-@@ -4716,6 +4834,16 @@ int32_t gfxFont::GetClaimedGlyphAdvance(uint32_t aGID) const {
+@@ -4716,6 +4866,16 @@ int32_t gfxFont::GetClaimedGlyphAdvance(uint32_t aGID) const {
  }
  
  bool gfxFont::GetClaimedGlyphBounds(uint16_t aGID, gfxRect* aBounds) const {
@@ -221,16 +253,17 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 diff --git a/gfx/thebes/gfxFont.h b/gfx/thebes/gfxFont.h
 --- a/gfx/thebes/gfxFont.h
 +++ b/gfx/thebes/gfxFont.h
-@@ -2150,6 +2150,8 @@ class gfxFont {
-   enum class ClaimedOS : uint8_t { Host, Windows, MacOS };
-   static ClaimedOS GetClaimedOS();
-   bool HasClaimedMetrics() const { return !!mDesignFont; }
-+  // Whether this is the emoji font of macOS on another OS.
-+  bool HasClaimedEmoji() const { return mClaimedEmoji; }
+@@ -1891,6 +1891,9 @@ class gfxFont {
  
-   // The advance of a glyph on the claimed OS, in 16.16 pixels.
-   int32_t GetClaimedGlyphAdvance(uint32_t aGID) const;
-@@ -2445,6 +2447,15 @@ class gfxFont {
+   bool ApplySyntheticBold() const { return mApplySyntheticBold; }
+ 
++  // AliasMode: whether this is the emoji font of macOS on another OS.
++  bool HasClaimedEmoji() const { return mClaimedEmoji; }
++
+   float AngleForSyntheticOblique() const;
+   float SkewForSyntheticOblique() const;
+ 
+@@ -2445,6 +2448,14 @@ class gfxFont {
    // Whether the claimed OS gives the shaper the widths of the glyphs
    // (ProvidesGlyphWidths), not the table.
    bool mClaimedFontWidths = false;
@@ -239,8 +272,7 @@ diff --git a/gfx/thebes/gfxFont.h b/gfx/thebes/gfxFont.h
 +  bool mClaimedEmoji = false;
 +  // Whether a glyph of it has a picture; a space or a digit has none.
 +  bool HasEmojiPicture(uint32_t aGID) const;
-+  void DrawClaimedEmoji(DrawTarget* aDrawTarget,
-+                        mozilla::layout::TextDrawTarget* aTextDrawer,
++  void DrawClaimedEmoji(const TextRunDrawParams& aRunParams,
 +                        const FontDrawParams& aFontParams,
 +                        const mozilla::gfx::Point& aPoint, uint32_t aGlyphId);
  
