@@ -229,7 +229,11 @@ def identity(seed: int) -> dict:
                   i_know_what_im_doing=True)
     if os.environ.get("CAMOUFOX_EXECUTABLE_PATH"):
         kwargs["executable_path"] = os.environ["CAMOUFOX_EXECUTABLE_PATH"]
-    return launch_options(**kwargs)
+    options = launch_options(**kwargs)
+    # The launcher leaves a Linux identity the fonts of the package only, which have no letters: text is boxes, and
+    # straight edges are the same for every seed. The app gives it the computer's fonts.
+    options["env"].pop("FONTCONFIG_FILE", None)
+    return options
 
 
 def with_seed(options: dict, seed: int) -> dict:
