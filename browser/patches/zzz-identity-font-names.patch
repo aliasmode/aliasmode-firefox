@@ -1,0 +1,448 @@
+AliasMode: a page finds fonts by the names of the OS it is told.
+
+Every OS has font names of its own beside those in the files, and a page of an
+identity of another OS could read which OS the computer has: Windows resolves
+"Helvetica" and "MS Shell Dlg 2" to its own fonts, a Mac knows its system font
+as "-apple-system", fontconfig has aliases for most common names. For such an
+identity the names of the host's OS do not work any more, those of the claimed
+one do: the 28 substitutes of Windows 11, "-apple-system" and local() by the
+name of a family for macOS. A variable font of the font pack is one face, as
+DirectWrite and Core Text have it, where fontconfig also lists its instances.
+Impact is a bold font for Core Text, so macOS does not make it bolder.
+Identities of the host's own OS, and the browser's own windows, are as before.
+
+diff --git a/gfx/thebes/CoreTextFontList.cpp b/gfx/thebes/CoreTextFontList.cpp
+--- a/gfx/thebes/CoreTextFontList.cpp
++++ b/gfx/thebes/CoreTextFontList.cpp
+@@ -1587,6 +1587,24 @@ already_AddRefed<gfxFontEntry> CoreTextFontList::LookupLocalFont(
+       MakeRefPtr<CTFontEntry>(aFontName, fontRef, aWeightForEntry,
+                               aWidthForEntry, aStyleForEntry, false, true);
+   fe->mFamilyName = familyName;
++
++  // AliasMode: Core Graphics also finds a font by its family name and by the
++  // name of an instance of a variable font. Other OSes know a font by its full
++  // name and its PostScript name alone.
++  if (IsForeignIdentity(aFontVisibilityProvider)) {
++    gfxFontEntry::AutoTable nameTable(fe, TRUETYPE_TAG('n', 'a', 'm', 'e'));
++    const auto hasName = [&](uint32_t aNameId) {
++      nsAutoCString fontName;
++      return nameTable &&
++             NS_SUCCEEDED(gfxFontUtils::ReadCanonicalName(nameTable, aNameId,
++                                                          fontName)) &&
++             fontName.Equals(aFontName, nsCaseInsensitiveCStringComparator);
++    };
++    if (!hasName(gfxFontUtils::NAME_ID_FULL) &&
++        !hasName(gfxFontUtils::NAME_ID_POSTSCRIPT)) {
++      return nullptr;
++    }
++  }
+   return fe.forget();
+ }
+ 
+@@ -1639,7 +1657,9 @@ bool CoreTextFontList::FindAndAddFamiliesLocked(
+     StyleGenericFontFamily aGeneric, const nsACString& aFamily,
+     nsTArray<FamilyAndGeneric>* aOutput, FindFamiliesFlags aFlags,
+     gfxFontStyle* aStyle, nsAtom* aLanguage, gfxFloat aDevToCssSize) {
+-  if (aFamily.EqualsLiteral(kSystemFont_system)) {
++  // AliasMode: no OS but macOS has this name.
++  if (aFamily.EqualsLiteral(kSystemFont_system) &&
++      !IsForeignIdentity(aFontVisibilityProvider)) {
+     // Search for special system font name, -apple-system. This is not done via
+     // the shared fontlist because the hidden system font may not be included
+     // there; we create a separate gfxFontFamily to manage this family.
+diff --git a/gfx/thebes/SharedFontList.cpp b/gfx/thebes/SharedFontList.cpp
+--- a/gfx/thebes/SharedFontList.cpp
++++ b/gfx/thebes/SharedFontList.cpp
+@@ -3,6 +3,7 @@
+  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+ 
+ #include "SharedFontList-impl.h"
++#include "MaskConfig.hpp"
+ #include "gfxFont.h"
+ #include "gfxFontUtils.h"
+ #include "gfxPlatformFontList.h"
+@@ -261,6 +262,14 @@ void Family::AddFaces(FontList* aList, const nsTArray<Face::InitData>& aFaces) {
+       Pointer fp = aList->Alloc(sizeof(Face));
+       auto* face = fp.ToPtr<Face>(aList);
+       (void)new (face) Face(aList, *initData);
++#ifndef XP_MACOSX
++      // AliasMode: Core Text calls Impact a bold font, so macOS never makes it
++      // bolder.
++      if (MaskConfig::GetSpoofedOS() == MaskConfig::SpoofedOS::MacOS &&
++          Key().AsString(aList).EqualsLiteral("impact")) {
++        face->mWeight = mozilla::WeightRange(mozilla::FontWeight::BOLD);
++      }
++#endif
+       facePtrs[i] = fp;
+       if (initData->mCharMap) {
+         face->SetCharacterMap(aList, initData->mCharMap, this);
+diff --git a/gfx/thebes/gfxDWriteFontList.cpp b/gfx/thebes/gfxDWriteFontList.cpp
+--- a/gfx/thebes/gfxDWriteFontList.cpp
++++ b/gfx/thebes/gfxDWriteFontList.cpp
+@@ -2164,6 +2164,13 @@ bool gfxDWriteFontList::FindAndAddFamiliesLocked(
+     StyleGenericFontFamily aGeneric, const nsACString& aFamily,
+     nsTArray<FamilyAndGeneric>* aOutput, FindFamiliesFlags aFlags,
+     gfxFontStyle* aStyle, nsAtom* aLanguage, gfxFloat aDevToCssSize) {
++  // AliasMode: the substitutes are names of Windows ("Helv", "MS Shell Dlg").
++  if (IsForeignIdentity(aFontVisibilityProvider)) {
++    return gfxPlatformFontList::FindAndAddFamiliesLocked(
++        aFontVisibilityProvider, aGeneric, aFamily, aOutput, aFlags, aStyle,
++        aLanguage, aDevToCssSize);
++  }
++
+   nsAutoCString keyName(aFamily);
+   BuildKeyNameFromFontName(keyName);
+ 
+diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFontList.cpp
+--- a/gfx/thebes/gfxFcPlatformFontList.cpp
++++ b/gfx/thebes/gfxFcPlatformFontList.cpp
+@@ -4,6 +4,7 @@
+ 
+ #include "gfxFcPlatformFontList.h"
+ 
++#include "MaskConfig.hpp"
+ #include "SharedFontList-impl.h"
+ #include "gfxFT2Utils.h"
+ #include "gfxFont.h"
+@@ -1978,7 +1979,8 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
+   // This enables us to count how many known Base fonts are present.
+   auto addPattern = [this, &families, &faces](
+                         FcPattern* aPattern, FcChar8*& aLastFamilyName,
+-                        nsCString& aFamilyName, bool aAppFont) -> bool {
++                        nsCString& aFamilyName, bool aAppFont,
++                        bool aHasFaceNames) -> bool {
+     // get canonical name
+     uint32_t cIndex = FindCanonicalNameIndex(aPattern, FC_FAMILYLANG);
+     FcChar8* canonical = nullptr;
+@@ -2067,7 +2069,7 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
+     const bool singleName = n == 1;
+     faceList->Add(std::move(initData), singleName);
+ 
+-    if (IsNonVariableOrNamedInstance(aPattern)) {
++    if (aHasFaceNames || IsNonVariableOrNamedInstance(aPattern)) {
+       // map the psname, fullname ==> font family for local font lookups
+       nsAutoCString psname, fullname;
+       GetFaceNames(aPattern, aFamilyName, psname, fullname);
+@@ -2106,6 +2108,57 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
+     FcChar8* lastFamilyName = (FcChar8*)"";
+     RefPtr<gfxFontconfigFontFamily> fontFamily;
+     nsAutoCString familyName;
++
++    // AliasMode: for a variable font fontconfig lists a font for the default
++    // and one for every named instance beside the variable font itself, and
++    // Firefox picks one of those: text kept the optical size of the instance
++    // where Windows and macOS use the size of the text (Sitka was 16% wider),
++    // and local() knew the name of every instance. For an identity of such an
++    // OS the variable font of the font pack stands alone, with the names of its
++    // default.
++    nsTHashMap<nsCStringHashKey, FcPattern*> defaultInstances;
++    const auto osHasNoInstances = [&] {
++      const auto os = MaskConfig::GetSpoofedOS();
++      return aAppFonts && (os == MaskConfig::SpoofedOS::Windows ||
++                           os == MaskConfig::SpoofedOS::MacOS);
++    }();
++    const auto isVariable = [](FcPattern* aPattern) {
++      FcBool value;
++      return FcPatternGetBool(aPattern, FC_VARIABLE, 0, &value) ==
++                 FcResultMatch &&
++             value;
++    };
++    // The file and the font in it; the instance is in the upper half.
++    const auto faceKey = [](FcPattern* aPattern, int* aInstance) {
++      nsCString key;
++      FcChar8* file;
++      int index = 0;
++      if (FcPatternGetString(aPattern, FC_FILE, 0, &file) == FcResultMatch) {
++        FcPatternGetInteger(aPattern, FC_INDEX, 0, &index);
++        key.Assign(ToCharPtr(file));
++        key.Append(':');
++        key.AppendInt(index & 0xffff);
++      }
++      *aInstance = index >> 16;
++      return key;
++    };
++    if (osHasNoInstances) {
++      int instance;
++      for (int f = 0; f < aFontSet->nfont; f++) {
++        if (isVariable(aFontSet->fonts[f])) {
++          defaultInstances.InsertOrUpdate(
++              faceKey(aFontSet->fonts[f], &instance), nullptr);
++        }
++      }
++      for (int f = 0; f < aFontSet->nfont; f++) {
++        FcPattern* pattern = aFontSet->fonts[f];
++        auto entry = defaultInstances.Lookup(faceKey(pattern, &instance));
++        if (entry && !instance && !isVariable(pattern)) {
++          entry.Data() = pattern;
++        }
++      }
++    }
++
+     for (int f = 0; f < aFontSet->nfont; f++) {
+       FcPattern* pattern = aFontSet->fonts[f];
+ 
+@@ -2115,6 +2168,17 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
+       if (FcPatternGetString(pattern, FC_FILE, 0, &path) != FcResultMatch) {
+         continue;
+       }
++
++      FcPattern* defaultInstance = nullptr;
++      if (osHasNoInstances) {
++        int instance;
++        if (auto entry = defaultInstances.Lookup(faceKey(pattern, &instance))) {
++          if (!isVariable(pattern)) {
++            continue;
++          }
++          defaultInstance = entry.Data();
++        }
++      }
+       if (access(reinterpret_cast<const char*>(path), F_OK | R_OK) != 0) {
+         continue;
+       }
+@@ -2156,7 +2220,20 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
+       if (IsTrueTypeOrOpenTypeFont(clone)) {
+         FcPatternDel(clone, FC_CHARSET);
+       }
+-      if (addPattern(clone, lastFamilyName, familyName, aAppFonts)) {
++      if (defaultInstance) {
++        for (const char* object :
++             {FC_FULLNAME, FC_FULLNAMELANG, FC_POSTSCRIPT_NAME}) {
++          FcChar8* name;
++          FcPatternDel(clone, object);
++          for (int n = 0; FcPatternGetString(defaultInstance, object, n,
++                                             &name) == FcResultMatch;
++               n++) {
++            FcPatternAddString(clone, object, name);
++          }
++        }
++      }
++      if (addPattern(clone, lastFamilyName, familyName, aAppFonts,
++                     !!defaultInstance)) {
+         ++count;
+       }
+       MOZ_POP_THREAD_SAFETY
+@@ -2473,11 +2550,17 @@ bool gfxFcPlatformFontList::FindAndAddFamiliesLocked(
+   nsAutoCString familyName(aFamily);
+   ToLowerCase(familyName);
+ 
++  // AliasMode: fontconfig's aliases ("Palatino", "system-ui") and the names of
++  // its generics ("Sans", "Mono") are families of a Linux computer alone.
++  const bool isForeign = IsForeignIdentity(aFontVisibilityProvider);
++
+   if (!(aFlags & FindFamiliesFlags::eQuotedFamilyName)) {
+     // deprecated generic names are explicitly converted to standard generics
+     bool isDeprecatedGeneric = false;
+-    if (familyName.EqualsLiteral("sans") ||
+-        familyName.EqualsLiteral("sans serif")) {
++    if (isForeign) {
++      // not a generic of this OS
++    } else if (familyName.EqualsLiteral("sans") ||
++               familyName.EqualsLiteral("sans serif")) {
+       familyName.AssignLiteral("sans-serif");
+       isDeprecatedGeneric = true;
+     } else if (familyName.EqualsLiteral("mono")) {
+@@ -2498,6 +2581,12 @@ bool gfxFcPlatformFontList::FindAndAddFamiliesLocked(
+     }
+   }
+ 
++  if (isForeign) {
++    return gfxPlatformFontList::FindAndAddFamiliesLocked(
++        aFontVisibilityProvider, aGeneric, aFamily, aOutput, aFlags, aStyle,
++        aLanguage, aDevToCssSize);
++  }
++
+   // fontconfig allows conditional substitutions in such a way that it's
+   // difficult to distinguish an explicit substitution from other suggested
+   // choices. To sniff out explicit substitutions, compare the substitutions
+diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList.cpp
+--- a/gfx/thebes/gfxPlatformFontList.cpp
++++ b/gfx/thebes/gfxPlatformFontList.cpp
+@@ -1112,6 +1112,11 @@ gfxFontEntry* gfxPlatformFontList::LookupInFaceNameLists(
+   return lookup;
+ }
+ 
++// AliasMode: the OS of a page whose context presents another one than the
++// host's, else None.
++static MaskConfig::SpoofedOS ForeignIdentityOS(
++    FontVisibilityProvider* aFontVisibilityProvider);
++
+ already_AddRefed<gfxFontEntry> gfxPlatformFontList::LookupInSharedFaceNameList(
+     FontVisibilityProvider* aFontVisibilityProvider,
+     const nsACString& aFaceName, WeightRange aWeightForEntry,
+@@ -1133,6 +1138,15 @@ already_AddRefed<gfxFontEntry> gfxPlatformFontList::LookupInSharedFaceNameList(
+   } else {
+     list->SearchForLocalFace(keyName, &family, &face);
+   }
++  // AliasMode: Core Graphics also takes the name of a family, for its regular
++  // face.
++  if (!face && ForeignIdentityOS(aFontVisibilityProvider) ==
++                   MaskConfig::SpoofedOS::MacOS) {
++    family = list->FindFamily(keyName);
++    if (family && (family->IsInitialized() || InitializeFamily(family))) {
++      face = family->FindFaceForStyle(list, gfxFontStyle());
++    }
++  }
+   if (!face || !family) {
+     return nullptr;
+   }
+@@ -1815,6 +1829,45 @@ bool gfxPlatformFontList::FindAndAddFamilies(
+   return didFind;
+ }
+ 
++// AliasMode: the names that Windows 11 gives fonts beside their own, in lower
++// case: HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontSubstitutes and
++// what gfxDWriteFontList adds for DirectWrite. Stock Firefox knows them as
++// families there, and local() does not.
++struct WindowsFontSubstitute {
++  const char* mName;
++  const char* mFamily;
++};
++static const WindowsFontSubstitute kWindowsFontSubstitutes[] = {
++    {"arabic transparent", "arial"},
++    {"arial baltic", "arial"},
++    {"arial ce", "arial"},
++    {"arial cyr", "arial"},
++    {"arial greek", "arial"},
++    {"arial tur", "arial"},
++    {"courier", "courier new"},
++    {"courier new baltic", "courier new"},
++    {"courier new ce", "courier new"},
++    {"courier new cyr", "courier new"},
++    {"courier new greek", "courier new"},
++    {"courier new tur", "courier new"},
++    {"helv", "microsoft sans serif"},
++    {"helvetica", "arial"},
++    {"ms sans serif", "microsoft sans serif"},
++    {"ms serif", "times new roman"},
++    {"ms shell dlg", "microsoft sans serif"},
++    {"ms shell dlg 2", "tahoma"},
++    {"roman", "times new roman"},
++    {"small fonts", "arial"},
++    {"tahoma armenian", "tahoma"},
++    {"times", "times new roman"},
++    {"times new roman baltic", "times new roman"},
++    {"times new roman ce", "times new roman"},
++    {"times new roman cyr", "times new roman"},
++    {"times new roman greek", "times new roman"},
++    {"times new roman tur", "times new roman"},
++    {"tms rmn", "times new roman"},
++};
++
+ bool gfxPlatformFontList::FindAndAddFamiliesLocked(
+     FontVisibilityProvider* aFontVisibilityProvider,
+     StyleGenericFontFamily aGeneric, const nsACString& aFamily,
+@@ -1823,8 +1876,31 @@ bool gfxPlatformFontList::FindAndAddFamiliesLocked(
+   nsAutoCString key;
+   GenerateFontListKey(aFamily, key);
+ 
++  // AliasMode: the names that the OS of the page's context resolves itself.
++  // -apple-system is the system font of macOS; its file has a family name that
++  // macOS does not let a page use, so the page's font list does not hold it.
++  bool isSystemFont = false;
++  switch (ForeignIdentityOS(aFontVisibilityProvider)) {
++    case MaskConfig::SpoofedOS::Windows:
++      for (const auto& substitute : kWindowsFontSubstitutes) {
++        if (key.EqualsASCII(substitute.mName)) {
++          key.AssignASCII(substitute.mFamily);
++          break;
++        }
++      }
++      break;
++    case MaskConfig::SpoofedOS::MacOS:
++      if (aFamily.EqualsLiteral("-apple-system")) {
++        key.AssignLiteral("system font");
++        isSystemFont = true;
++      }
++      break;
++    default:
++      break;
++  }
++
+   // Per-context font list filtering
+-  {
++  if (!isSystemFont) {
+     uint32_t ctx = mozilla::dom::FontListManager::GetCurrentContext();
+     if (ctx != 0 && mozilla::dom::FontListManager::HasFontList(ctx)) {
+       if (!mozilla::dom::FontListManager::IsFontAllowed(ctx, key)) {
+@@ -1839,7 +1915,7 @@ bool gfxPlatformFontList::FindAndAddFamiliesLocked(
+                               : FontVisibility::User;
+ 
+   // Camoufox: content only ever resolves families from the spoofed font list.
+-  if ((!(aFlags & FindFamiliesFlags::eHostGenericFamily) &&
++  if ((!isSystemFont && !(aFlags & FindFamiliesFlags::eHostGenericFamily) &&
+        MaskedFontListBlocks(aFontVisibilityProvider, key)) ||
+       HidesDotFamilyName(aFontVisibilityProvider, key)) {
+     return false;
+@@ -2337,9 +2413,7 @@ void gfxPlatformFontList::MaybeRemoveCmap(gfxCharacterMap* aCharMap,
+ // document's context presents, or None to resolve it as the host does. Chrome
+ // documents are not reachable by the page and keep the host's: pointing the
+ // browser's own UI at a family from another OS leaves it falling back to the
+-// default serif font (daijro/camoufox#695). So does a native identity: on macOS
+-// the real system font is -apple-system (SF Pro), which Helvetica does not
+-// match (measured 2026-09-14: ascent 16 vs 13, 537.6 vs 526.6 px).
++// default serif font (daijro/camoufox#695). So does a native identity.
+ static MaskConfig::SpoofedOS SystemUISpoofedOS(
+     FontVisibilityProvider* aFontVisibilityProvider) {
+   using MaskConfig::SpoofedOS;
+@@ -2372,6 +2446,27 @@ bool gfxPlatformFontList::IsLinuxIdentity(
+          MaskConfig::SpoofedOS::Linux;
+ }
+ 
++static MaskConfig::SpoofedOS ForeignIdentityOS(
++    FontVisibilityProvider* aFontVisibilityProvider) {
++  // No provider: a lookup of the browser itself.
++  const auto os = aFontVisibilityProvider
++                      ? SystemUISpoofedOS(aFontVisibilityProvider)
++                      : MaskConfig::SpoofedOS::None;
++#ifdef MOZ_WIDGET_GTK
++  if (os == MaskConfig::SpoofedOS::Linux) {
++    return MaskConfig::SpoofedOS::None;
++  }
++#endif
++  return os;
++}
++
++/* static */
++bool gfxPlatformFontList::IsForeignIdentity(
++    FontVisibilityProvider* aFontVisibilityProvider) {
++  return ForeignIdentityOS(aFontVisibilityProvider) !=
++         MaskConfig::SpoofedOS::None;
++}
++
+ #ifdef MOZ_WIDGET_GTK
+ // AliasMode: the keywords named "Ubuntu" on every host, a family most hosts do
+ // not have (Ubuntu 24.04's own is "Ubuntu Sans") and no font list named: a page
+@@ -2408,9 +2503,16 @@ static void GetSystemUIFontFamilies(
+     FontVisibilityProvider* aFontVisibilityProvider,
+     [[maybe_unused]] nsAtom* aLangGroup, nsTArray<nsCString>& aFamilies) {
+   switch (SystemUISpoofedOS(aFontVisibilityProvider)) {
+-    case MaskConfig::SpoofedOS::MacOS:
+-      *aFamilies.AppendElement() = "Helvetica"_ns;
++    case MaskConfig::SpoofedOS::MacOS: {
++      *aFamilies.AppendElement() = "-apple-system"_ns;
++      // Without the font pack of macOS. It does not match the system font
++      // (537.6 against 526.6 px).
++      auto* list = gfxPlatformFontList::PlatformFontList()->SharedFontList();
++      if (!list || !list->FindFamily("system font"_ns)) {
++        *aFamilies.AppendElement() = "Helvetica"_ns;
++      }
+       return;
++    }
+     case MaskConfig::SpoofedOS::Windows:
+       *aFamilies.AppendElement() = "Segoe UI"_ns;
+       return;
+diff --git a/gfx/thebes/gfxPlatformFontList.h b/gfx/thebes/gfxPlatformFontList.h
+--- a/gfx/thebes/gfxPlatformFontList.h
++++ b/gfx/thebes/gfxPlatformFontList.h
+@@ -684,6 +684,11 @@ class gfxPlatformFontList : public gfxFontInfoLoader {
+   // context presents Linux.
+   static bool IsLinuxIdentity(FontVisibilityProvider* aFontVisibilityProvider);
+ 
++  // AliasMode: whether aFontVisibilityProvider is a page whose context presents
++  // another OS than the host's. The host's own names for fonts are not for it.
++  static bool IsForeignIdentity(
++      FontVisibilityProvider* aFontVisibilityProvider);
++
+ #ifdef MOZ_WIDGET_GTK
+   // AliasMode: the desktop font a Linux identity shows on a Linux host, for a
+   // CSS2 system-font keyword or a form control: the host's own when the

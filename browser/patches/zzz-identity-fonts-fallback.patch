@@ -1,0 +1,246 @@
+AliasMode: characters fall back to the fonts of the OS a page is told.
+
+For a character that the page's fonts do not have, Firefox asks the platform:
+first a list per script, then the system (DirectWrite, Core Text, fontconfig).
+An identity of another OS got the host's choice, which a page can measure. It
+now gets the list that gfxWindowsPlatform or gfxPlatformMac has, and for Windows
+the order in which DirectWrite tries the families after it.
+
+diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList.cpp
+--- a/gfx/thebes/gfxPlatformFontList.cpp
++++ b/gfx/thebes/gfxPlatformFontList.cpp
+@@ -59,6 +59,7 @@ using mozilla::intl::Locale;
+ using mozilla::intl::LocaleParser;
+ using mozilla::intl::LocaleService;
+ using mozilla::intl::OSPreferences;
++using mozilla::intl::Script;
+ 
+ #define LOG_FONTLIST(args) \
+   MOZ_LOG(gfxPlatform::GetLog(eGfxLog_fontlist), LogLevel::Debug, args)
+@@ -1416,13 +1417,212 @@ already_AddRefed<gfxFont> gfxPlatformFontList::SystemFindFontForChar(
+ 
+ #define NUM_FALLBACK_FONTS 8
+ 
++// AliasMode: the fonts for a character that the fonts of the page do not have,
++// where the page's context presents another OS than the host's. First what
++// gfxWindowsPlatform and gfxPlatformMac name for its script, as far as the OS
++// comes with the font and another one of its fonts has the script too.
++struct ScriptFont {
++  Script mScript;
++  const char* mFamily;
++};
++static const ScriptFont kWindowsScriptFonts[] = {
++    {Script::BOPOMOFO, "SimSun"},
++    {Script::HAN_WITH_BOPOMOFO, "SimSun"},
++    {Script::SIMPLIFIED_HAN, "SimSun"},
++    {Script::HAN, "SimSun"},
++    {Script::HIRAGANA, "Yu Gothic"},
++    {Script::KATAKANA, "Yu Gothic"},
++    {Script::KATAKANA_OR_HIRAGANA, "Yu Gothic"},
++    {Script::JAPANESE, "Yu Gothic"},
++    {Script::HIRAGANA, "MS PGothic"},
++    {Script::KATAKANA, "MS PGothic"},
++    {Script::KATAKANA_OR_HIRAGANA, "MS PGothic"},
++    {Script::JAPANESE, "MS PGothic"},
++    {Script::HANGUL, "Malgun Gothic"},
++    {Script::JAMO, "Malgun Gothic"},
++    {Script::KOREAN, "Malgun Gothic"},
++    {Script::YI, "Microsoft Yi Baiti"},
++    {Script::MONGOLIAN, "Mongolian Baiti"},
++    {Script::TIBETAN, "Microsoft Himalaya"},
++    {Script::PHAGS_PA, "Microsoft PhagsPa"},
++    {Script::THAANA, "MV Boli"},
++    {Script::BENGALI, "Nirmala UI"},
++    {Script::DEVANAGARI, "Nirmala UI"},
++    {Script::GUJARATI, "Nirmala UI"},
++    {Script::GURMUKHI, "Nirmala UI"},
++    {Script::KANNADA, "Nirmala UI"},
++    {Script::MALAYALAM, "Nirmala UI"},
++    {Script::ORIYA, "Nirmala UI"},
++    {Script::TAMIL, "Nirmala UI"},
++    {Script::TELUGU, "Nirmala UI"},
++    {Script::MYANMAR, "Myanmar Text"},
++    {Script::THAI, "Tahoma"},
++    {Script::THAI, "Leelawadee UI"},
++    {Script::TAI_LE, "Microsoft Tai Le"},
++    {Script::NEW_TAI_LUE, "Microsoft New Tai Lue"},
++    {Script::NKO, "Ebrima"},
++    {Script::VAI, "Ebrima"},
++};
++static const ScriptFont kMacScriptFonts[] = {
++    {Script::COMMON, "Lucida Grande"},
++    {Script::INHERITED, "Lucida Grande"},
++    {Script::LATIN, "Lucida Grande"},
++    {Script::CYRILLIC, "Lucida Grande"},
++    {Script::GREEK, "Lucida Grande"},
++    {Script::BOPOMOFO, "Songti SC"},
++    {Script::HAN_WITH_BOPOMOFO, "Songti SC"},
++    {Script::SIMPLIFIED_HAN, "Songti SC"},
++    {Script::HAN, "Songti SC"},
++    {Script::TRADITIONAL_HAN, "Songti TC"},
++    {Script::TRADITIONAL_HAN_WITH_LATIN, "Songti TC"},
++    {Script::HIRAGANA, "Hiragino Sans"},
++    {Script::KATAKANA, "Hiragino Sans"},
++    {Script::JAPANESE, "Hiragino Sans"},
++    {Script::HIRAGANA, "Hiragino Kaku Gothic ProN"},
++    {Script::KATAKANA, "Hiragino Kaku Gothic ProN"},
++    {Script::JAPANESE, "Hiragino Kaku Gothic ProN"},
++    {Script::JAMO, "Apple SD Gothic Neo"},
++    {Script::KOREAN, "Apple SD Gothic Neo"},
++    {Script::HANGUL, "Apple SD Gothic Neo"},
++    {Script::ARABIC, "Geeza Pro"},
++    {Script::ARMENIAN, "Mshtakan"},
++    {Script::BENGALI, "Bangla Sangam MN"},
++    {Script::CHEROKEE, "Plantagenet Cherokee"},
++    {Script::COPTIC, "Noto Sans Coptic"},
++    {Script::DESERET, "Baskerville"},
++    {Script::DEVANAGARI, "Devanagari Sangam MN"},
++    {Script::GEORGIAN, "Helvetica"},
++    {Script::GUJARATI, "Gujarati Sangam MN"},
++    {Script::GURMUKHI, "Gurmukhi MN"},
++    {Script::HEBREW, "Lucida Grande"},
++    {Script::KANNADA, "Kannada MN"},
++    {Script::KHMER, "Khmer MN"},
++    {Script::LAO, "Lao MN"},
++    {Script::MALAYALAM, "Malayalam Sangam MN"},
++    {Script::MONGOLIAN, "Noto Sans Mongolian"},
++    {Script::MYANMAR, "Myanmar MN"},
++    {Script::OLD_ITALIC, "Noto Sans Old Italic"},
++    {Script::ORIYA, "Oriya Sangam MN"},
++    {Script::SINHALA, "Sinhala Sangam MN"},
++    {Script::TAMIL, "Tamil MN"},
++    {Script::TELUGU, "Telugu MN"},
++    {Script::THAI, "Thonburi"},
++    {Script::TIBETAN, "Kailasa"},
++    {Script::CANADIAN_ABORIGINAL, "Euphemia UCAS"},
++    {Script::YI, "Noto Sans Yi"},
++    {Script::BRAILLE, "Apple Braille"},
++    {Script::MIAO, "Noto Sans Miao"},
++    {Script::CARIAN, "Noto Sans Carian"},
++    {Script::LYCIAN, "Noto Sans Lycian"},
++    {Script::LISU, "Noto Sans Lisu"},
++    {Script::ARABIC_NASTALIQ, "Noto Nastaliq Urdu"},
++};
++
++// The families that DirectWrite tries after that, measured on Windows 11 for
++// every character: one order for all languages.
++static const char* const kDirectWriteFallback[] = {
++    "Segoe UI",
++    "Javanese Text",
++    "Segoe UI Symbol",
++    "Segoe UI Emoji",
++    "Segoe UI Historic",
++    "Ebrima",
++    "Nirmala UI",
++    "Gadugi",
++    "SimSun",
++    "Yu Gothic UI",
++    "Microsoft JhengHei UI",
++    "Malgun Gothic",
++    "Mongolian Baiti",
++    "Leelawadee UI",
++    "Sans Serif Collection",
++    "SimSun-ExtB",
++    "SimSun-ExtG",
++};
++
++static void GetForeignFallbackFonts(MaskConfig::SpoofedOS aOS, uint32_t aCh,
++                                    Script aRunScript,
++                                    FontPresentation aPresentation,
++                                    nsTArray<const char*>& aFontList) {
++  const bool isWindows = aOS == MaskConfig::SpoofedOS::Windows;
++  const uint32_t block = aCh >> 8;
++  const bool isSymbol = aRunScript == Script::COMMON ||
++                        (block >= 0x20 && block <= 0x2b) || block == 0x2e ||
++                        unicode::GetGenCategory(aCh) == nsUGenCategory::kSymbol ||
++                        unicode::GetGenCategory(aCh) ==
++                            nsUGenCategory::kPunctuation;
++  const auto addForScript = [&](Span<const ScriptFont> aFonts) {
++    for (const auto& font : aFonts) {
++      if (font.mScript == aRunScript) {
++        aFontList.AppendElement(font.mFamily);
++      }
++    }
++  };
++
++  if (!isWindows) {
++    if (PrefersColor(aPresentation)) {
++      aFontList.AppendElement("Apple Color Emoji");
++    }
++    addForScript(kMacScriptFonts);
++    if (isSymbol) {
++      if (block == 0x27) {
++        aFontList.AppendElement("Zapf Dingbats");
++      }
++      aFontList.AppendElement("Geneva");
++      aFontList.AppendElement("STIXGeneral");
++      aFontList.AppendElement("Apple Symbols");
++      aFontList.AppendElement("Hiragino Sans");
++      aFontList.AppendElement("Hiragino Kaku Gothic ProN");
++    }
++    aFontList.AppendElement("Arial Unicode MS");
++    return;
++  }
++
++  if (PrefersColor(aPresentation)) {
++    aFontList.AppendElement("Segoe UI Emoji");
++    aFontList.AppendElement("Twemoji Mozilla");
++  }
++  addForScript(kWindowsScriptFonts);
++  if (aCh > 0xFFFF && aRunScript == Script::HAN) {
++    aFontList.AppendElement("SimSun-ExtB");
++  }
++  aFontList.AppendElement("Arial");
++  if (isSymbol) {
++    aFontList.AppendElement("Segoe UI");
++    aFontList.AppendElement("Segoe UI Symbol");
++    aFontList.AppendElement("Cambria Math");
++  }
++  if (!PrefersColor(aPresentation)) {
++    aFontList.AppendElement("Segoe UI Emoji");
++    aFontList.AppendElement("Twemoji Mozilla");
++  }
++
++  // DirectWrite has other first choices for a few blocks: compatibility
++  // ideographs and forms, small forms; description characters and strokes.
++  if ((aCh >= 0xF900 && aCh <= 0xFAFF) || (aCh >= 0xFE30 && aCh <= 0xFE6F)) {
++    aFontList.AppendElement("Microsoft JhengHei UI");
++  } else if ((aCh >= 0x2FF0 && aCh <= 0x2FFF) ||
++             (aCh >= 0x31C0 && aCh <= 0x31EF)) {
++    aFontList.AppendElement("SimSun");
++  }
++  aFontList.AppendElements(kDirectWriteFallback,
++                           std::size(kDirectWriteFallback));
++}
++
+ already_AddRefed<gfxFont> gfxPlatformFontList::CommonFontFallback(
+     FontVisibilityProvider* aFontVisibilityProvider, uint32_t aCh,
+     uint32_t aNextCh, Script aRunScript, FontPresentation aPresentation,
+     const gfxFontStyle* aMatchStyle, FontFamily& aMatchedFamily) {
+   AutoTArray<const char*, NUM_FALLBACK_FONTS> defaultFallbacks;
+-  gfxPlatform::GetPlatform()->GetCommonFallbackFonts(
+-      aCh, aRunScript, aPresentation, defaultFallbacks);
++  if (const auto os = ForeignIdentityOS(aFontVisibilityProvider);
++      os == MaskConfig::SpoofedOS::Windows ||
++      os == MaskConfig::SpoofedOS::MacOS) {
++    GetForeignFallbackFonts(os, aCh, aRunScript, aPresentation,
++                            defaultFallbacks);
++  } else {
++    gfxPlatform::GetPlatform()->GetCommonFallbackFonts(
++        aCh, aRunScript, aPresentation, defaultFallbacks);
++  }
+   GlobalFontMatch data(aCh, aNextCh, *aMatchStyle, aPresentation);
+   FontVisibility level = aFontVisibilityProvider
+                              ? aFontVisibilityProvider->GetFontVisibility()
+@@ -1511,8 +1711,10 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
+   // family still drops through to the cmap scan, which is what the forced path
+   // used to do for every character.
+   const bool maskedFontList = MaskedFontListAppliesTo(aFontVisibilityProvider);
++  // AliasMode: nor does the platform of the host choose for another OS.
+   bool useCmaps = IsFontFamilyWhitelistActive() ||
+-                  gfxPlatform::GetPlatform()->UseCmapsDuringSystemFallback();
++                  gfxPlatform::GetPlatform()->UseCmapsDuringSystemFallback() ||
++                  IsForeignIdentity(aFontVisibilityProvider);
+   FontVisibility level = aFontVisibilityProvider
+                              ? aFontVisibilityProvider->GetFontVisibility()
+                              : FontVisibility::User;
