@@ -14,21 +14,18 @@ queries for a peer's .local name onto the LAN. Now:
       included;
     * behind a proxy that carries no UDP (HTTP CONNECT, SOCKS5 refusing UDP
       ASSOCIATE, or SOCKS5 dropping the association it just granted), none
-      leaves at all and no srflx surfaces: the page reads a machine whose UDP
-      is blocked (a made-up srflx claimed a Binding Request the page's STUN
-      server knows it never received);
+      leaves at all, and no srflx surfaces for this guard's STUN server: a
+      machine at the exit cannot reach an address of this host's network;
     * a page in its proxy's bypass list is still behind a proxy: neither its UDP
       nor a TURN connection over TCP leaves, though a direct context's do;
     * a TURN server given over UDP is never asked over UDP around the proxy:
       behind a proxy that carries no UDP it is asked over TCP through the
-      proxy (zzzz-webrtc-ice-4-udp-turn-relay.patch), and behind one that
+      proxy (zzzz-webrtc-exit-network.patch), and behind one that
       relays UDP through the relay;
     * a system proxy counts, on about:blank too, where no load has shown it;
     * only datagrams that stay on this host go direct: to loopback, or to the
       socket's own address (the other end of a page's loopback connection,
-      which still connects, as stock's does, behind a proxy that relays UDP;
-      behind one that does not, AliasMode's ICE agent behind the proxy sends
-      nothing, so it does not: a known gap, reported);
+      which still connects, as stock's does, behind every proxy);
     * mDNS names gathered behind a proxy stay in the browser: a page's two
       peer connections resolve each other's, and no multicast query or answer
       goes out.
@@ -419,10 +416,6 @@ async def main() -> int:
         stun.close()
 
 
-# Proxies that relay no UDP: there the page sees the ICE agent behind the proxy.
-WITHOUT_UDP = ("SOCKS5 refusing UDP", "HTTP proxy")
-
-
 async def judge(lan: str, stun: "StunServer") -> int:
     from camoufox.async_api import AsyncCamoufox
 
@@ -532,18 +525,12 @@ async def judge(lan: str, stun: "StunServer") -> int:
                 (f"{label}: no UDP reached the LAN STUN server", not r["sources"], r["sources"]),
                 (f"{label}: no UDP reached it as a TURN server over UDP", not r["turn_sources"], r["turn_sources"]),
                 (f"{label}: gathering ends without it", r["gather"]["elapsed"] is not None, r["gather"]["elapsed"]),
-                (f"{label}: no srflx without a STUN answer (UDP blocked)",
+                (f"{label}: no srflx for a server on this host's network",
                  not srflx and not r["gather"]["stats"],
                  f"{[(c['address'], c['port']) for c in srflx]} stats {r['gather']['stats']}"),
             ]
-        if label in WITHOUT_UDP:
-            # AliasMode: the ICE agent behind the proxy sends nothing, so the
-            # page's own peer connections do not connect (ci/tribal-rules.yml:
-            # no-made-up-srflx), where stock's do: a known gap, reported.
-            print(f"  KNOWN GAP {label}: the page's two peer connections connect: {r['loopback']}")
-        else:
-            checks.append((f"{label}: the page's two peer connections connect", r["loopback"] == "ping",
-                           r["loopback"]))
+        checks.append((f"{label}: the page's two peer connections connect", r["loopback"] == "ping",
+                       r["loopback"]))
         checks.append((f"{label}: no mDNS query or answer for a host candidate's name leaves",
                        not mdns.error and not r["mdns"], mdns.error or sorted(set(r["mdns"]))[:4]))
     passed = True

@@ -12,8 +12,8 @@ The page is served by a one-file HTTP proxy, so the browser loads it through a
 proxy. No packet reaches the STUN server: the proxy relays no UDP.
 
 What PASS means, in AliasMode (ci/tribal-rules.yml: no-made-up-srflx; an HTTP
-proxy relays no UDP, so the page sees the ICE agent behind the proxy):
-    * the page sees mDNS host candidates;
+proxy relays no UDP, so the page sees the network of the proxy's exit):
+    * the page sees mDNS host candidates, and its two peer connections connect;
     * against a STUN server on the internet, gathering ends with one srflx, the
       identity's address as that server maps it, in the page and in the
       about:blank, srcdoc and blob: frames it creates;
@@ -21,8 +21,6 @@ proxy relays no UDP, so the page sees the ICE agent behind the proxy):
       without a srflx after nICEr's 11.1 s, as in stock;
     * without a server, an audio section's SDP names the default RTCP address,
       and with relay only the gathering is complete at once, both as in stock.
-Two peer connections in the page do not connect behind such a proxy, where
-stock's do; the guard reports that known gap.
 
     python browser/tests/playwright/patches/webrtc-proxy-local-network.py
 """
@@ -144,12 +142,8 @@ async def main() -> int:
         dead = await page.evaluate(GATHER, [NO_STUN, "top"])
     proxy.close()
 
-    # AliasMode: an HTTP proxy relays no UDP, so the page sees the ICE agent
-    # behind the proxy (ci/tribal-rules.yml: no-made-up-srflx). It sends
-    # nothing, so the page's two peer connections do not connect, where
-    # stock's do: a known gap, reported and not held against the build.
-    print(f"  KNOWN GAP peers on this machine connect: {loopback['message']}")
     checks = [
+        ("peers on this machine connect", loopback["message"] == "ping", loopback["message"]),
         ("mDNS host candidates surface",
          bool(loopback["hosts"]) and all(".local " in c for c in loopback["hosts"]), loopback["hosts"]),
     ]

@@ -3,8 +3,8 @@ Verify every peer connection of a context behind a proxy without UDP shows the
 same network, whatever servers and media the page configures, under the prefs
 the AliasMode app sets behind a proxy.
 
-Behind an HTTP proxy the page sees the ICE agent behind the proxy
-(zzz-webrtc-ice-fallback.patch, ci/tribal-rules.yml: no-made-up-srflx). A TURN
+Behind an HTTP proxy the page sees the network of the proxy's exit
+(zzzz-webrtc-exit-network.patch, ci/tribal-rules.yml: no-made-up-srflx). A TURN
 server over TCP or TLS is reached through the proxy, so with one the real agent
 gathers too, for the relay a call needs. The choice used to follow that page
 configuration: a second connection that added such a TURN server got the real

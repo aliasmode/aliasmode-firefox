@@ -344,35 +344,32 @@ rules:
       the Linux line height from the page, since the host's sans-serif sets it.
 
   - id: no-made-up-srflx
-    title: "AliasMode: behind a proxy without UDP, the page sees the ICE agent of the identity's network"
-    check: manual   # browser/tests/playwright/patches/webrtc-socks5-udp.py, webrtc-proxy-no-udp-around.py, webrtc-proxy-local-network.py, webrtc-turn-tcp-gathering.py
+    title: "AliasMode: behind a proxy without UDP, WebRTC's sockets stand for the network of the proxy's exit"
+    check: manual   # browser/tests/playwright/patches/webrtc-socks5-udp.py, webrtc-proxy-no-udp-around.py, webrtc-proxy-local-network.py, webrtc-turn-tcp-gathering.py, webrtc-agent-per-context.py, webrtc-ice-restart-checks.py, webrtc-ice-restart-rollback.py
     evidence:
-      - "AliasMode decision, 2026-11-26 (zzz-webrtc-ice-fallback.patch): a machine whose UDP is blocked is rarer on the sites AliasMode profiles visit than a srflx a page's STUN server never answered; the app's HTTP relay carries no UDP, so every proxied profile would read as UDP-blocked"
+      - "AliasMode decision, 2026-11-26: a machine whose UDP is blocked is rarer on the sites AliasMode profiles visit than a srflx a page's STUN server never answered; the app's HTTP relay carries no UDP, so every proxied profile would read as UDP-blocked"
       - "daijro/camoufox#997 removed Camoufox's fabricated srflx; its guards ran against a STUN server that answers"
     rationale: >-
       Behind a proxy that relays no UDP (an HTTP proxy, or a SOCKS5 proxy that
       refuses UDP ASSOCIATE, which Juggler asks once when the proxy or its
-      credentials are set), the real agent does not gather. The ICE agent
-      behind the proxy shows what the identity's network would: mDNS host
-      candidates, a srflx with the identity's address one round trip after
-      the request for a STUN server that could answer, nICEr's errors and
-      timings for one that could not (loopback, a special-use name, a private
-      or reserved address), and checks that fail. Nothing is sent. The choice follows the
-      context's proxy only, so every peer connection of a context shows the
-      same network; with a TURN server the real agent also gathers and checks
-      through the proxy, for the relay a call needs, and the agent behind the
-      proxy adds the srflx and errors of the UDP servers. A TURN server given
-      over UDP is asked over TCP through the proxy, and its relay shows as
-      stock's over UDP: foundation, priority, relayProtocol "udp"
-      (zzzz-webrtc-ice-4-udp-turn-relay.patch). Known gaps: a page that runs
-      its own STUN or TURN server can tell no Binding Request reached it and
-      the allocation came over TCP; a server that takes no TCP gives no
-      relay; and behind such a proxy a page's own two peer connections do
-      not connect, where stock's do over this host's address.
-      aliasmode:webrtcFakeIce
-      false gives Camoufox's UDP-blocked machine instead. Behind a SOCKS5
-      proxy that relays UDP the real agent works through the relay and a
-      srflx comes only from a STUN answer.
+      credentials are set), nICEr works as on the identity's own network and
+      the socket under it (NrUdpRelaySocket, zzzz-webrtc-exit-network.patch)
+      stands for that network. A STUN server that could answer does, one round
+      trip after the request, with the identity's address and the socket's
+      port; one that could not (loopback, a special-use name, a private or
+      reserved address) never does; a check to a peer elsewhere is lost. A
+      TURN server given over UDP is asked over TCP through the proxy. No UDP
+      leaves this host, and only what stays on it goes direct, so two peer
+      connections of a page connect. The choice follows the context's proxy
+      only, so every peer connection of a context shows the same network. An
+      agent of our own used to answer in nICEr's place (five patches, about
+      2,300 lines): each difference between the two was a tell, and a page's
+      own two connections did not connect. Known gaps: a page that runs its
+      own STUN or TURN server can tell no Binding Request reached it and the
+      allocation came over TCP; a server that takes no TCP gives no relay; and
+      a STUN server that is down answers. aliasmode:webrtcFakeIce false gives
+      Camoufox's UDP-blocked machine instead. Behind a SOCKS5 proxy that relays
+      UDP a srflx comes only from a STUN answer.
 
   - id: juggler-records-the-proxy
     title: Juggler records which contexts are proxied, not the launcher and not the page

@@ -87,11 +87,8 @@ upstream patches because their context is the fully patched tree.
 | `zz-gzip-identity-os.patch` | `navigator.platform` (the launch's OS is the one in the header of what `CompressionStream` writes as gzip) |
 | `zz-native-line-endings.patch` | `navigator.platform` (the line break a page reads as native is its context's OS's, CRLF for Windows and LF for macOS and Linux, where stock writes the build's `NS_LINEBREAK`: Blob and File with endings `native`, in windows and workers, `Selection.toString()`, `XMLSerializer` and `XMLHttpRequest.send(document)`, and a dragged selection's or node's text. A copy to the clipboard keeps the host's, because a paste reaches a page with LF on every OS (Windows converts it back on read); needs `navigator-spoofing.patch`'s `NavigatorManager::GetSpoofedOS`) |
 | `zz-window-menu-bar.patch` | `navigator.platform` (a macOS identity off a Mac reads its windows below the menu bar; needs `zz-stock-cost-parity.patch`'s `nsScreen::CamouSpoofed`) |
-| `zzz-webrtc-ice-fallback.patch` | `webrtc:ipv4`, `webrtc:ipv6`, `aliasmode:webrtcFakeIce`, `navigator.platform` (the ICE agent a page sees behind a proxy without UDP; needs `webrtc-socks5-udp.patch`, `zz-webrtc-proxied-context.patch` and `webrtc_proxy_udp_*` from `additions/juggler/TargetRegistry.js`) |
 | `zzz-webrtc-port-sequence.patch` | `navigator.platform` (a Windows identity binds WebRTC ports in sequence; needs `MaskConfig::NextEphemeralPort`) |
-| `zzzz-webrtc-ice-1-udp-servers.patch` | (no key; with a TURN server over TCP or TLS behind a proxy without UDP, the real agent's candidates for UDP servers end at once, so gathering ends with the relay candidate; needs `zzz-webrtc-ice-fallback.patch`) |
-| `zzzz-webrtc-ice-2-restart-checks.patch` | (no key; an ICE restart answer starts the checks behind the proxy again, and the real checks wait for them; needs `zzzz-webrtc-ice-1-udp-servers.patch`) |
-| `zzzz-webrtc-ice-3-restart-rollback.patch` | (no key; the rollback of an ICE restart offer gathers nothing and restores the old candidates and stats; needs `zzzz-webrtc-ice-2-restart-checks.patch`) |
+| `zzzz-webrtc-exit-network.patch` | `webrtc:ipv4`, `webrtc:ipv6`, `aliasmode:webrtcFakeIce` (what WebRTC's sockets show of the exit's network behind a proxy without UDP; needs `webrtc-socks5-udp.patch`'s `NrUdpRelaySocket` and `webrtc_proxy_udp_*` from `additions/juggler/TargetRegistry.js`) |
 
 ### Includes another patch provides
 

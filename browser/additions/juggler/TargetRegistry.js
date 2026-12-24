@@ -134,9 +134,9 @@ function recordProxied(owner) {
 
 // AliasMode: whether the proxy relays UDP: a SOCKS5 proxy that grants UDP
 // ASSOCIATE (RFC 1928, with RFC 1929 credentials). Many refuse it, and WebRTC
-// behind one that does, as behind an HTTP proxy, gets the ICE agent behind the
-// proxy (zzz-webrtc-ice-fallback.patch) instead of a machine whose UDP is
-// blocked. The protocol call that set the proxy waits for the answer, so every
+// behind one that does, as behind an HTTP proxy, gets the network of the
+// proxy's exit (zzzz-webrtc-exit-network.patch) instead of a machine whose UDP
+// is blocked. The protocol call that set the proxy waits for the answer, so every
 // connection of the context sees the same one. The latest call for an owner
 // wins: credentials can follow the proxy (setInitScripts).
 const kSocksProbeMs = 5000;

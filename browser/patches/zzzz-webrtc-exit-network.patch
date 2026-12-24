@@ -1,0 +1,733 @@
+AliasMode: behind a proxy that relays no UDP, WebRTC's sockets stand for the
+network of the proxy's exit, so nICEr gathers, checks and fails there as it does
+on the identity's own network: every peer connection of a page has one ICE
+agent, and two of them in one page connect.
+- A STUN server on the internet answers a Binding Request one round trip later,
+  with the exit's address and the socket's own port, which a home router keeps.
+  Nothing is asked, so that server sees no request.
+- A TURN server given over UDP is asked over TCP through the proxy.
+- Every other datagram that would leave this host is lost, as one to a host that
+  is not there.
+aliasmode:webrtcFakeIce false leaves Camoufox's own behaviour, a machine whose
+UDP is blocked.
+Needs webrtc-socks5-udp.patch (NrUdpRelaySocket).
+
+diff --git a/dom/base/WebRTCIPManager.cpp b/dom/base/WebRTCIPManager.cpp
+index be6fa0b..977fe95 100644
+--- a/dom/base/WebRTCIPManager.cpp
++++ b/dom/base/WebRTCIPManager.cpp
+@@ -3,6 +3,7 @@
+ #include "nsPrintfCString.h"
+ #include "mozilla/dom/Document.h"
+ #include "nsPIDOMWindow.h"
++#include "mozilla/Preferences.h"
+ 
+ namespace mozilla {
+ namespace dom {
+@@ -35,6 +36,34 @@ WebRTCIPManager::IsProxied(uint32_t userContextId) {
+           proxied);
+ }
+ 
++/* static */ bool
++WebRTCIPManager::ProxyRelaysUdp(uint32_t userContextId) {
++  // A context's own proxy wins over the browser's.
++  nsString proxiedKey;
++  proxiedKey.AppendLiteral(u"webrtc_proxied_");
++  proxiedKey.AppendInt(userContextId);
++  nsString udpKey;
++  udpKey.AppendLiteral(u"webrtc_proxy_udp_");
++  udpKey.AppendInt(userContextId);
++  bool value = false;
++  if (!(RoverfoxStorageManager::GetBool(proxiedKey, value) && value)) {
++    value = false;
++    if (!(RoverfoxStorageManager::GetBool(u"webrtc_proxied_browser"_ns,
++                                          value) &&
++          value)) {
++      // No Juggler proxy: one from network.proxy.* relays UDP when it is SOCKS5.
++      nsAutoCString socks;
++      Preferences::GetCString("network.proxy.socks", socks);
++      return Preferences::GetInt("network.proxy.type", 0) == 1 &&
++             !socks.IsEmpty() &&
++             Preferences::GetInt("network.proxy.socks_version", 5) == 5;
++    }
++    udpKey.AssignLiteral(u"webrtc_proxy_udp_browser");
++  }
++  value = false;
++  return RoverfoxStorageManager::GetBool(udpKey, value) && value;
++}
++
+ /* static */ void
+ WebRTCIPManager::SetIPv4(uint32_t userContextId, const nsAString& ipv4) {
+   nsString key = IPv4KeyForUserContext(userContextId);
+diff --git a/dom/base/WebRTCIPManager.h b/dom/base/WebRTCIPManager.h
+index 14813f6..b8ad2e9 100644
+--- a/dom/base/WebRTCIPManager.h
++++ b/dom/base/WebRTCIPManager.h
+@@ -52,6 +52,13 @@ public:
+    */
+   static bool IsProxied(uint32_t userContextId);
+ 
++  /**
++   * AliasMode: whether the proxy this user context reaches the network through
++   * may relay UDP (SOCKS5, webrtc-socks5-udp.patch). TargetRegistry.js records
++   * it next to IsProxied; a proxy from network.proxy.* counts when it is SOCKS5.
++   */
++  static bool ProxyRelaysUdp(uint32_t userContextId);
++
+   /**
+    * Mark the setWebRTCIPv4 function as used/disabled for a context.
+    * @param userContextId The user context ID
+diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp
+index ca6d852..8fb4a14 100644
+--- a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp
++++ b/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp
+@@ -4,6 +4,7 @@
+ 
+ #include "PeerConnectionImpl.h"
+ 
++#include <algorithm>
+ #include <cerrno>
+ #include <cstdlib>
+ #include <set>
+@@ -105,6 +106,9 @@
+ #include "mozilla/RustRegex.h"
+ #include "WebRTCIPManager.h"
+ #include "mozilla/dom/NavigatorManager.h"
++#include "mozilla/dom/Performance.h"
++#include "mozilla/dom/PerformanceEntry.h"
++#include "mozilla/dom/PerformanceResourceTiming.h"
+ #include "mozilla/net/DNS.h"
+ #include "prnetdb.h"
+ #include "nsDocShell.h"
+@@ -3517,6 +3521,67 @@ bool PeerConnectionImpl::ShouldSpoofCandidateIP() const {
+   return SpoofIP(false) || SpoofIP(true);
+ }
+ 
++// AliasMode: the address of the proxy's exit when the proxy relays no UDP (an
++// HTTP proxy), or "". The sockets then stand for the exit's network
++// (NrUdpRelaySocket). It depends on the context's proxy only, never on the
++// page's configuration, so every connection of a context shows one network.
++// aliasmode:webrtcFakeIce false leaves Camoufox's own behaviour, a machine
++// whose UDP is blocked.
++std::string PeerConnectionImpl::ExitAddress() const {
++  if (!mForceProxy || !mWindow ||
++      !MaskConfig::GetOptionalBool("aliasmode:webrtcFakeIce").value_or(true) ||
++      WebRTCIPManager::ProxyRelaysUdp(
++          dom::RoverfoxStorageManager::UserContextId(mWindow.get()))) {
++    return std::string();
++  }
++  const auto ipv4 = SpoofIP(false);
++  return ipv4 ? *ipv4 : SpoofIP(true).value_or(std::string());
++}
++
++// AliasMode: the round trip through the proxy, as the page's own loads
++// measured it: the shortest TLS handshake (one round trip to a server through
++// the proxy) or wait for a first byte among the document and the resources
++// whose timing the page may read, leaving out those from the cache. Without
++// one, as for a page from this machine, a nearby server's.
++uint32_t PeerConnectionImpl::ExitRoundTripMs() const {
++  double best = 0;
++  RefPtr<dom::Performance> performance = mWindow->GetPerformance();
++  Document* doc = mWindow->GetExtantDoc();
++  if (performance && doc) {
++    nsIPrincipal& principal = *doc->NodePrincipal();
++    const auto consider = [&best](double aMs) {
++      if (aMs >= 2 && (!best || aMs < best)) {
++        best = aMs;
++      }
++    };
++    for (const auto& type : {u"navigation"_ns, u"resource"_ns}) {
++      nsTArray<RefPtr<dom::PerformanceEntry>> entries;
++      performance->GetEntriesByType(type, entries);
++      for (const auto& entry : entries) {
++        const dom::PerformanceResourceTiming* timing =
++            entry->ToResourceTiming();
++        if (!timing || !timing->TransferSize(principal)) {
++          continue;
++        }
++        const double secureStart = timing->SecureConnectionStart(principal);
++        const double connectEnd = timing->ConnectEnd(principal);
++        if (secureStart > 0 && connectEnd > secureStart) {
++          consider(connectEnd - secureStart);
++        }
++        const double requestStart = timing->RequestStart(principal);
++        const double responseStart = timing->ResponseStart(principal);
++        if (requestStart > 0 && responseStart > requestStart) {
++          consider(responseStart - requestStart);
++        }
++      }
++    }
++  }
++  if (!best) {
++    return 12 + static_cast<uint32_t>(mozilla::RandomUint64OrDie() % 49);
++  }
++  return static_cast<uint32_t>(std::clamp(best, 8.0, 2000.0));
++}
++
+ // *****
+ // Helper functions to determine if IPs should be masked or not
+ // *****
+@@ -3730,7 +3795,8 @@ void PeerConnectionImpl::MaybeFabricateHostCandidates() {
+   // STUN server had received nothing. A
+   // machine whose UDP is blocked gathers host candidates only, so that is
+   // what the page gets; a srflx comes only from a STUN answer.
+-  if (!ShouldSpoofCandidateIP() || mSurfacedHostCandidate) {
++  // AliasMode: nor with relay only, where stock shows no host candidate.
++  if (!ShouldSpoofCandidateIP() || mSurfacedHostCandidate || RelayOnly()) {
+     return;
+   }
+ 
+@@ -5474,8 +5540,10 @@ std::unique_ptr<NrSocketProxyConfig> PeerConnectionImpl::GetProxyConfig()
+   net::LoadInfoArgs loadInfoArgs;
+   MOZ_ALWAYS_SUCCEEDS(
+       mozilla::ipc::LoadInfoToLoadInfoArgs(loadInfo, &loadInfoArgs));
+-  return std::make_unique<NrSocketProxyConfig>(
+-      net::WebrtcProxyConfig(id, loadInfoArgs, mForceProxy));
++  const std::string exitAddress = ExitAddress();
++  return std::make_unique<NrSocketProxyConfig>(net::WebrtcProxyConfig(
++      id, loadInfoArgs, mForceProxy, nsCString(exitAddress.c_str()),
++      exitAddress.empty() ? 0 : ExitRoundTripMs()));
+ }
+ 
+ MOZ_RUNINIT std::map<uint64_t, PeerConnectionAutoTimer>
+diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.h b/dom/media/webrtc/jsapi/PeerConnectionImpl.h
+index dc95864..7c9b5b5 100644
+--- a/dom/media/webrtc/jsapi/PeerConnectionImpl.h
++++ b/dom/media/webrtc/jsapi/PeerConnectionImpl.h
+@@ -624,6 +624,11 @@ class PeerConnectionImpl final
+   // setWebRTCIPv4/6, else the launch-level webrtc:ipv4/ipv6.
+   std::optional<std::string> SpoofIP(bool aIPv6) const;
+   bool ShouldSpoofCandidateIP() const;
++  // AliasMode: what the sockets show of the proxy's exit when the proxy relays
++  // no UDP (NrUdpRelaySocket): its address, or "", and the round trip to a
++  // server through it.
++  std::string ExitAddress() const;
++  uint32_t ExitRoundTripMs() const;
+   nsresult SanitizeSDPForIPLeak(std::string& sdp);
+   std::string SpoofCandidateIP(const std::string& candidate);
+   // Camoufox: remembers a srflx or relay candidate's address that came through
+diff --git a/dom/media/webrtc/transport/ipc/WebrtcProxyConfig.ipdlh b/dom/media/webrtc/transport/ipc/WebrtcProxyConfig.ipdlh
+index 5efed21..7c53de2 100644
+--- a/dom/media/webrtc/transport/ipc/WebrtcProxyConfig.ipdlh
++++ b/dom/media/webrtc/transport/ipc/WebrtcProxyConfig.ipdlh
+@@ -12,6 +12,11 @@ struct WebrtcProxyConfig {
+   TabId tabId;
+   LoadInfoArgs loadInfoArgs;
+   bool forceProxy;
++  // AliasMode: behind a proxy that relays no UDP, the address its exit shows
++  // and the round trip to a server through it (NrUdpRelaySocket). The address
++  // is empty behind any other proxy.
++  nsCString exitAddress;
++  uint32_t exitRoundTripMs;
+ };
+ 
+ } // namespace net
+diff --git a/dom/media/webrtc/transport/nr_socket_proxy_config.cpp b/dom/media/webrtc/transport/nr_socket_proxy_config.cpp
+index e9a7db5..9dc284b 100644
+--- a/dom/media/webrtc/transport/nr_socket_proxy_config.cpp
++++ b/dom/media/webrtc/transport/nr_socket_proxy_config.cpp
+@@ -29,4 +29,12 @@ const net::WebrtcProxyConfig& NrSocketProxyConfig::GetConfig() const {
+ bool NrSocketProxyConfig::GetForceProxy() const {
+   return mPrivate->mProxyConfig.forceProxy();
+ }
++
++std::string NrSocketProxyConfig::GetExitAddress() const {
++  return mPrivate->mProxyConfig.exitAddress().get();
++}
++
++uint32_t NrSocketProxyConfig::GetExitRoundTripMs() const {
++  return mPrivate->mProxyConfig.exitRoundTripMs();
++}
+ }  // namespace mozilla
+diff --git a/dom/media/webrtc/transport/nr_socket_proxy_config.h b/dom/media/webrtc/transport/nr_socket_proxy_config.h
+index 4733237..ac5eb86 100644
+--- a/dom/media/webrtc/transport/nr_socket_proxy_config.h
++++ b/dom/media/webrtc/transport/nr_socket_proxy_config.h
+@@ -5,7 +5,9 @@
+ #ifndef nr_socket_proxy_config_
+ #define nr_socket_proxy_config_
+ 
++#include <cstdint>
+ #include <memory>
++#include <string>
+ 
+ namespace mozilla {
+ namespace net {
+@@ -25,6 +27,10 @@ class NrSocketProxyConfig {
+ 
+   const net::WebrtcProxyConfig& GetConfig() const;
+   bool GetForceProxy() const;
++  // AliasMode: the address of the exit of a proxy that relays no UDP, or "",
++  // and the round trip to a server through that proxy.
++  std::string GetExitAddress() const;
++  uint32_t GetExitRoundTripMs() const;
+ 
+  private:
+   // dom::ProxyConfig includes stuff that conflicts with nICEr includes.
+diff --git a/dom/media/webrtc/transport/nr_socket_prsock.cpp b/dom/media/webrtc/transport/nr_socket_prsock.cpp
+index c440d3c..a73a810 100644
+--- a/dom/media/webrtc/transport/nr_socket_prsock.cpp
++++ b/dom/media/webrtc/transport/nr_socket_prsock.cpp
+@@ -82,8 +82,10 @@ nrappkit copyright:
+ */
+ 
+ #include <assert.h>
++#include <cmath>
+ #include <csi_platform.h>
+ #include <errno.h>
++#include <iterator>
+ #include <stdio.h>
+ #include <string.h>
+ #include <sys/types.h>
+@@ -101,6 +103,7 @@ nrappkit copyright:
+ #include "nsISupportsImpl.h"
+ #include "nsNetCID.h"
+ #include "nsNetUtil.h"
++#include "nsReadableUtils.h"
+ #include "nsServiceManagerUtils.h"
+ #include "nsTArray.h"
+ #include "nsXPCOM.h"
+@@ -153,8 +156,10 @@ nrappkit copyright:
+ #endif
+ 
+ #include "async_wait.h"
++#include "async_timer.h"
+ #include "nr_api.h"
+ #include "nr_socket.h"
++#include "nr_socket_buffered_stun.h"
+ #include "nr_socket_local.h"
+ #include "nr_socket_proxy_config.h"
+ #include "nr_socket_prsock.h"
+@@ -1009,6 +1014,29 @@ static constexpr size_t kRelayHeaderMax = 4 + 1 + 255 + 2;
+ // Datagrams kept while the association is made; a gather sends a handful.
+ static constexpr size_t kRelayPendingMax = 64;
+ 
++// AliasMode: STUN and TURN on the wire (RFC 8489, RFC 8656). nICEr's stun.h
++// has these for files built with nICEr's own flags.
++static constexpr uint16_t kStunBindingRequest = 0x0001;
++static constexpr uint16_t kStunBindingResponse = 0x0101;
++static constexpr uint16_t kStunXorMappedAddress = 0x0020;
++static constexpr uint16_t kTurnAllocateRequest = 0x0003;
++static constexpr size_t kStunHeader = 20;  // type, length, cookie, ID
++static constexpr size_t kStunId = 8;       // where the ID is
++static constexpr size_t kStunMessageMax = 2048;
++
++// AliasMode: a TURN server given over UDP, asked over TCP through the proxy.
++// nICEr's own socket for TURN over TCP finds the messages in the stream and
++// keeps those sent before the connection is up.
++struct NrUdpRelaySocket::TurnOverTcp {
++  ~TurnOverTcp() { nr_socket_destroy(&socket); }
++
++  NrUdpRelaySocket* owner = nullptr;
++  nr_transport_addr server;  // as nICEr names it: over UDP
++  nr_transport_addr remote;  // the same over TCP
++  nr_socket* socket = nullptr;
++  uint8_t last_id[kStunHeader - kStunId] = {};
++};
++
+ NrUdpRelaySocket::NrUdpRelaySocket(
+     const std::shared_ptr<NrSocketProxyConfig>& aConfig)
+     : config_(aConfig) {
+@@ -1021,7 +1049,11 @@ NrUdpRelaySocket::~NrUdpRelaySocket() { EndRelay(); }
+ int NrUdpRelaySocket::create(nr_transport_addr* addr) {
+   int r = NrSocket::create(addr);
+   if (!r) {
+-    association_ = net::WebrtcUdpAssociation::Start(this, config_);
++    if (config_->GetExitAddress().empty()) {
++      association_ = net::WebrtcUdpAssociation::Start(this, config_);
++    } else {
++      state_ = State::AtExit;
++    }
+   }
+   return r;
+ }
+@@ -1046,6 +1078,9 @@ int NrUdpRelaySocket::sendto(const void* msg, size_t len, int flags,
+   if (state_ == State::Failed) {
+     return 0;
+   }
++  if (state_ == State::AtExit) {
++    return SendAtExit(msg, len, to, byName);
++  }
+ 
+   uint16_t port;
+   if (nr_transport_addr_get_port(to, &port)) {
+@@ -1093,6 +1128,17 @@ int NrUdpRelaySocket::sendto(const void* msg, size_t len, int flags,
+ int NrUdpRelaySocket::recvfrom(void* buf, size_t maxlen, size_t* len,
+                                int flags, nr_transport_addr* from) {
+   ASSERT_ON_THREAD(ststhread_);
++  if (!incoming_.empty() && incoming_.front().due <= TimeStamp::Now()) {
++    const Incoming datagram = std::move(incoming_.front());
++    incoming_.pop_front();
++    ArmIncoming();
++    if (datagram.data.Length() > maxlen) {
++      return R_WOULDBLOCK;
++    }
++    *len = datagram.data.Length();
++    memcpy(buf, datagram.data.Elements(), *len);
++    return nr_transport_addr_copy(from, &datagram.from);
++  }
+   while (relay_) {
+     recv_buf_.SetLength(kRelayHeaderMax + maxlen);
+     size_t got = 0;
+@@ -1144,6 +1190,9 @@ int NrUdpRelaySocket::async_wait(int how, NR_async_cb cb, void* cb_arg,
+     relay_->async_wait(NR_ASYNC_WAIT_READ, RelayReadable, this, function,
+                        line);
+   }
++  if (!r && how == NR_ASYNC_WAIT_READ) {
++    ArmIncoming();
++  }
+   return r;
+ }
+ 
+@@ -1209,6 +1258,9 @@ void NrUdpRelaySocket::OnRelayFailed() {
+ void NrUdpRelaySocket::EndRelay() {
+   state_ = State::Failed;
+   pending_.clear();
++  incoming_.clear();
++  ArmIncoming();
++  turn_.clear();
+   if (association_) {
+     association_->Close();
+     association_ = nullptr;
+@@ -1218,6 +1270,226 @@ void NrUdpRelaySocket::EndRelay() {
+     relay_ = nullptr;
+   }
+ }
++
++// Whether a server on the internet may have this address: not one of the
++// special-purpose blocks (IANA).
++static bool IsInternetAddress(const nr_transport_addr* addr) {
++  if (addr->ip_version == NR_IPV4) {
++    const uint32_t ip = ntohl(addr->u.addr4.sin_addr.s_addr);
++    static constexpr struct {
++      uint32_t mNet;
++      int mBits;
++    } kSpecial[] = {{0x00000000, 8},  {0x0A000000, 8},  {0x64400000, 10},
++                    {0x7F000000, 8},  {0xA9FE0000, 16}, {0xAC100000, 12},
++                    {0xC0000000, 24}, {0xC0000200, 24}, {0xC0A80000, 16},
++                    {0xC6120000, 15}, {0xC6336400, 24}, {0xCB007100, 24},
++                    {0xE0000000, 3}};
++    for (const auto& block : kSpecial) {
++      if (!((ip ^ block.mNet) >> (32 - block.mBits))) {
++        return false;
++      }
++    }
++    return true;
++  }
++  // Global unicast, without the block for documentation.
++  const uint8_t* ip = addr->u.addr6.sin6_addr.s6_addr;
++  return (ip[0] & 0xE0) == 0x20 &&
++         !(ip[0] == 0x20 && ip[1] == 0x01 && ip[2] == 0x0D && ip[3] == 0xB8);
++}
++
++// Whether the internet's DNS may have this name: not one without a dot, nor
++// one of a special-use domain (IANA).
++static bool IsInternetName(const char* name) {
++  static const nsLiteralCString kSpecial[] = {
++      ".localhost"_ns, ".local"_ns, ".invalid"_ns,   ".test"_ns, ".example"_ns,
++      ".internal"_ns,  ".onion"_ns, ".home.arpa"_ns, ".alt"_ns};
++  nsAutoCString host(name);
++  ToLowerCase(host);
++  if (host.FindChar('.') < 0) {
++    return false;
++  }
++  for (const auto& suffix : kSpecial) {
++    if (StringEndsWith(host, suffix)) {
++      return false;
++    }
++  }
++  return true;
++}
++
++int NrUdpRelaySocket::SendAtExit(const void* msg, size_t len,
++                                 const nr_transport_addr* to, bool byName) {
++  // A name is asked for on the IPv4 socket alone, as at an IPv4 exit, and one
++  // that no DNS has fails at once.
++  if (byName &&
++      (my_addr_.ip_version != NR_IPV4 || !IsInternetName(to->fqdn))) {
++    return R_REJECTED;
++  }
++  const auto* bytes = static_cast<const uint8_t*>(msg);
++  if (len < kStunHeader) {
++    return 0;
++  }
++  const uint16_t type = bytes[0] << 8 | bytes[1];
++
++  TurnOverTcp* turn = nullptr;
++  for (const auto& open : turn_) {
++    if (!nr_transport_addr_cmp(&open->server, to,
++                               NR_TRANSPORT_ADDR_CMP_MODE_ALL) &&
++        (!byName || !strcmp(open->server.fqdn, to->fqdn))) {
++      turn = open.get();
++    }
++  }
++  if (!turn && type == kTurnAllocateRequest) {
++    turn = OpenTurnOverTcp(to);
++  }
++  if (turn) {
++    // TCP repeats what is lost: the server gets each request once.
++    if (nr_is_stun_request_message((UCHAR*)msg, len)) {
++      if (!memcmp(turn->last_id, bytes + kStunId, sizeof(turn->last_id))) {
++        return 0;
++      }
++      memcpy(turn->last_id, bytes + kStunId, sizeof(turn->last_id));
++    }
++    // What does not get through is lost, as over UDP.
++    nr_socket_sendto(turn->socket, msg, len, 0, &turn->remote);
++    return 0;
++  }
++
++  // A request to a STUN server has no attributes; a connectivity check has.
++  if (type != kStunBindingRequest || len != kStunHeader ||
++      (!byName && !IsInternetAddress(to))) {
++    return 0;
++  }
++  uint16_t port;
++  nr_transport_addr seen;
++  if (nr_transport_addr_get_port(&my_addr_, &port) ||
++      nr_str_port_to_transport_addr(config_->GetExitAddress().c_str(), nullptr,
++                                    port, IPPROTO_UDP, &seen) ||
++      seen.ip_version != my_addr_.ip_version) {
++    return 0;
++  }
++  // The request's cookie and ID, and the port and the address xored with them.
++  const bool v4 = seen.ip_version == NR_IPV4;
++  const size_t size = v4 ? 4 : 16;
++  const auto* ip = v4 ? reinterpret_cast<const uint8_t*>(&seen.u.addr4.sin_addr)
++                      : seen.u.addr6.sin6_addr.s6_addr;
++  nsTArray<uint8_t> answer;
++  answer.AppendElements(bytes, len);
++  answer[0] = kStunBindingResponse >> 8;
++  answer[1] = kStunBindingResponse & 0xFF;
++  answer[2] = 0;
++  answer[3] = 8 + size;
++  const uint8_t attribute[] = {0,
++                               kStunXorMappedAddress,
++                               0,
++                               static_cast<uint8_t>(4 + size),
++                               0,
++                               static_cast<uint8_t>(v4 ? 1 : 2),
++                               static_cast<uint8_t>((port >> 8) ^ bytes[4]),
++                               static_cast<uint8_t>(port ^ bytes[5])};
++  answer.AppendElements(attribute, sizeof(attribute));
++  for (size_t i = 0; i < size; ++i) {
++    answer.AppendElement(static_cast<uint8_t>(ip[i] ^ bytes[4 + i]));
++  }
++  // The round trip, a little longer each time.
++  const uint32_t trip = config_->GetExitRoundTripMs();
++  Deliver(*to, std::move(answer),
++          trip + 1 + static_cast<uint32_t>(RandomUint64OrDie() % (trip / 10 + 5)));
++  return 0;
++}
++
++NrUdpRelaySocket::TurnOverTcp* NrUdpRelaySocket::OpenTurnOverTcp(
++    const nr_transport_addr* server) {
++  auto turn = std::make_unique<TurnOverTcp>();
++  turn->owner = this;
++  nr_transport_addr local;
++  if (nr_transport_addr_copy(&turn->server, server) ||
++      nr_transport_addr_copy(&turn->remote, server) ||
++      nr_transport_addr_copy(&local, &my_addr_) ||
++      nr_transport_addr_set_port(&local, 0)) {
++    return nullptr;
++  }
++  turn->remote.protocol = local.protocol = IPPROTO_TCP;
++  RefPtr<NrSocketBase> tcp;
++  nr_socket* stream = nullptr;
++  if (nr_transport_addr_fmt_addr_string(&turn->remote) ||
++      nr_transport_addr_fmt_addr_string(&local) ||
++      CreateSocket(&local, &tcp, config_) ||
++      nr_socket_create_int(static_cast<void*>(tcp), tcp->vtbl(), &stream)) {
++    return nullptr;
++  }
++  (void)tcp.forget().take();  // nr_socket_destroy() releases it.
++  if (nr_socket_buffered_stun_create(stream, kStunMessageMax, TURN_TCP_FRAMING,
++                                     &turn->socket)) {
++    nr_socket_destroy(&stream);
++    return nullptr;
++  }
++  nr_socket_buffered_stun_set_readable_cb(turn->socket, TurnReadable,
++                                          turn.get());
++  const int r = nr_socket_connect(turn->socket, &turn->remote);
++  if (r && r != R_WOULDBLOCK) {
++    return nullptr;
++  }
++  turn_.push_back(std::move(turn));
++  return turn_.back().get();
++}
++
++// static
++void NrUdpRelaySocket::TurnReadable(NR_SOCKET s, int how, void* arg) {
++  auto* turn = static_cast<TurnOverTcp*>(arg);
++  NR_ASYNC_WAIT(s, how, TurnReadable, arg);
++  while (true) {
++    uint8_t message[kStunMessageMax];
++    size_t len = 0;
++    nr_transport_addr from;
++    if (nr_socket_recvfrom(turn->socket, message, sizeof(message), &len, 0,
++                           &from)) {
++      return;
++    }
++    nsTArray<uint8_t> data;
++    data.AppendElements(message, len);
++    turn->owner->Deliver(turn->server, std::move(data), 0);
++  }
++}
++
++void NrUdpRelaySocket::Deliver(const nr_transport_addr& from,
++                               nsTArray<uint8_t>&& data, uint32_t delayMs) {
++  Incoming datagram;
++  if (nr_transport_addr_copy(&datagram.from, &from)) {
++    return;
++  }
++  datagram.data = std::move(data);
++  datagram.due = TimeStamp::Now() + TimeDuration::FromMilliseconds(delayMs);
++  auto after = incoming_.end();
++  while (after != incoming_.begin() && std::prev(after)->due > datagram.due) {
++    --after;
++  }
++  incoming_.insert(after, std::move(datagram));
++  ArmIncoming();
++}
++
++// Wakes the reader, if one waits, when the next datagram is due.
++void NrUdpRelaySocket::ArmIncoming() {
++  if (incoming_timer_) {
++    NR_async_timer_cancel(incoming_timer_);
++    incoming_timer_ = nullptr;
++  }
++  if (incoming_.empty() || !(poll_flags() & PR_POLL_READ)) {
++    return;
++  }
++  const double wait =
++      (incoming_.front().due - TimeStamp::Now()).ToMilliseconds();
++  NR_ASYNC_TIMER_SET(wait > 0 ? static_cast<int>(std::ceil(wait)) : 0,
++                     IncomingDue, this, &incoming_timer_);
++}
++
++// static
++void NrUdpRelaySocket::IncomingDue(NR_SOCKET s, int how, void* arg) {
++  RefPtr<NrUdpRelaySocket> self = static_cast<NrUdpRelaySocket*>(arg);
++  self->incoming_timer_ = nullptr;
++  if (self->poll_flags() & PR_POLL_READ) {
++    self->fire_callback(NR_ASYNC_WAIT_READ);
++  }
++}
+ #endif
+ 
+ NS_IMPL_ISUPPORTS(NrUdpSocketIpcProxy, nsIUDPSocketInternal)
+diff --git a/dom/media/webrtc/transport/nr_socket_prsock.h b/dom/media/webrtc/transport/nr_socket_prsock.h
+index c1a6abd..c7f464f 100644
+--- a/dom/media/webrtc/transport/nr_socket_prsock.h
++++ b/dom/media/webrtc/transport/nr_socket_prsock.h
+@@ -46,6 +46,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ #include <deque>
+ #include <memory>
+ #include <queue>
++#include <vector>
+ 
+ #include "m_cpp_utils.h"
+ #include "mediapacket.h"
+@@ -214,6 +215,16 @@ class NrSocket : public NrSocketBase, public nsASocketHandler {
+ // or SOCKS5 refusing UDP ASSOCIATE) the send fails, so STUN and checks end at
+ // once. Only a datagram that stays on this host (StaysOnHost: the other end
+ // of a page's loopback connection) leaves from this host socket.
++//
++// AliasMode: behind a proxy that carries no UDP and with an address of its exit
++// to show (NrSocketProxyConfig::GetExitAddress), the socket stands for the
++// exit's network instead, so nICEr gathers, checks and fails there as it does
++// on the identity's own network, and still no UDP leaves this host:
++// - a STUN server on the internet answers a Binding Request one round trip
++//   later, with the exit's address and this socket's port, which a home router
++//   keeps. Nothing is asked: that server sees no request;
++// - a TURN server given over UDP is asked over TCP through the proxy;
++// - every other datagram is lost, as one to a host that is not there.
+ class NrUdpRelaySocket final : public NrSocket,
+                                public net::WebrtcUdpAssociationOwner {
+  public:
+@@ -239,7 +250,18 @@ class NrUdpRelaySocket final : public NrSocket,
+   static void RelayReadable(NR_SOCKET s, int how, void* arg);
+   void EndRelay();
+ 
+-  enum class State { Associating, Relaying, Failed };
++  // AliasMode: the exit's network.
++  struct TurnOverTcp;
++  int SendAtExit(const void* msg, size_t len, const nr_transport_addr* to,
++                 bool byName);
++  TurnOverTcp* OpenTurnOverTcp(const nr_transport_addr* server);
++  static void TurnReadable(NR_SOCKET s, int how, void* arg);
++  void Deliver(const nr_transport_addr& from, nsTArray<uint8_t>&& data,
++               uint32_t delayMs);
++  void ArmIncoming();
++  static void IncomingDue(NR_SOCKET s, int how, void* arg);
++
++  enum class State { Associating, Relaying, Failed, AtExit };
+   State state_ = State::Associating;
+   std::shared_ptr<NrSocketProxyConfig> config_;
+   RefPtr<net::WebrtcUdpAssociation> association_;
+@@ -251,6 +273,15 @@ class NrUdpRelaySocket final : public NrSocket,
+   // Datagrams, already framed, sent before the relay was ready.
+   std::deque<nsTArray<uint8_t>> pending_;
+   nsTArray<uint8_t> recv_buf_;
++  // AliasMode: what the exit's network sends back, in the order it is due.
++  struct Incoming {
++    nr_transport_addr from;
++    nsTArray<uint8_t> data;
++    TimeStamp due;
++  };
++  std::deque<Incoming> incoming_;
++  void* incoming_timer_ = nullptr;
++  std::vector<std::unique_ptr<TurnOverTcp>> turn_;
+ };
+ #endif
+ 
+diff --git a/dom/media/webrtc/transport/nricectx.cpp b/dom/media/webrtc/transport/nricectx.cpp
+index e564905..dcd5e18 100644
+--- a/dom/media/webrtc/transport/nricectx.cpp
++++ b/dom/media/webrtc/transport/nricectx.cpp
+@@ -999,6 +999,11 @@ nsresult NrIceCtx::SetProxyConfig(NrSocketProxyConfig&& config) {
+   } else {
+     nr_ice_ctx_remove_flags(ctx_, NR_ICE_CTX_FLAGS_ONLY_PROXY);
+   }
++  if (!proxy_config_->GetExitAddress().empty()) {
++    nr_ice_ctx_add_flags(ctx_, NR_ICE_CTX_FLAGS_EXIT_KEEPS_PORT);
++  } else {
++    nr_ice_ctx_remove_flags(ctx_, NR_ICE_CTX_FLAGS_EXIT_KEEPS_PORT);
++  }
+ 
+   return NS_OK;
+ }
+diff --git a/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_candidate.cpp b/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_candidate.cpp
+index d2b347e..eb28aad 100644
+--- a/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_candidate.cpp
++++ b/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_candidate.cpp
+@@ -279,6 +279,15 @@ static void nr_ice_candidate_mark_done(nr_ice_candidate *cand, int state)
+         }
+         nr_ice_candidate_mark_done(srflx, NR_ICE_CAND_STATE_FAILED);
+       } else {
++        /* AliasMode: the TURN server saw the port of the TCP connection it
++           was asked over, where stock shows it the port of this socket. */
++        uint16_t port;
++        if (state == NR_ICE_CAND_STATE_INITIALIZED &&
++            (cand->ctx->flags & NR_ICE_CTX_FLAGS_EXIT_KEEPS_PORT) &&
++            !nr_transport_addr_get_port(&srflx->base, &port) &&
++            !nr_transport_addr_set_port(&srflx->addr, port)) {
++          nr_transport_addr_fmt_addr_string(&srflx->addr);
++        }
+         if (state == NR_ICE_CAND_STATE_FAILED && !srflx->error_code) {
+           srflx->error_code = cand->error_code;
+         }
+diff --git a/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_ctx.h b/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_ctx.h
+index 10e7d38..caf96ab 100644
+--- a/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_ctx.h
++++ b/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_ctx.h
+@@ -166,6 +166,9 @@ int nr_ice_ctx_create_with_credentials(char *label, UINT4 flags, char* ufrag, ch
+ #define NR_ICE_CTX_FLAGS_OBFUSCATE_HOST_ADDRESSES          (1<<6)
+ #define NR_ICE_CTX_FLAGS_ALLOW_LOOPBACK (1 << 7)
+ #define NR_ICE_CTX_FLAGS_ALLOW_LINK_LOCAL (1 << 8)
++/* AliasMode: behind a proxy that relays no UDP, whose exit keeps a UDP
++   socket's port and is asked for a relay over TCP (NrUdpRelaySocket). */
++#define NR_ICE_CTX_FLAGS_EXIT_KEEPS_PORT (1 << 9)
+ 
+ void nr_ice_ctx_add_flags(nr_ice_ctx *ctx, UINT4 flags);
+ void nr_ice_ctx_remove_flags(nr_ice_ctx *ctx, UINT4 flags);
