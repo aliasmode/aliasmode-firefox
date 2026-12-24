@@ -5,8 +5,8 @@ identity of another OS could read which OS the computer has: Windows resolves
 "Helvetica" and "MS Shell Dlg 2" to its own fonts, a Mac knows its system font
 as "-apple-system", fontconfig has aliases for most common names. For such an
 identity the names of the host's OS do not work any more, those of the claimed
-one do: the 28 substitutes of Windows 11, "-apple-system" and local() by the
-name of a family for macOS. A variable font of the font pack is one face, as
+one do: the 28 substitutes of Windows 11, "-apple-system", local() by the name of
+a family for macOS, and the default font (Arial, Helvetica). A variable font of the font pack is one face, as
 DirectWrite and Core Text have it, where fontconfig also lists its instances.
 Impact is a bold font for Core Text, so macOS does not make it bolder.
 Identities of the host's own OS, and the browser's own windows, are as before.
@@ -431,6 +431,31 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
      case MaskConfig::SpoofedOS::Windows:
        *aFamilies.AppendElement() = "Segoe UI"_ns;
        return;
+@@ -2871,8 +2973,22 @@ FontFamily gfxPlatformFontList::GetDefaultFont(
+ FontFamily gfxPlatformFontList::GetDefaultFontLocked(
+     FontVisibilityProvider* aFontVisibilityProvider,
+     const gfxFontStyle* aStyle) {
+-  FontFamily family =
+-      GetDefaultFontForPlatform(aFontVisibilityProvider, aStyle);
++  // AliasMode: the default font of the OS the page is told. Stock Firefox draws
++  // a generic family in it when no font of that family's list is there.
++  FontFamily family;
++  switch (ForeignIdentityOS(aFontVisibilityProvider)) {
++    case MaskConfig::SpoofedOS::Windows:
++      family = FindFamily(aFontVisibilityProvider, "Arial"_ns);
++      break;
++    case MaskConfig::SpoofedOS::MacOS:
++      family = FindFamily(aFontVisibilityProvider, "Helvetica"_ns);
++      break;
++    default:
++      break;
++  }
++  if (family.IsNull()) {
++    family = GetDefaultFontForPlatform(aFontVisibilityProvider, aStyle);
++  }
+   if (!family.IsNull()) {
+     return family;
+   }
 diff --git a/gfx/thebes/gfxPlatformFontList.h b/gfx/thebes/gfxPlatformFontList.h
 --- a/gfx/thebes/gfxPlatformFontList.h
 +++ b/gfx/thebes/gfxPlatformFontList.h
