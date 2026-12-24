@@ -1,0 +1,186 @@
+AliasMode: the translated shader is in the language of the OS a page is told.
+
+WEBGL_debug_shaders gives a page the text that Firefox made of its shader: GLSL
+ES for ANGLE on Windows, GLSL 4.10 on macOS, GLSL 4.50 with Mesa on Linux. An
+identity of another OS showed the language of the host next to a renderer that
+names Direct3D or Apple. Its text is now translated once more, the way the
+claimed OS does it; the shader that draws stays the same.
+
+diff --git a/dom/canvas/WebGLContext.cpp b/dom/canvas/WebGLContext.cpp
+--- a/dom/canvas/WebGLContext.cpp
++++ b/dom/canvas/WebGLContext.cpp
+@@ -2763,7 +2763,9 @@ webgl::CompileResult WebGLContext::GetCompileResult(
+       return;
+     }
+     // TODO: These could be large and should be made fallible.
+-    ret.translatedSource = ToCString(info->mObjectCode);
++    ret.translatedSource = ToCString(shader.mClaimedTranslation.empty()
++                                         ? info->mObjectCode
++                                         : shader.mClaimedTranslation);
+     ret.log = ToCString(shader.CompileLog());
+     if (!shader.IsCompiled()) return;
+     ret.success = true;
+diff --git a/dom/canvas/WebGLContext.h b/dom/canvas/WebGLContext.h
+--- a/dom/canvas/WebGLContext.h
++++ b/dom/canvas/WebGLContext.h
+@@ -956,7 +956,11 @@ class WebGLContext : public VRefCounted, public SupportsWeakPtr {
+   mutable GLenum mWebGLError = 0;
+ 
+   std::unique_ptr<webgl::ShaderValidator> CreateShaderValidator(
+-      GLenum shaderType) const;
++      GLenum shaderType, bool aForClaimedOS = false) const;
++  // AliasMode: the shader as the OS that a page is told translates it, or an
++  // empty string where that is this OS.
++  std::string TranslateForClaimedOS(GLenum shaderType,
++                                    const std::string& source) const;
+ 
+   // some GL constants
+   uint32_t mGLMaxFragmentUniformVectors = 0;
+diff --git a/dom/canvas/WebGLShader.cpp b/dom/canvas/WebGLShader.cpp
+--- a/dom/canvas/WebGLShader.cpp
++++ b/dom/canvas/WebGLShader.cpp
+@@ -176,6 +176,9 @@ void WebGLShader::CompileShader() {
+ 
+   mCompilationLog = mCompileResults->mInfoLog;
+   const auto& success = mCompileResults->mValid;
++  mClaimedTranslation = success && mContext->mHost
++                            ? mContext->TranslateForClaimedOS(mType, mSource)
++                            : std::string();
+ 
+   if (kDumpShaders) [[unlikely]] {
+     printf_stderr("\n==== \\/ \\/ \\/ ====\n");
+diff --git a/dom/canvas/WebGLShader.h b/dom/canvas/WebGLShader.h
+--- a/dom/canvas/WebGLShader.h
++++ b/dom/canvas/WebGLShader.h
+@@ -66,6 +66,9 @@ class WebGLShader final : public WebGLContextBoundObject {
+       mCompileResults;  // Never null.
+   bool mCompilationSuccessful = false;
+   std::string mCompilationLog;
++  // AliasMode: what WEBGL_debug_shaders shows in place of the translation that
++  // is used, if any (WebGLContext::TranslateForClaimedOS).
++  std::string mClaimedTranslation;
+ };
+ 
+ }  // namespace mozilla
+diff --git a/dom/canvas/WebGLShaderValidator.cpp b/dom/canvas/WebGLShaderValidator.cpp
+--- a/dom/canvas/WebGLShaderValidator.cpp
++++ b/dom/canvas/WebGLShaderValidator.cpp
+@@ -9,6 +9,7 @@
+ #include <vector>
+ 
+ #include "GLContext.h"
++#include "MaskConfig.hpp"
+ #include "MurmurHash3.h"
+ #include "WebGLContext.h"
+ #include "mozilla/Preferences.h"
+@@ -28,7 +29,12 @@ uint64_t IdentifierHashFunc(const char* name, size_t len) {
+ }
+ 
+ static ShCompileOptions ChooseValidatorCompileOptions(
+-    const ShBuiltInResources& resources, const mozilla::gl::GLContext* gl) {
++    const ShBuiltInResources& resources, const mozilla::gl::GLContext* gl,
++    const Maybe<ShShaderOutput>& claimed) {
++  // AliasMode: the claimed OS stands for a driver without faults of its own,
++  // ANGLE or a card of Apple.
++  const bool isMacOS =
++      claimed ? *claimed == SH_GLSL_410_CORE_OUTPUT : kIsMacOS;
+   ShCompileOptions options = {};
+   options.enforcePackingRestrictions = true;
+   options.objectCode = true;
+@@ -37,12 +43,12 @@ static ShCompileOptions ChooseValidatorCompileOptions(
+   options.initOutputVariables = true;
+   options.clampIndirectArrayBounds = true;
+ 
+-  if (kIsMacOS) {
++  if (isMacOS) {
+     options.removeInvariantAndCentroidForESSL3 = true;
+   }
+ 
+   if (gl->WorkAroundDriverBugs()) {
+-    if (kIsMacOS) {
++    if (isMacOS) {
+       // Work around https://bugs.webkit.org/show_bug.cgi?id=124684,
+       // https://chromium.googlesource.com/angle/angle/+/5e70cf9d0b1bb
+       options.unfoldShortCircuit = true;
+@@ -52,7 +58,7 @@ static ShCompileOptions ChooseValidatorCompileOptions(
+       options.initOutputVariables = true;
+       options.initGLPointSize = true;
+ 
+-      if (gl->Vendor() == gl::GLVendor::Intel) {
++      if (!claimed && gl->Vendor() == gl::GLVendor::Intel) {
+         // Work around that Intel drivers on Mac OSX handle for-loop
+         // incorrectly.
+         options.addAndTrueToLoopCondition = true;
+@@ -61,7 +67,8 @@ static ShCompileOptions ChooseValidatorCompileOptions(
+       }
+     }
+ 
+-    if (!gl->IsANGLE() && gl->Vendor() == gl::GLVendor::Intel) {
++    if (!claimed && !gl->IsANGLE() &&
++        gl->Vendor() == gl::GLVendor::Intel) {
+       // Failures on at least Windows+Intel+OGL on:
+       // conformance/glsl/constructors/glsl-construct-mat2.html
+       options.scalarizeVecAndMatConstructorArgs = true;
+@@ -116,10 +123,41 @@ static ShShaderOutput ShaderOutput(gl::GLContext* gl) {
+   return SH_GLSL_150_CORE_OUTPUT;
+ }
+ 
++// AliasMode: the language that Firefox gives its shaders on the OS that a page
++// is told, if that is another one: OpenGL is ANGLE's OpenGL ES on Windows, 4.1
++// on macOS and Mesa's 4.6 on Linux.
++static Maybe<ShShaderOutput> ClaimedShaderOutput() {
++  switch (MaskConfig::GetSpoofedOS()) {
++#ifndef XP_WIN
++    case MaskConfig::SpoofedOS::Windows:
++      return Some(SH_ESSL_OUTPUT);
++#endif
++#ifndef XP_MACOSX
++    case MaskConfig::SpoofedOS::MacOS:
++      return Some(SH_GLSL_410_CORE_OUTPUT);
++#endif
++#ifndef MOZ_WIDGET_GTK
++    case MaskConfig::SpoofedOS::Linux:
++      return Some(SH_GLSL_450_CORE_OUTPUT);
++#endif
++    default:
++      return Nothing();
++  }
++}
++
++std::string WebGLContext::TranslateForClaimedOS(
++    const GLenum shaderType, const std::string& source) const {
++  if (!ClaimedShaderOutput()) return {};
++  return CreateShaderValidator(shaderType, /* aForClaimedOS */ true)
++      ->ValidateAndTranslate(source.c_str())
++      ->mObjectCode;
++}
++
+ std::unique_ptr<webgl::ShaderValidator> WebGLContext::CreateShaderValidator(
+-    GLenum shaderType) const {
++    GLenum shaderType, const bool aForClaimedOS) const {
+   const auto spec = (IsWebGL2() ? SH_WEBGL2_SPEC : SH_WEBGL_SPEC);
+-  const auto outputLanguage = ShaderOutput(gl);
++  const auto claimed = aForClaimedOS ? ClaimedShaderOutput() : Nothing();
++  const auto outputLanguage = claimed ? *claimed : ShaderOutput(gl);
+ 
+   ShBuiltInResources resources;
+   sh::InitBuiltInResources(&resources);
+@@ -233,7 +271,8 @@ std::unique_ptr<webgl::ShaderValidator> WebGLContext::CreateShaderValidator(
+ 
+   // -
+ 
+-  auto compileOptions = webgl::ChooseValidatorCompileOptions(resources, gl);
++  auto compileOptions =
++      webgl::ChooseValidatorCompileOptions(resources, gl, claimed);
+ 
+   // NOTE: This is needed for `Max{,Total}PrivateVariableSizeInBytes`
+   // enforcement we specify above!
+@@ -248,7 +287,7 @@ std::unique_ptr<webgl::ShaderValidator> WebGLContext::CreateShaderValidator(
+   if (!ret) return ret;
+ 
+   ret->mIfNeeded_webgl_gl_VertexID_Offset |=
+-      mBug_DrawArraysInstancedUserAttribFetchAffectedByFirst;
++      !claimed && mBug_DrawArraysInstancedUserAttribFetchAffectedByFirst;
+ 
+   return ret;
+ }
