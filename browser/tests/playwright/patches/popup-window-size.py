@@ -31,12 +31,24 @@ identity's position places the real window, and a page reads that window as its
 OS has it: a macOS identity off a Mac below the 25 px menu bar
 (zz-window-menu-bar.patch), a Windows identity off Windows with the 8 px border
 at the left (zzz-identity-window-frame.patch). A page gives a popup's position
-as it reads it, so that one is the requested one on every OS.
+as it reads it, so that one is the requested one on every OS, and so are the
+outer sizes it asks for.
+
+A popup has the address bar and the title bar of the system above its page, and
+on Windows the border around it: outerWidth and outerHeight are larger than the
+page by 16x80 there, 0x69 on macOS, and by the address bar's 41 px on Linux
+without a window manager, as here. An identity of the system the browser runs
+on has the real frame, which is none on the headless screen.
+
+The real screen is larger than the claimed one here. A popup asked for beyond
+its edge stops at the edge of the claimed screen's available area: it used to
+stop at the real one's, so a page could read how large the real screen is.
 
     python browser/tests/playwright/patches/popup-window-size.py
 """
 
 import asyncio
+import os
 import sys
 from pathlib import Path
 
@@ -61,6 +73,12 @@ CONFIG = {
 }
 # The available area of each OS, as baseline protection tells a page.
 AVAILABLE = {"windows": (0, 1032), "macos": (25, 1004), "linux": (0, 1080)}
+# The real screen, and what a popup of each OS has around its page.
+REAL_SCREEN = {"MOZ_HEADLESS_WIDTH": "2560", "MOZ_HEADLESS_HEIGHT": "1440"}
+AROUND = {"windows": [16, 80], "macos": [0, 69], "linux": [0, 41]}
+OWN_OS = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
+OUTER = [600, 500]
+READ = "() => [outerWidth, outerHeight, innerWidth, innerHeight, screenX, screenY]"
 FRAME_SIZE = f"""() => new Promise(resolve => {{
   const frame = document.createElement('iframe');
   frame.style = 'border:0;width:{FRAME[0]}px;height:{FRAME[1]}px';
@@ -76,7 +94,7 @@ async def probe(binary, os_name):
     config = {**CONFIG, "screen.availLeft": 0, "screen.availTop": top,
               "screen.availWidth": 1920, "screen.availHeight": height}
     async with AsyncCamoufox(headless=True, os=os_name, executable_path=str(binary), config=config,
-                             i_know_what_im_doing=True) as browser:
+                             env={**os.environ, **REAL_SCREEN}, i_know_what_im_doing=True) as browser:
         page = await browser.new_page()
         await page.goto("about:blank")
         main_size = await page.evaluate("() => [innerWidth, innerHeight, outerWidth, outerHeight]")
@@ -95,18 +113,29 @@ async def probe(binary, os_name):
             readings.append(await popup.evaluate("() => [innerWidth, innerHeight]"))
             positions.append(await popup.evaluate("() => [screenX, screenY]"))
             await asyncio.sleep(0.5)
-        return main_size, main_pos, frame_size, readings, positions
+        around = await popup.evaluate(READ)
+        others = []
+        for features in (f"outerWidth={OUTER[0]},outerHeight={OUTER[1]},left={PLACED[0]},top={PLACED[1]}",
+                         "width=300,height=200,left=9999,top=9999"):
+            async with page.context.expect_page() as other_info:
+                await page.evaluate(f"() => {{ window.open('about:blank', '', '{features}'); }}")
+            other = await other_info.value
+            await other.wait_for_load_state()
+            await asyncio.sleep(1)
+            others.append(await other.evaluate(READ))
+        return main_size, main_pos, frame_size, readings, positions, around, *others
 
 
 def main() -> int:
     failures = []
     for os_name in ("windows", "macos", "linux"):
-        main_size, main_pos, frame_size, readings, positions = asyncio.run(probe(resolve_binary(), os_name))
+        main_size, main_pos, frame_size, readings, positions, around, outer, corner = asyncio.run(
+            probe(resolve_binary(), os_name))
         menu_bar = 25 if os_name == "macos" and sys.platform != "darwin" else 0
         border = 8 if os_name == "windows" and sys.platform != "win32" else 0
         claimed, placed = [CLAIMED[0] - border, CLAIMED[1] + menu_bar], PLACED
         print(f"{os_name}: main window inner and outer {main_size} at {main_pos}, iframe inner {frame_size}, "
-              f"popup inner {readings} at {positions}")
+              f"popup inner {readings} at {positions}; {around}, outer {outer}, corner {corner}")
         if main_size[:2] != [CONFIG["window.innerWidth"], CONFIG["window.innerHeight"]]:
             failures.append(f"{os_name}: the main window's content area {main_size[:2]} is not the identity's")
         if main_size[2] == REQUESTED[0]:
@@ -119,11 +148,20 @@ def main() -> int:
             failures.append(f"{os_name}: the main window is not at the identity's position {claimed}")
         if any(position != placed for position in positions):
             failures.append(f"{os_name}: the popup does not report the position {placed} its features asked for")
+        frame = AROUND["linux" if os_name == OWN_OS else os_name]
+        if [around[0] - around[2], around[1] - around[3]] != frame:
+            failures.append(f"{os_name}: the popup {around} is not {frame} larger than its page")
+        if outer[:2] != OUTER or outer[4:] != PLACED:
+            failures.append(f"{os_name}: a popup asked to be {OUTER} at {PLACED} outside reads {outer}")
+        top, height = AVAILABLE[os_name]
+        if [corner[4] + corner[0], corner[5] + corner[1]] != [1920, top + height] or corner[2:4] != [300, 200]:
+            failures.append(f"{os_name}: a 300x200 popup beyond the claimed screen's corner reads {corner}, "
+                            f"not at the corner of its available area, 1920x{top + height}")
     for failure in failures:
         print(f"FAIL: {failure}")
     if failures:
         return 1
-    print("PASS: a page's popup keeps its requested size and position, and an iframe its own size")
+    print("PASS: a page's popup has the size, position and frame of its OS, and an iframe its own size")
     return 0
 
 
