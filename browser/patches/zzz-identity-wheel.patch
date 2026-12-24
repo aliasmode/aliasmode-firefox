@@ -1,0 +1,93 @@
+AliasMode: a notch of the mouse wheel is the one of the OS a page is told.
+
+On Windows and Linux a notch is 3 lines, twice as many for a page, and
+wheelDelta is 120 for each. On macOS the lines grow with the speed of the wheel
+and wheelDelta is three times the pixels. A page could read there which of them
+the computer is. For an identity of another OS wheelDelta is now counted the
+claimed way, and on a Mac a notch is 3 lines. The app sets the factor of the lines
+(mousewheel.* prefs). Touchpads give the same numbers on every OS.
+
+diff --git a/dom/events/WheelEvent.cpp b/dom/events/WheelEvent.cpp
+--- a/dom/events/WheelEvent.cpp
++++ b/dom/events/WheelEvent.cpp
+@@ -57,10 +57,26 @@ void WheelEvent::InitWheelEventInternal(
+   wheelEvent->mAllowToOverrideSystemScrollSpeed = false;
+ }
+ 
++// AliasMode: the notches of the wheel. Windows and Linux give them with the event,
++// macOS does not: there wheelDelta follows the pixels. A page reads what the OS it
++// is told has.
++static double Ticks(const WidgetWheelEvent& aEvent, double aTicks,
++                    double aDelta) {
++  if (!aEvent.IsTrusted() || !UIEvent::HasOtherCommandKey(nullptr)) {
++    return aTicks;
++  }
++#ifdef XP_MACOSX
++  return aEvent.mDeltaMode == WheelEvent_Binding::DOM_DELTA_LINE ? aDelta / 3
++                                                                 : aTicks;
++#else
++  return 0.0;
++#endif
++}
++
+ int32_t WheelEvent::WheelDeltaX(CallerType aCallerType) {
+   WidgetWheelEvent* ev = mEvent->AsWheelEvent();
+-  if (ev->mWheelTicksX != 0.0) {
+-    return int32_t(-ev->mWheelTicksX * kNativeTicksToWheelDelta);
++  if (const double ticks = Ticks(*ev, ev->mWheelTicksX, ev->mDeltaX)) {
++    return int32_t(-ticks * kNativeTicksToWheelDelta);
+   }
+   if (IsTrusted()) {
+     // We always return pixels regardless of the checking-state.
+@@ -76,8 +92,8 @@ int32_t WheelEvent::WheelDeltaX(CallerType aCallerType) {
+ 
+ int32_t WheelEvent::WheelDeltaY(CallerType aCallerType) {
+   WidgetWheelEvent* ev = mEvent->AsWheelEvent();
+-  if (ev->mWheelTicksY != 0.0) {
+-    return int32_t(-ev->mWheelTicksY * kNativeTicksToWheelDelta);
++  if (const double ticks = Ticks(*ev, ev->mWheelTicksY, ev->mDeltaY)) {
++    return int32_t(-ticks * kNativeTicksToWheelDelta);
+   }
+ 
+   if (IsTrusted()) {
+diff --git a/widget/cocoa/nsCocoaWindow.mm b/widget/cocoa/nsCocoaWindow.mm
+--- a/widget/cocoa/nsCocoaWindow.mm
++++ b/widget/cocoa/nsCocoaWindow.mm
+@@ -20,6 +20,7 @@
+ #include "mozilla/SwipeTracker.h"
+ #include "mozilla/TextEventDispatcher.h"
+ #include "mozilla/dom/SimpleGestureEventBinding.h"
++#include "mozilla/dom/UIEvent.h"
+ #include "mozilla/dom/WheelEventBinding.h"
+ #include "mozilla/dom/XULPopupElement.h"
+ #include "mozilla/gfx/GPUProcessManager.h"
+@@ -2876,6 +2877,18 @@ static gfx::IntPoint GetIntegerDeltaForEvent(NSEvent* aEvent) {
+   bool hasPhaseInformation = nsCocoaUtils::EventHasPhaseInformation(theEvent);
+ 
+   gfx::IntPoint lineOrPageDelta = -GetIntegerDeltaForEvent(theEvent);
++  // AliasMode: a notch of a mouse wheel is one line or more here, the faster the
++  // wheel turns. For a page that is told another OS it is 3 lines, and pages
++  // read twice as many (mousewheel.system_scroll_override), as there.
++  const bool otherWheel = mozilla::dom::UIEvent::HasOtherCommandKey(nullptr);
++  if (otherWheel && ![theEvent hasPreciseScrollingDeltas]) {
++    const auto notches = [](int32_t aLines) {
++      const int32_t lines = std::max(1, (std::abs(aLines) + 1) / 3) * 3;
++      return aLines ? (aLines > 0 ? lines : -lines) : 0;
++    };
++    lineOrPageDelta = gfx::IntPoint(notches(lineOrPageDelta.x),
++                                    notches(lineOrPageDelta.y));
++  }
+ 
+   Modifiers modifiers = nsCocoaUtils::ModifiersForEvent(theEvent);
+ 
+@@ -2925,7 +2938,9 @@ static gfx::IntPoint GetIntegerDeltaForEvent(NSEvent* aEvent) {
+     }
+     ScrollWheelInput wheelEvent(eventTimeStamp, modifiers, scrollMode,
+                                 ScrollWheelInput::SCROLLDELTA_LINE, position,
+-                                lineOrPageDelta.x, lineOrPageDelta.y, false,
++                                lineOrPageDelta.x, lineOrPageDelta.y,
++                                /* aAllowToOverrideSystemScrollSpeed */
++                                otherWheel,
+                                 // This parameter is used for wheel delta
+                                 // adjustment, such as auto-dir scrolling,
+                                 // but we do't need to do anything special here
