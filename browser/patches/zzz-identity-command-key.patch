@@ -1,0 +1,501 @@
+AliasMode: the command key is the one of the OS a page is told.
+
+A shortcut is made with Command on macOS and with Control on every other OS, and
+a page sees the keys. In a Windows identity on a Mac a paste was Meta and V,
+which no Windows computer sends, and the shortcuts of a web app did nothing. In
+a macOS identity elsewhere it was the other way round. A script now reads the
+command key of the claimed OS where the user presses the one of this computer:
+in ctrlKey, metaKey and getModifierState(), and in key, code and keyCode of the
+key itself. The rest of such a press follows, as measured in stock Firefox:
+which letter it has with Shift, that Enter makes a keypress event with Control
+only, that macOS repeats no modifier key and sends no keyup event of a key while
+Command is held. Firefox itself works with the real keys, the events of a script
+have what the script wrote, and "Accel" is the command key of the claimed OS in
+them too, which a page can ask without a user.
+
+diff --git a/dom/events/KeyboardEvent.cpp b/dom/events/KeyboardEvent.cpp
+--- a/dom/events/KeyboardEvent.cpp
++++ b/dom/events/KeyboardEvent.cpp
+@@ -16,6 +16,22 @@
+ 
+ namespace mozilla::dom {
+ 
++// AliasMode: the command key of this computer, and what a page reads for it if
++// it is told an OS that has the other one (UIEvent::HasOtherCommandKey()).
++#ifdef XP_MACOSX
++static constexpr KeyNameIndex kCommandKey = KEY_NAME_INDEX_Meta;
++static constexpr CodeNameIndex kCommandLeft = CODE_NAME_INDEX_MetaLeft;
++static constexpr CodeNameIndex kCommandRight = CODE_NAME_INDEX_MetaRight;
++static constexpr auto kOtherCommandKey = u"Control"_ns;
++static constexpr uint32_t kOtherCommandKeyCode = NS_VK_CONTROL;
++#else
++static constexpr KeyNameIndex kCommandKey = KEY_NAME_INDEX_Control;
++static constexpr CodeNameIndex kCommandLeft = CODE_NAME_INDEX_ControlLeft;
++static constexpr CodeNameIndex kCommandRight = CODE_NAME_INDEX_ControlRight;
++static constexpr auto kOtherCommandKey = u"Meta"_ns;
++static constexpr uint32_t kOtherCommandKeyCode = NS_VK_META;
++#endif
++
+ KeyboardEvent::KeyboardEvent(EventTarget* aOwner, nsPresContext* aPresContext,
+                              WidgetKeyboardEvent* aEvent)
+     : UIEvent(aOwner, aPresContext,
+@@ -65,7 +81,7 @@ bool KeyboardEvent::CtrlKey(CallerType aCallerType) {
+   // We don't spoof this key when privacy.resistFingerprinting
+   // is enabled, because it is often used for command key
+   // combinations in web apps.
+-  return mEvent->AsKeyboardEvent()->IsControl();
++  return ModifiersFor(aCallerType) & MODIFIER_CONTROL;
+ }
+ 
+ bool KeyboardEvent::ShiftKey(CallerType aCallerType) {
+@@ -78,11 +94,11 @@ bool KeyboardEvent::ShiftKey(CallerType aCallerType) {
+   return GetSpoofedModifierStates(Modifier::MODIFIER_SHIFT, shiftState);
+ }
+ 
+-bool KeyboardEvent::MetaKey() {
++bool KeyboardEvent::MetaKey(CallerType aCallerType) {
+   // We don't spoof this key when privacy.resistFingerprinting
+   // is enabled, because it is often used for command key
+   // combinations in web apps.
+-  return mEvent->AsKeyboardEvent()->IsMeta();
++  return ModifiersFor(aCallerType) & MODIFIER_META;
+ }
+ 
+ bool KeyboardEvent::Repeat() { return mEvent->AsKeyboardEvent()->mIsRepeat; }
+@@ -91,11 +107,34 @@ bool KeyboardEvent::IsComposing() {
+   return mEvent->AsKeyboardEvent()->mIsComposing;
+ }
+ 
+-void KeyboardEvent::GetKey(nsAString& aKeyName) const {
+-  mEvent->AsKeyboardEvent()->GetDOMKeyName(aKeyName);
++void KeyboardEvent::GetKey(nsAString& aKeyName, CallerType aCallerType) const {
++  WidgetKeyboardEvent* keyEvent = mEvent->AsKeyboardEvent();
++  if (!mInitializedByJS && ReadsOtherCommandKey(aCallerType)) {
++    if (keyEvent->mKeyNameIndex == kCommandKey) {
++      aKeyName = kOtherCommandKey;
++      return;
++    }
++#ifndef XP_MACOSX
++    // On macOS, Shift and Caps Lock do not change the letter of a press with
++    // Command. A Mac's own widget code has the opposite case.
++    if (keyEvent->IsControl() && keyEvent->mKeyValue.Length() == 1) {
++      nsContentUtils::ASCIIToLower(keyEvent->mKeyValue, aKeyName);
++      return;
++    }
++#endif
++  }
++  keyEvent->GetDOMKeyName(aKeyName);
+ }
+ 
+ void KeyboardEvent::GetCode(nsAString& aCodeName, CallerType aCallerType) {
++  const CodeNameIndex code = mEvent->AsKeyboardEvent()->mCodeNameIndex;
++  if ((code == kCommandLeft || code == kCommandRight) && !mInitializedByJS &&
++      ReadsOtherCommandKey(aCallerType)) {
++    aCodeName = kOtherCommandKey;
++    aCodeName.AppendASCII(code == kCommandLeft ? "Left" : "Right");
++    return;
++  }
++
+   if (!ShouldResistFingerprinting(aCallerType)) {
+     mEvent->AsKeyboardEvent()->GetDOMCodeName(aCodeName);
+     return;
+@@ -216,6 +255,13 @@ uint32_t KeyboardEvent::KeyCode(CallerType aCallerType) {
+                : 0;
+   }
+ 
++  // The key with Windows' logo is a command key on macOS too.
++  if ((widgetKeyboardEvent->mKeyNameIndex == KEY_NAME_INDEX_Control ||
++       widgetKeyboardEvent->mKeyNameIndex == KEY_NAME_INDEX_Meta) &&
++      ReadsOtherCommandKey(aCallerType)) {
++    return kOtherCommandKeyCode;
++  }
++
+   // If the key is not a function key, i.e., the key may be a printable key
+   // or a function key mapped as a printable key, we should use charCode value
+   // for keyCode value if this is a "keypress" event.
+diff --git a/dom/events/KeyboardEvent.h b/dom/events/KeyboardEvent.h
+--- a/dom/events/KeyboardEvent.h
++++ b/dom/events/KeyboardEvent.h
+@@ -32,7 +32,7 @@ class KeyboardEvent : public UIEvent {
+   bool AltKey(CallerType aCallerType = CallerType::System);
+   bool CtrlKey(CallerType aCallerType = CallerType::System);
+   bool ShiftKey(CallerType aCallerType = CallerType::System);
+-  bool MetaKey();
++  bool MetaKey(CallerType aCallerType = CallerType::System);
+ 
+   // Returns true if the modifier state of the event matches the modifier state
+   // of access key.
+@@ -41,7 +41,7 @@ class KeyboardEvent : public UIEvent {
+ 
+   bool GetModifierState(const nsAString& aKey,
+                         CallerType aCallerType = CallerType::System) {
+-    bool modifierState = GetModifierStateInternal(aKey);
++    bool modifierState = GetModifierStateInternal(aKey, aCallerType);
+ 
+     if (!ShouldResistFingerprinting(aCallerType)) {
+       return modifierState;
+@@ -53,7 +53,8 @@ class KeyboardEvent : public UIEvent {
+ 
+   bool Repeat();
+   bool IsComposing();
+-  void GetKey(nsAString& aKey) const;
++  void GetKey(nsAString& aKey,
++              CallerType aCallerType = CallerType::System) const;
+   uint32_t CharCode(CallerType aCallerType = CallerType::System);
+   uint32_t KeyCode(CallerType aCallerType = CallerType::System);
+   virtual uint32_t Which(CallerType aCallerType = CallerType::System) override;
+diff --git a/dom/events/MouseEvent.cpp b/dom/events/MouseEvent.cpp
+--- a/dom/events/MouseEvent.cpp
++++ b/dom/events/MouseEvent.cpp
+@@ -482,11 +482,15 @@ nsIntPoint MouseEvent::GetMovementPoint() const {
+ 
+ bool MouseEvent::AltKey() { return mEvent->AsInputEvent()->IsAlt(); }
+ 
+-bool MouseEvent::CtrlKey() { return mEvent->AsInputEvent()->IsControl(); }
++bool MouseEvent::CtrlKey(CallerType aCallerType) {
++  return ModifiersFor(aCallerType) & MODIFIER_CONTROL;
++}
+ 
+ bool MouseEvent::ShiftKey() { return mEvent->AsInputEvent()->IsShift(); }
+ 
+-bool MouseEvent::MetaKey() { return mEvent->AsInputEvent()->IsMeta(); }
++bool MouseEvent::MetaKey(CallerType aCallerType) {
++  return ModifiersFor(aCallerType) & MODIFIER_META;
++}
+ 
+ float MouseEvent::MozPressure(CallerType aCallerType) const {
+   if (nsContentUtils::ShouldResistFingerprinting(aCallerType, GetParentObject(),
+diff --git a/dom/events/MouseEvent.h b/dom/events/MouseEvent.h
+--- a/dom/events/MouseEvent.h
++++ b/dom/events/MouseEvent.h
+@@ -97,10 +97,10 @@ class MouseEvent : public UIEvent {
+   double OffsetX() const { return OffsetPoint().x; }
+   double OffsetY() const { return OffsetPoint().y; }
+ 
+-  bool CtrlKey();
++  bool CtrlKey(CallerType aCallerType = CallerType::System);
+   bool ShiftKey();
+   bool AltKey();
+-  bool MetaKey();
++  bool MetaKey(CallerType aCallerType = CallerType::System);
+   int16_t Button();
+   uint16_t Buttons() const;
+   already_AddRefed<EventTarget> GetRelatedTarget();
+@@ -118,8 +118,9 @@ class MouseEvent : public UIEvent {
+ 
+   void InitializeExtraMouseEventDictionaryMembers(const MouseEventInit& aParam);
+ 
+-  bool GetModifierState(const nsAString& aKeyArg) {
+-    return GetModifierStateInternal(aKeyArg);
++  bool GetModifierState(const nsAString& aKeyArg,
++                        CallerType aCallerType = CallerType::System) {
++    return GetModifierStateInternal(aKeyArg, aCallerType);
+   }
+   static already_AddRefed<MouseEvent> Constructor(const GlobalObject& aGlobal,
+                                                   const nsAString& aType,
+diff --git a/dom/events/TouchEvent.cpp b/dom/events/TouchEvent.cpp
+--- a/dom/events/TouchEvent.cpp
++++ b/dom/events/TouchEvent.cpp
+@@ -338,9 +338,13 @@ already_AddRefed<TouchList> TouchEvent::CopyTouches(
+ 
+ bool TouchEvent::AltKey() { return mEvent->AsTouchEvent()->IsAlt(); }
+ 
+-bool TouchEvent::MetaKey() { return mEvent->AsTouchEvent()->IsMeta(); }
++bool TouchEvent::MetaKey(CallerType aCallerType) {
++  return ModifiersFor(aCallerType) & MODIFIER_META;
++}
+ 
+-bool TouchEvent::CtrlKey() { return mEvent->AsTouchEvent()->IsControl(); }
++bool TouchEvent::CtrlKey(CallerType aCallerType) {
++  return ModifiersFor(aCallerType) & MODIFIER_CONTROL;
++}
+ 
+ bool TouchEvent::ShiftKey() { return mEvent->AsTouchEvent()->IsShift(); }
+ 
+diff --git a/dom/events/TouchEvent.h b/dom/events/TouchEvent.h
+--- a/dom/events/TouchEvent.h
++++ b/dom/events/TouchEvent.h
+@@ -80,8 +80,8 @@ class TouchEvent : public UIEvent {
+   TouchList* ChangedTouches();
+ 
+   bool AltKey();
+-  bool MetaKey();
+-  bool CtrlKey();
++  bool MetaKey(CallerType aCallerType = CallerType::System);
++  bool CtrlKey(CallerType aCallerType = CallerType::System);
+   bool ShiftKey();
+ 
+   void InitTouchEvent(const nsAString& aType, bool aCanBubble, bool aCancelable,
+diff --git a/dom/events/UIEvent.cpp b/dom/events/UIEvent.cpp
+--- a/dom/events/UIEvent.cpp
++++ b/dom/events/UIEvent.cpp
+@@ -4,6 +4,7 @@
+ 
+ #include "mozilla/dom/UIEvent.h"
+ 
++#include "MaskConfig.hpp"
+ #include "base/basictypes.h"
+ #include "ipc/IPCMessageUtils.h"
+ #include "ipc/IPCMessageUtilsSpecializations.h"
+@@ -13,12 +14,15 @@
+ #include "mozilla/PointerLockManager.h"
+ #include "mozilla/PresShell.h"
+ #include "mozilla/TextEvents.h"
++#include "mozilla/dom/NavigatorManager.h"
++#include "mozilla/dom/RoverfoxStorageManager.h"
+ #include "nsCOMPtr.h"
+ #include "nsCharSeparatedTokenizer.h"
+ #include "nsContentUtils.h"
+ #include "nsIContent.h"
+ #include "nsIDocShell.h"
+ #include "nsIFrame.h"
++#include "nsIGlobalObject.h"
+ #include "nsIInterfaceRequestorUtils.h"
+ #include "nsLayoutUtils.h"
+ #include "prtime.h"
+@@ -258,10 +262,58 @@ Modifiers UIEvent::ComputeModifierState(const nsAString& aModifiersList) {
+   return modifiers;
+ }
+ 
+-bool UIEvent::GetModifierStateInternal(const nsAString& aKey) {
+-  WidgetInputEvent* inputEvent = mEvent->AsInputEvent();
++bool UIEvent::GetModifierStateInternal(const nsAString& aKey,
++                                       CallerType aCallerType) {
++  Modifier modifier = WidgetInputEvent::GetModifier(aKey);
++  // AliasMode: "Accel" is the command key, also in an event of a script.
++  if (aKey.EqualsLiteral("Accel") && ReadsOtherCommandKey(aCallerType)) {
++    modifier = modifier == MODIFIER_META ? MODIFIER_CONTROL : MODIFIER_META;
++  }
++  return (ModifiersFor(aCallerType) & modifier) != 0;
++}
++
++// AliasMode: a shortcut is made with Command on macOS and with Control on every
++// other OS, and a page sees the keys. Where the user presses the command key of
++// this computer, a page reads the one of the OS it is told. Firefox itself, its
++// DevTools too, works with the real keys.
++/* static */
++bool UIEvent::HasOtherCommandKey(nsIPrincipal* aPrincipal) {
++  using MaskConfig::SpoofedOS;
++  const SpoofedOS os = NavigatorManager::GetSpoofedOS(
++      RoverfoxStorageManager::UserContextId(aPrincipal));
++  return os != SpoofedOS::None &&
++         (os == SpoofedOS::MacOS) != (MaskConfig::HostOS() == SpoofedOS::MacOS);
++}
++
++bool UIEvent::ReadsOtherCommandKey(CallerType aCallerType) const {
++  if (aCallerType == CallerType::System) {
++    return false;
++  }
++  nsIGlobalObject* global = GetParentObject();
++  return HasOtherCommandKey(global ? global->PrincipalOrNull() : nullptr);
++}
++
++Modifiers UIEvent::ModifiersFor(CallerType aCallerType) const {
++  const WidgetInputEvent* inputEvent = mEvent->AsInputEvent();
+   MOZ_ASSERT(inputEvent, "mEvent must be WidgetInputEvent or derived class");
+-  return ((inputEvent->mModifiers & WidgetInputEvent::GetModifier(aKey)) != 0);
++  constexpr Modifiers kCommandKeys = MODIFIER_CONTROL | MODIFIER_META;
++  const Modifiers modifiers = inputEvent->mModifiers;
++  // An event of a script has the keys that the script wrote. A browser's event
++  // that a script dispatches again is not trusted any more, but still ours.
++  if (!(modifiers & kCommandKeys) ||
++      !(mEvent->IsTrusted() || mPrivateDataDuplicated) ||
++      !ReadsOtherCommandKey(aCallerType)) {
++    return modifiers;
++  }
++#ifdef XP_MACOSX
++  return (modifiers & ~kCommandKeys) | MODIFIER_CONTROL;
++#else
++  // On macOS too, a wheel event with Control is a pinch.
++  if (mEvent->mClass == eWheelEventClass) {
++    return modifiers;
++  }
++  return (modifiers & ~kCommandKeys) | MODIFIER_META;
++#endif
+ }
+ 
+ static Modifiers ConvertToModifiers(const EventModifierInit& aParam) {
+diff --git a/dom/events/UIEvent.h b/dom/events/UIEvent.h
+--- a/dom/events/UIEvent.h
++++ b/dom/events/UIEvent.h
+@@ -18,6 +18,8 @@
+ 
+ class nsINode;
+ 
++class nsIPrincipal;
++
+ namespace mozilla::dom {
+ 
+ class UIEvent : public Event {
+@@ -92,6 +94,10 @@ class UIEvent : public Event {
+    */
+   MOZ_CAN_RUN_SCRIPT int32_t RangeOffset() const;
+ 
++  // AliasMode: whether a page of aPrincipal is told an OS whose command key is
++  // not this computer's: macOS has Command, every other OS has Control.
++  static bool HasOtherCommandKey(nsIPrincipal* aPrincipal);
++
+  protected:
+   ~UIEvent() = default;
+ 
+@@ -103,7 +109,11 @@ class UIEvent : public Event {
+   nsIntPoint mLayerPoint;
+ 
+   static Modifiers ComputeModifierState(const nsAString& aModifiersList);
+-  bool GetModifierStateInternal(const nsAString& aKey);
++  bool GetModifierStateInternal(const nsAString& aKey, CallerType aCallerType);
++  // AliasMode: whether aCallerType reads the other command key, and the modifier
++  // keys that it reads.
++  bool ReadsOtherCommandKey(CallerType aCallerType) const;
++  Modifiers ModifiersFor(CallerType aCallerType) const;
+   void InitModifiers(const EventModifierInit& aParam);
+ };
+ 
+diff --git a/dom/webidl/KeyboardEvent.webidl b/dom/webidl/KeyboardEvent.webidl
+--- a/dom/webidl/KeyboardEvent.webidl
++++ b/dom/webidl/KeyboardEvent.webidl
+@@ -21,6 +21,7 @@ interface KeyboardEvent : UIEvent
+   readonly attribute boolean          ctrlKey;
+   [NeedsCallerType]
+   readonly attribute boolean          shiftKey;
++  [NeedsCallerType]
+   readonly attribute boolean          metaKey;
+ 
+   [NeedsCallerType]
+@@ -35,6 +36,7 @@ interface KeyboardEvent : UIEvent
+   readonly attribute boolean       repeat;
+   readonly attribute boolean       isComposing;
+ 
++  [NeedsCallerType]
+   readonly attribute DOMString key;
+   [NeedsCallerType]
+   readonly attribute DOMString code;
+diff --git a/dom/webidl/MouseEvent.webidl b/dom/webidl/MouseEvent.webidl
+--- a/dom/webidl/MouseEvent.webidl
++++ b/dom/webidl/MouseEvent.webidl
+@@ -35,9 +35,11 @@ interface MouseEvent : UIEvent {
+   readonly attribute double         y;
+   readonly attribute double         offsetX;
+   readonly attribute double         offsetY;
++  [NeedsCallerType]
+   readonly attribute boolean        ctrlKey;
+   readonly attribute boolean        shiftKey;
+   readonly attribute boolean        altKey;
++  [NeedsCallerType]
+   readonly attribute boolean        metaKey;
+   readonly attribute short          button;
+   readonly attribute unsigned short buttons;
+@@ -65,6 +67,7 @@ interface MouseEvent : UIEvent {
+                          optional short buttonArg = 0,
+                          optional EventTarget? relatedTargetArg = null);
+   // Introduced in DOM Level 3:
++  [NeedsCallerType]
+   boolean                           getModifierState(DOMString keyArg);
+ 
+   [ChromeOnly]
+diff --git a/dom/webidl/TouchEvent.webidl b/dom/webidl/TouchEvent.webidl
+--- a/dom/webidl/TouchEvent.webidl
++++ b/dom/webidl/TouchEvent.webidl
+@@ -19,7 +19,9 @@ interface TouchEvent : UIEvent {
+   readonly attribute TouchList changedTouches;
+ 
+   readonly attribute boolean altKey;
++  [NeedsCallerType]
+   readonly attribute boolean metaKey;
++  [NeedsCallerType]
+   readonly attribute boolean ctrlKey;
+   readonly attribute boolean shiftKey;
+ 
+diff --git a/layout/base/PresShell.cpp b/layout/base/PresShell.cpp
+--- a/layout/base/PresShell.cpp
++++ b/layout/base/PresShell.cpp
+@@ -124,6 +124,7 @@
+ #include "mozilla/dom/ShadowIncludingTreeIterator.h"
+ #include "mozilla/dom/Touch.h"
+ #include "mozilla/dom/TouchEvent.h"
++#include "mozilla/dom/UIEvent.h"
+ #include "mozilla/dom/UserActivation.h"
+ #include "mozilla/gfx/2D.h"
+ #include "mozilla/gfx/Types.h"
+@@ -9907,6 +9908,29 @@ nsresult PresShell::EventHandler::DispatchEventToDOM(
+       }
+     }
+ 
++    // AliasMode: Enter makes a keypress event with Control and none with
++    // Command. macOS sends no keyup event of a key while Command is held, and
++    // repeats no modifier key. A page gets the events of the OS it is told.
++    if (const WidgetKeyboardEvent* keyEvent = aEvent->AsKeyboardEvent();
++        keyEvent && aEvent->IsTrusted() &&
++        (keyEvent->mModifiers & (MODIFIER_CONTROL | MODIFIER_META)) &&
++        UIEvent::HasOtherCommandKey(eventTarget->NodePrincipal())) {
++      const bool enter = aEvent->mMessage == eKeyPress &&
++                         keyEvent->mKeyNameIndex == KEY_NAME_INDEX_Enter &&
++                         !(keyEvent->mModifiers & (MODIFIER_ALT | MODIFIER_SHIFT));
++#ifdef XP_MACOSX
++      if (enter) {
++        aEvent->mFlags.mOnlySystemGroupDispatchInContent = false;
++      }
++#else
++      const bool modifier = keyEvent->IsModifierKeyEvent();
++      if (enter || (aEvent->mMessage == eKeyUp && !modifier) ||
++          (aEvent->mMessage == eKeyDown && keyEvent->mIsRepeat && modifier)) {
++        aEvent->mFlags.mOnlySystemGroupDispatchInContent = true;
++      }
++#endif
++    }
++
+     if (aEvent->mClass == eCompositionEventClass) {
+       RefPtr<nsPresContext> presContext = GetPresContext();
+       RefPtr<BrowserParent> browserParent =
+diff --git a/widget/cocoa/TextInputHandler.mm b/widget/cocoa/TextInputHandler.mm
+--- a/widget/cocoa/TextInputHandler.mm
++++ b/widget/cocoa/TextInputHandler.mm
+@@ -17,6 +17,7 @@
+ #include "mozilla/TextEventDispatcher.h"
+ #include "mozilla/TextEvents.h"
+ #include "mozilla/ToString.h"
++#include "mozilla/dom/UIEvent.h"
+ #include "mozilla/Utf16.h"
+ #include "mozilla/glean/WidgetCocoaMetrics.h"
+ 
+@@ -1168,6 +1169,13 @@ void TISInputSourceWrapper::InitKeyEvent(NSEvent* aNativeKeyEvent,
+     else if (aKeyEvent.IsMeta()) {
+       CopyNSStringToXPCOMString([aNativeKeyEvent characters],
+                                 aKeyEvent.mKeyValue);
++      // AliasMode: with Command, AppKit leaves Shift and Caps Lock out of the
++      // characters, which no other OS does with its command key. The character
++      // for charCode has them.
++      if (dom::UIEvent::HasOtherCommandKey(nullptr)) {
++        ComputeInsertStringForCharCode(aNativeKeyEvent, aKeyEvent, nullptr,
++                                       aKeyEvent.mKeyValue);
++      }
+     }
+     // If control key is pressed, some keys may produce printable character via
+     // [aNativeKeyEvent characters].  Otherwise, translate input character of
+diff --git a/widget/cocoa/nsAppShell.mm b/widget/cocoa/nsAppShell.mm
+--- a/widget/cocoa/nsAppShell.mm
++++ b/widget/cocoa/nsAppShell.mm
+@@ -22,6 +22,7 @@
+ #include "mozilla/Hal.h"
+ #include "mozilla/ProfilerLabels.h"
+ #include "mozilla/ProfilerThreadSleep.h"
++#include "mozilla/dom/UIEvent.h"
+ #include "mozilla/widget/ScreenManager.h"
+ #include "nsAppShell.h"
+ #include "nsCOMPtr.h"
+@@ -258,6 +259,15 @@ static bool PiPPlayerHandlesAccessibilityFrontmost() {
+ 
+ - (void)sendEvent:(NSEvent*)anEvent {
+   mozilla::BackgroundHangMonitor().NotifyActivity();
++  // AliasMode: AppKit gives no window the key-up event of a key that is released
++  // while Command is held. For a page that is told another OS, Command is
++  // Control, which has one there.
++  if ([anEvent type] == NSEventTypeKeyUp &&
++      ([anEvent modifierFlags] & NSEventModifierFlagCommand) &&
++      mozilla::dom::UIEvent::HasOtherCommandKey(nullptr)) {
++    [[self keyWindow] sendEvent:anEvent];
++    return;
++  }
+   [super sendEvent:anEvent];
+ }
+ 
