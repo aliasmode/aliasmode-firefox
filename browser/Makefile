@@ -203,9 +203,11 @@ package-windows:
 
 # macos_extra: a folder of Apple's Hiragino faces (/System/Library/Fonts/ヒラギノ* of a Mac);
 # macos_extra_source: the macOS release they came from, for the manifest.
+# windows_fonts: C:\Windows\Fonts of a Windows 11; windows_fonts_source: its release.
 font-packs:
 	python3 scripts/package-font-packs.py --out dist \
-		--macos-extra "$(macos_extra)" --macos-extra-source "$(macos_extra_source)"
+		--macos-extra "$(macos_extra)" --macos-extra-source "$(macos_extra_source)" \
+		--windows "$(windows_fonts)" --windows-source "$(windows_fonts_source)"
 
 run:
 	cd $(cf_source_dir) \

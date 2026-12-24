@@ -6,15 +6,22 @@ another OS needs that OS's fonts, so the app downloads its pack once, checks it
 against the SHA-256 it pins, unpacks it in its own data folder and passes the
 folder to the engine (config key aliasmode:fontsDir, font-pack-dir.patch).
 
-Each pack holds one OS's set of the 152.0.4-beta.30 r4 packages, which are the
-fonts the app's font lists were made for: bundle/fonts/<os>/ at SOURCE_REF,
-flattened, because DirectWrite and CoreText activate one flat directory. Names
-are unique within a set (checked here). The zip is reproducible: entries are
-sorted, with a fixed date and mode, so the same source gives the same pack.
+The macOS and Linux packs hold the OS's set of the 152.0.4-beta.30 r4 packages,
+which are the fonts the app's font lists were made for: bundle/fonts/<os>/ at
+SOURCE_REF, flattened, because DirectWrite and CoreText activate one flat
+directory. Names are unique within a set (checked here). The zip is
+reproducible: entries are sorted, with a fixed date and mode, so the same source
+gives the same pack. Each OS has its own revision, which rises when its pack
+changes.
 
-Revision 2 changes the macOS pack only; the Windows and Linux packs are
-byte-identical to revision 1. Both changes keep docs/FONTS.md's first invariant
-(every family the app reports must be drawable) on a host that is not a Mac:
+Windows, revision 3: every TrueType file a current Windows 11 installs
+(--windows, C:\\Windows\\Fonts of a windows-11-arm runner; font files are the same
+for every processor). Most files of the r4 set are those of Windows Server 2022
+(another Segoe UI Emoji, Candara, Consolas), and it has no Cascadia Code,
+Cascadia Mono, Sans Serif Collection or SimSun-ExtG, which Windows 11 24H2 has.
+
+macOS, revision 2. Both changes keep docs/FONTS.md's first invariant (every
+family the app reports must be drawable) on a host that is not a Mac:
 - Apple's Hiragino faces, which the r4 set lacks, are added from a Mac
   (--macos-extra). The app's macOS lists name Hiragino Sans and the other
   Hiragino families every Mac has.
@@ -25,7 +32,8 @@ byte-identical to revision 1. Both changes keep docs/FONTS.md's first invariant
   character and measured as not installed. The mapping itself is unchanged.
 
     python3 scripts/package-font-packs.py --out dist \
-        --macos-extra <folder of /System/Library/Fonts/ヒラギノ*> --macos-extra-source "<macOS version>"
+        --macos-extra <folder of /System/Library/Fonts/ヒラギノ*> --macos-extra-source "<macOS version>" \
+        --windows <folder of C:\\Windows\\Fonts> --windows-source "<Windows version>"
 """
 
 import argparse
@@ -47,8 +55,7 @@ from package import ascii_file_names
 
 # aliasmode-runtime-152.0.4-beta.30-r4: the last tree that kept the fonts in git.
 SOURCE_REF = 'ab1519b7caef2c32c83c59f5028745ae71bb9478'
-PACK_REVISION = '2'
-OSES = ('windows', 'macos', 'linux')
+PACK_REVISIONS = {'windows': '3', 'macos': '2', 'linux': '2'}
 
 
 def git(*args, **kwargs):
@@ -152,6 +159,19 @@ def macos_files(ref, extra):
     return sorted(files)
 
 
+def windows_files(directory):
+    """(basename, bytes) for every TrueType file of a Windows' own fonts folder (its .fon bitmap
+    fonts are not for DirectWrite). The names are lower case: Windows writes one name in many ways."""
+    files = {}
+    for name in os.listdir(directory):
+        if name.lower().endswith(('.ttf', '.ttc', '.otf')):
+            with open(os.path.join(directory, name), 'rb') as fh:
+                files[name.lower()] = fh.read()
+    if 'segoeui.ttf' not in files or 'cascadiamono.ttf' not in files:
+        raise SystemExit(f'--windows {directory!r} is not the fonts folder of a Windows 11')
+    return sorted(files.items())
+
+
 def write_pack(path, files):
     with zipfile.ZipFile(path, 'w') as pack:
         for name, data in files:
@@ -172,20 +192,23 @@ def sha256(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--ref', default=SOURCE_REF, help='commit whose bundle/fonts/<os>/ is packed')
-    parser.add_argument('--revision', default=PACK_REVISION, help='pack revision in the file name')
     parser.add_argument('--out', default='dist', help='output directory')
     parser.add_argument('--macos-extra', required=True, help="folder of Apple's Hiragino faces for the macOS pack")
     parser.add_argument('--macos-extra-source', required=True,
                         help='the macOS release the faces were copied from, recorded in the manifest')
+    parser.add_argument('--windows', required=True, help="a Windows 11's C:\\Windows\\Fonts")
+    parser.add_argument('--windows-source', required=True,
+                        help='the Windows release the files were copied from, recorded in the manifest')
     args = parser.parse_args()
 
     ensure_commit(args.ref)
     os.makedirs(args.out, exist_ok=True)
-    manifest = {'sourceRef': args.ref, 'revision': args.revision, 'macosExtraSource': args.macos_extra_source,
-                'packs': {}}
-    for os_name in OSES:
-        files = macos_files(args.ref, args.macos_extra) if os_name == 'macos' else font_files(args.ref, os_name)
-        name = f'aliasmode-fonts-{os_name}-{args.revision}.zip'
+    manifest = {'sourceRef': args.ref, 'revision': max(PACK_REVISIONS.values()),
+                'macosExtraSource': args.macos_extra_source, 'windowsSource': args.windows_source, 'packs': {}}
+    for os_name, revision in PACK_REVISIONS.items():
+        files = (windows_files(args.windows) if os_name == 'windows' else macos_files(args.ref, args.macos_extra)
+                 if os_name == 'macos' else font_files(args.ref, os_name))
+        name = f'aliasmode-fonts-{os_name}-{revision}.zip'
         path = os.path.join(args.out, name)
         write_pack(path, files)
         manifest['packs'][os_name] = {
@@ -198,7 +221,7 @@ def main():
         print(f"{manifest['packs'][os_name]['sha256']}  {name}  "
               f"({len(files)} files, {manifest['packs'][os_name]['size']} bytes)")
         sys.stdout.flush()
-    with open(os.path.join(args.out, f'aliasmode-fonts-{args.revision}.json'), 'w') as fh:
+    with open(os.path.join(args.out, f"aliasmode-fonts-{manifest['revision']}.json"), 'w') as fh:
         json.dump(manifest, fh, indent=1)
         fh.write('\n')
 

@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       targets:
-        description: 'Targets to build, as a JSON list such as [{"target":"macos","arch":"arm64"}]'
+        description: 'Targets to build, as a JSON list such as [{"target":"macos","arch":"arm64"}]; [] for the font packs alone'
         required: false
         default: '[{"target":"windows","arch":"x86_64"}]'
       preflight:
@@ -29,6 +29,7 @@ permissions:
 
 jobs:
   build:
+    if: ${{ inputs.targets != '[]' }}
     runs-on: ubuntu-24.04
     strategy:
       # Every target builds to the end, so one run reports every broken target.
@@ -77,8 +78,7 @@ jobs:
 
   macos-fonts:
     # Apple's Hiragino faces, which the macOS pack's source set lacks. Only the
-    # copy runs on a Mac: the packs are built on Linux as before, so the Windows
-    # and Linux zips stay byte-identical.
+    # copy runs on a Mac: the packs are built on Linux as before.
     if: ${{ inputs.font_packs }}
     runs-on: macos-15
     outputs:
@@ -104,11 +104,36 @@ jobs:
           path: hiragino/
           retention-days: 1
 
+  windows-fonts:
+    # The TrueType files of a current Windows 11 (the other Windows runners are
+    # Windows Server, which has other versions of some).
+    if: ${{ inputs.font_packs }}
+    runs-on: windows-11-arm
+    outputs:
+      source: ${{ steps.copy.outputs.source }}
+    steps:
+      - name: Copy the fonts Windows installs
+        id: copy
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory windows-fonts | Out-Null
+          Copy-Item "$env:windir\Fonts\*" windows-fonts -Include *.ttf, *.ttc, *.otf
+          Get-ChildItem windows-fonts | Select-Object Name, Length | Format-Table -AutoSize
+          $v = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+          "source=Windows 11 $($v.DisplayVersion) ($($v.CurrentBuild).$($v.UBR)), runner image $env:ImageOS $env:ImageVersion" >> $env:GITHUB_OUTPUT
+
+      - name: Upload the fonts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: WindowsFonts
+          path: windows-fonts/
+          retention-days: 1
+
   font-packs:
     # One zip of fonts per OS family (scripts/package-font-packs.py). The engine
     # packages carry none; the app downloads the pack a profile needs.
     if: ${{ inputs.font_packs }}
-    needs: macos-fonts
+    needs: [macos-fonts, windows-fonts]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -120,6 +145,11 @@ jobs:
         with:
           name: MacosHiraginoFaces
           path: ${{ runner.temp }}/hiragino
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: WindowsFonts
+          path: ${{ runner.temp }}/windows-fonts
 
       - name: Install fontTools
         # It rewrites the cmap of the macOS faces Firefox off macOS cannot read.
@@ -133,7 +163,10 @@ jobs:
         working-directory: browser
         env:
           MACOS_EXTRA_SOURCE: ${{ needs.macos-fonts.outputs.source }}
-        run: make font-packs macos_extra="$RUNNER_TEMP/hiragino" macos_extra_source="$MACOS_EXTRA_SOURCE"
+          WINDOWS_FONTS_SOURCE: ${{ needs.windows-fonts.outputs.source }}
+        run: >-
+          make font-packs macos_extra="$RUNNER_TEMP/hiragino" macos_extra_source="$MACOS_EXTRA_SOURCE"
+          windows_fonts="$RUNNER_TEMP/windows-fonts" windows_fonts_source="$WINDOWS_FONTS_SOURCE"
 
       - name: Upload font packs
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
