@@ -1,0 +1,99 @@
+AliasMode: on a Mac, letters look as on the OS a page is told.
+
+Core Graphics makes letters bolder and has given them no coloured edges since
+macOS 10.14. Windows and Linux draw the outlines as they are, and on an opaque
+canvas Windows gives them coloured edges, which a page can see. For an identity
+of Windows or Linux on a Mac, Skia now draws the outlines itself. On Linux and
+Windows the app chooses this with the settings that the browser has there.
+
+diff --git a/gfx/2d/ProfileRaster.cpp b/gfx/2d/ProfileRaster.cpp
+--- a/gfx/2d/ProfileRaster.cpp
++++ b/gfx/2d/ProfileRaster.cpp
+@@ -31,6 +31,21 @@ uint64_t Seed() {
+   return seed;
+ }
+ 
++bool ClaimsNotMacOS() {
++  static const bool claims = [] {
++    const auto os = MaskConfig::GetSpoofedOS();
++    return os == MaskConfig::SpoofedOS::Windows ||
++           os == MaskConfig::SpoofedOS::Linux;
++  }();
++  return claims;
++}
++
++bool ClaimsWindows() {
++  static const bool claims =
++      MaskConfig::GetSpoofedOS() == MaskConfig::SpoofedOS::Windows;
++  return claims;
++}
++
+ namespace {
+ 
+ // Numbers drawn from the seed for one use of it.
+diff --git a/gfx/2d/ProfileRaster.h b/gfx/2d/ProfileRaster.h
+--- a/gfx/2d/ProfileRaster.h
++++ b/gfx/2d/ProfileRaster.h
+@@ -37,6 +37,10 @@ uint64_t Mix(uint64_t aValue);
+ // The profile's seed; zero leaves everything as in stock.
+ uint64_t Seed();
+ 
++// Whether the page is told another OS than macOS, and whether it is Windows.
++bool ClaimsNotMacOS();
++bool ClaimsWindows();
++
+ // By how many steps the cover of a pixel on a curved part of a glyph changes:
+ // one more, one less or none. Its four neighbours decide it with the pixel, in
+ // a way that does not change if the picture is mirrored or turned.
+diff --git a/gfx/skia/skia/src/core/SkScalerContext.cpp b/gfx/skia/skia/src/core/SkScalerContext.cpp
+--- a/gfx/skia/skia/src/core/SkScalerContext.cpp
++++ b/gfx/skia/skia/src/core/SkScalerContext.cpp
+@@ -96,7 +96,13 @@ SkScalerContext::SkScalerContext(SkTypeface& typeface, const SkScalerContextEffe
+     , fPathEffect(sk_ref_sp(effects.fPathEffect))
+     , fMaskFilter(sk_ref_sp(effects.fMaskFilter))
+       // Initialize based on our settings. Subclasses can also force this.
+-    , fGenerateImageFromPath(fRec.fFrameWidth >= 0 || fPathEffect != nullptr)
++    , fGenerateImageFromPath(fRec.fFrameWidth >= 0 || fPathEffect != nullptr
++#ifdef SK_BUILD_FOR_MAC
++                             // AliasMode: see SkTypeface_Mac::onFilterRec().
++                             || (mozilla::gfx::profile_raster::ClaimsNotMacOS() &&
++                                 fRec.fMaskFormat != SkMask::kARGB32_Format)
++#endif
++                             )
+ 
+     , fPreBlend(fMaskFilter ? SkMaskGamma::PreBlend() : SkScalerContext::GetMaskPreBlend(fRec))
+ {
+diff --git a/gfx/skia/skia/src/ports/SkTypeface_mac_ct.cpp b/gfx/skia/skia/src/ports/SkTypeface_mac_ct.cpp
+--- a/gfx/skia/skia/src/ports/SkTypeface_mac_ct.cpp
++++ b/gfx/skia/skia/src/ports/SkTypeface_mac_ct.cpp
+@@ -40,6 +40,7 @@
+ #include "include/private/base/SkTPin.h"
+ #include "include/private/base/SkTemplates.h"
+ #include "include/private/base/SkTo.h"
++#include "mozilla/gfx/ProfileRaster.h"
+ #include "src/base/SkEndian.h"
+ #include "src/base/SkUTF.h"
+ #include "src/core/SkAdvancedTypefaceMetrics.h"
+@@ -904,6 +905,22 @@ void SkTypeface_Mac::onFilterRec(SkScalerContextRec* rec) const {
+ 
+     rec->fFlags &= ~flagsWeDontSupport;
+ 
++    // AliasMode: Core Graphics makes the letters bolder and has given them no
++    // coloured edges since macOS 10.14. Windows and Linux draw the outlines as
++    // they are, and Windows gives them coloured edges where Firefox asks for it,
++    // on an opaque canvas. For a page that is told such an OS, Skia draws the
++    // outlines itself (SkScalerContext).
++    if (mozilla::gfx::profile_raster::ClaimsNotMacOS()) {
++        rec->setHinting(SkFontHinting::kNone);
++        if (fHasColorGlyphs) {
++            rec->fMaskFormat = SkMask::kARGB32_Format;
++        } else if (rec->fMaskFormat == SkMask::kLCD16_Format &&
++                   !mozilla::gfx::profile_raster::ClaimsWindows()) {
++            rec->fMaskFormat = SkMask::kA8_Format;
++        }
++        return;
++    }
++
+     const SkCTFontSmoothBehavior smoothBehavior = SkCTFontGetSmoothBehavior();
+ 
+     // Only two levels of hinting are supported.
