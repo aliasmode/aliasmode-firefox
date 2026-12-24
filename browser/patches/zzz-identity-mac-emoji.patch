@@ -1,0 +1,260 @@
+AliasMode: emoji of a macOS identity look and measure as on a Mac.
+
+The glyphs of Apple Color Emoji are pictures. Core Text draws them larger than
+the font up to 24 px and gives them widths of their own in whole pixels, while
+the font pack's font had one factor for all sizes, so a page could measure that
+the computer is no Mac. On Windows Firefox did not draw them at all: its
+rasterizers know no fonts of bitmaps. For an identity of macOS on another OS the
+widths, the boxes and the pictures now follow the rules of macOS, measured in
+stock Firefox at 550 sizes, and Firefox draws the pictures itself. Needs the
+macOS font pack 3, whose emoji font has the ascent and the units of Apple's.
+
+diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
+--- a/gfx/thebes/gfxFont.cpp
++++ b/gfx/thebes/gfxFont.cpp
+@@ -8,6 +8,7 @@
+ #include "COLRFonts.h"
+ #include "FontPaletteCache.h"
+ #include "GreekCasing.h"
++#include "ImageOps.h"
+ #include "TextDrawTarget.h"
+ #include "ThebesRLBox.h"
+ #include "cairo.h"
+@@ -23,6 +24,7 @@
+ #include "gfxTextRun.h"
+ #include "gfxTypes.h"
+ #include "gfxUserFontSet.h"
++#include "imgIContainer.h"
+ #include "mozilla/AppUnits.h"
+ #include "mozilla/DebugOnly.h"
+ #include "mozilla/FontPropertyTypes.h"
+@@ -44,6 +46,7 @@
+ #include "nsGkAtoms.h"
+ #include "nsITimer.h"
+ #include "nsSpecialCasingData.h"
++#include "nsStringStream.h"
+ #include "nsStyleConsts.h"
+ #include "nsTextRunTransformations.h"
+ #include "nsUGenCategory.h"
+@@ -2232,6 +2235,13 @@ void gfxFont::DrawOneGlyph(uint32_t aGlyphID, const gfx::Point& aPt,
+       }
+     }
+ 
++    if (mClaimedEmoji) {
++      if (int(runParams.drawMode) & int(DrawMode::GLYPH_FILL)) {
++        DrawClaimedEmoji(runParams.dt, textDrawer, fontParams, devPt, aGlyphID);
++      }
++      return;
++    }
++
+     if (fontParams.haveColorGlyphs && !UseNativeColrFontSupport() &&
+         RenderColorGlyph(runParams.dt, runParams.context, textDrawer,
+                          fontParams, devPt, aGlyphID)) {
+@@ -2626,7 +2636,7 @@ void gfxFont::Draw(const gfxTextRun* aTextRun, uint32_t aStart, uint32_t aEnd,
+     // is specified.
+     GlyphBufferAzure buffer(aRunParams, fontParams, aImgParams);
+     if (fontParams.haveSVGGlyphs || fontParams.haveColorGlyphs ||
+-        fontParams.extraStrikes ||
++        mClaimedEmoji || fontParams.extraStrikes ||
+         (fontParams.obliqueSkew != 0.0f && fontParams.isVerticalFont &&
+          !textDrawer)) {
+       if (aRunParams.spacing) {
+@@ -2857,6 +2867,108 @@ bool gfxFont::RenderColorGlyph(DrawTarget* aDrawTarget, gfxContext* aContext,
+   return false;
+ }
+ 
++// AliasMode: how Core Text scales the pictures of Apple Color Emoji, measured in
++// stock Firefox at 550 sizes: the side of a picture, how far it reaches below
++// the line, and the width of the glyph, which is rounded.
++static gfxFloat EmojiSide(gfxFloat aSize) {
++  return aSize < 16.0 ? aSize * 1.25 : aSize < 24.0 ? aSize / 2 + 12.0 : aSize;
++}
++
++static gfxFloat EmojiDepth(gfxFloat aSize) {
++  return aSize < 16.0   ? aSize / 4
++         : aSize < 24.0 ? 6.0 - aSize / 8
++                        : aSize / 8;
++}
++
++static int32_t EmojiAdvance(gfxFloat aSize) {
++  static constexpr gfxFloat kSizes[] = {6, 10, 18, 28, 100};
++  static constexpr gfxFloat kTracking[] = {36, 65.6, 50.5, 3.2, 0};
++  const gfxFloat size = std::clamp(aSize, kSizes[0], std::end(kSizes)[-1]);
++  size_t i = 1;
++  while (size > kSizes[i]) {
++    ++i;
++  }
++  const gfxFloat tracking =
++      std::lerp(kTracking[i - 1], kTracking[i],
++                (size - kSizes[i - 1]) / (kSizes[i] - kSizes[i - 1]));
++  return int32_t(floor(EmojiSide(aSize) + aSize * tracking / 800 + 0.5));
++}
++
++bool gfxFont::HasEmojiPicture(uint32_t aGID) const {
++  gfxFontUtils::AutoHBBlob png(
++      hb_ot_color_glyph_reference_png(mDesignFont, aGID));
++  return hb_blob_get_length(png) > 0;
++}
++
++void gfxFont::DrawClaimedEmoji(DrawTarget* aDrawTarget,
++                               layout::TextDrawTarget* aTextDrawer,
++                               const FontDrawParams& aFontParams,
++                               const Point& aPoint, uint32_t aGlyphId) {
++  if (aTextDrawer) {
++    aTextDrawer->FoundUnsupportedFeature();
++    return;
++  }
++
++  // The scale of the canvas counts for the size of the picture.
++  const Matrix transform = aDrawTarget->GetTransform();
++  const gfxFloat scale = sqrt(fabs(transform.Determinant()));
++  if (!(scale > 0.0)) {
++    return;
++  }
++  const gfxFloat size = GetAdjustedSize() * scale;
++  const gfxFloat side = EmojiSide(size);
++  constexpr int32_t kPictureSide = 160;
++  const int32_t pixels = int32_t(std::clamp(ceil(side), 1.0, gfxFloat(kPictureSide)));
++
++  RefPtr<SourceSurface> picture;
++  {
++    AutoWriteLock lock(mLock);
++    if (!mColorGlyphCache) {
++      mColorGlyphCache = MakeUnique<ColorGlyphCache>();
++    }
++    auto cached =
++        mColorGlyphCache->mCache.lookupForAdd(aGlyphId | uint32_t(pixels) << 16);
++    if (cached) {
++      picture = cached->value();
++    } else {
++      gfxFontUtils::AutoHBBlob png(
++          hb_ot_color_glyph_reference_png(mDesignFont, aGlyphId));
++      uint32_t length = 0;
++      const char* data = hb_blob_get_data(png, &length);
++      nsCOMPtr<nsIInputStream> stream;
++      if (length && NS_SUCCEEDED(NS_NewByteInputStream(
++                        getter_AddRefs(stream), Span(data, length),
++                        NS_ASSIGNMENT_DEPEND))) {
++        RefPtr<SourceSurface> decoded = image::ImageOps::DecodeToSurface(
++            stream.forget(), "image/png"_ns,
++            imgIContainer::FLAG_DECODE_NO_COLORSPACE_CONVERSION,
++            pixels < kPictureSide ? Some(IntSize(pixels, pixels)) : Nothing());
++        // A copy, because a decoded picture is shared memory.
++        RefPtr<DrawTarget> target =
++            decoded ? Factory::CreateDrawTarget(BackendType::SKIA,
++                                                decoded->GetSize(),
++                                                SurfaceFormat::B8G8R8A8)
++                    : nullptr;
++        if (target) {
++          target->CopySurface(decoded, decoded->GetRect(), IntPoint());
++          picture = target->Snapshot();
++        }
++      }
++      (void)mColorGlyphCache->mCache.add(
++          cached, aGlyphId | uint32_t(pixels) << 16, picture);
++    }
++  }
++  if (!picture) {
++    return;
++  }
++  aDrawTarget->DrawSurface(
++      picture,
++      Rect(aPoint.x, aPoint.y + Float((EmojiDepth(size) - side) / scale),
++           Float(side / scale), Float(side / scale)),
++      Rect(Point(), Size(picture->GetSize())), DrawSurfaceOptions(),
++      aFontParams.drawOptions);
++}
++
+ void gfxFont::ColorGlyphCache::SetColors(sRGBColor aCurrentColor,
+                                          FontPalette* aPalette) {
+   if (aCurrentColor != mCurrentColor || aPalette != mPalette) {
+@@ -4513,11 +4625,13 @@ void gfxFont::InitClaimedMetrics() {
+     return mFontEntry->HasFontTable(aTag);
+   };
+   const uint32_t upem = mFontEntry->UnitsPerEm();
++  const bool isEmoji = os == ClaimedOS::MacOS && !mFontEntry->mIsDataUserFont &&
++                       has(TRUETYPE_TAG('C', 'B', 'D', 'T'));
+   // A font of bitmaps has the numbers of its strikes on every OS.
+   if (!hhea || upem == gfxFontEntry::kInvalidUPEM ||
+       !has(TRUETYPE_TAG('h', 'm', 't', 'x')) ||
+       has(TRUETYPE_TAG('s', 'b', 'i', 'x')) ||
+-      !(has(TRUETYPE_TAG('g', 'l', 'y', 'f')) ||
++      !(isEmoji || has(TRUETYPE_TAG('g', 'l', 'y', 'f')) ||
+         has(TRUETYPE_TAG('C', 'F', 'F', ' ')) ||
+         has(TRUETYPE_TAG('C', 'F', 'F', '2')))) {
+     return;
+@@ -4532,6 +4646,7 @@ void gfxFont::InitClaimedMetrics() {
+ 
+   mAdjustedSize = GetAdjustedSize();
+   mFUnitsConvFactor = float(mAdjustedSize / upem);
++  mClaimedEmoji = isEmoji;
+ 
+   // DirectWrite simulates bold for fonts of the computer
+   // (gfx.font_rendering.directwrite.bold_simulation); all others are drawn more
+@@ -4701,6 +4816,9 @@ void gfxFont::InitClaimedMetrics() {
+ 
+ int32_t gfxFont::GetClaimedGlyphAdvance(uint32_t aGID) const {
+   int32_t units = hb_font_get_glyph_h_advance(mDesignFont, aGID);
++  if (mClaimedEmoji && units > 0 && HasEmojiPicture(aGID)) {
++    return EmojiAdvance(mAdjustedSize) * 65536;
++  }
+   hb_glyph_extents_t box;
+   if (mClaimedBoldUnits && units > 0 &&
+       hb_font_get_glyph_extents(mDesignFont, aGID, &box) && box.width) {
+@@ -4716,6 +4834,16 @@ int32_t gfxFont::GetClaimedGlyphAdvance(uint32_t aGID) const {
+ }
+ 
+ bool gfxFont::GetClaimedGlyphBounds(uint16_t aGID, gfxRect* aBounds) const {
++  if (mClaimedEmoji) {
++    // All glyphs have the same box there, the space too: one em wide, and from
++    // the ascent to the descent.
++    const gfxFloat em = mFontEntry->UnitsPerEm();
++    *aBounds = hb_font_get_glyph_h_advance(mDesignFont, aGID)
++                   ? gfxRect(0.0, -em, em, em * 1.3125)
++                   : gfxRect();
++    aBounds->Scale(mFUnitsConvFactor);
++    return true;
++  }
+   hb_glyph_extents_t box;
+   if (!hb_font_get_glyph_extents(mDesignFont, aGID, &box)) {
+     return false;
+diff --git a/gfx/thebes/gfxFont.h b/gfx/thebes/gfxFont.h
+--- a/gfx/thebes/gfxFont.h
++++ b/gfx/thebes/gfxFont.h
+@@ -2150,6 +2150,8 @@ class gfxFont {
+   enum class ClaimedOS : uint8_t { Host, Windows, MacOS };
+   static ClaimedOS GetClaimedOS();
+   bool HasClaimedMetrics() const { return !!mDesignFont; }
++  // Whether this is the emoji font of macOS on another OS.
++  bool HasClaimedEmoji() const { return mClaimedEmoji; }
+ 
+   // The advance of a glyph on the claimed OS, in 16.16 pixels.
+   int32_t GetClaimedGlyphAdvance(uint32_t aGID) const;
+@@ -2445,6 +2447,15 @@ class gfxFont {
+   // Whether the claimed OS gives the shaper the widths of the glyphs
+   // (ProvidesGlyphWidths), not the table.
+   bool mClaimedFontWidths = false;
++  // Set for the emoji font of macOS. Its glyphs are pictures, which macOS draws
++  // larger than the font up to 24 px and Firefox on Windows not at all.
++  bool mClaimedEmoji = false;
++  // Whether a glyph of it has a picture; a space or a digit has none.
++  bool HasEmojiPicture(uint32_t aGID) const;
++  void DrawClaimedEmoji(DrawTarget* aDrawTarget,
++                        mozilla::layout::TextDrawTarget* aTextDrawer,
++                        const FontDrawParams& aFontParams,
++                        const mozilla::gfx::Point& aPoint, uint32_t aGlyphId);
+ 
+   // some fonts have bad metrics, this method sanitize them.
+   // if this font has bad underline offset, aIsBadUnderlineFont should be true.
+diff --git a/gfx/thebes/gfxTextRun.cpp b/gfx/thebes/gfxTextRun.cpp
+--- a/gfx/thebes/gfxTextRun.cpp
++++ b/gfx/thebes/gfxTextRun.cpp
+@@ -515,7 +515,7 @@ void gfxTextRun::DrawPartialLigature(gfxFont* aFont, Range aRange,
+ // check whether the text run needs to be explicitly composited in order to
+ // support opacity.
+ static bool HasSyntheticBoldOrColor(gfxFont* aFont) {
+-  if (aFont->ApplySyntheticBold()) {
++  if (aFont->ApplySyntheticBold() || aFont->HasClaimedEmoji()) {
+     return true;
+   }
+   gfxFontEntry* fe = aFont->GetFontEntry();

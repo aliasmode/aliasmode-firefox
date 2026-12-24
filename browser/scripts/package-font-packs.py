@@ -60,7 +60,7 @@ from package import ascii_file_names
 
 # aliasmode-runtime-152.0.4-beta.30-r4: the last tree that kept the fonts in git.
 SOURCE_REF = 'ab1519b7caef2c32c83c59f5028745ae71bb9478'
-PACK_REVISIONS = {'windows': '3', 'macos': '2', 'linux': '3'}
+PACK_REVISIONS = {'windows': '3', 'macos': '3', 'linux': '3'}
 TWEMOJI = ('https://raw.githubusercontent.com/mozilla-firefox/firefox/FIREFOX_159_0_RELEASE/browser/fonts/TwemojiMozilla.ttf',
            '6d90152ee0d29e82fe2a87793af5aa4b7ad13e6538360889e141e81ed299ee8e')
 
@@ -153,12 +153,40 @@ def with_windows_ucs4_cmap(data):
     return out.getvalue()
 
 
+def with_core_text_numbers(data):
+    """Apple Color Emoji with the numbers that macOS has for it, measured in stock Chrome and Firefox:
+    800 units, every glyph one em wide, ascent 1 em, descent 5/16 em. The file is a conversion with
+    the numbers of Noto Color Emoji."""
+    font = TTFont(io.BytesIO(data), recalcTimestamp=False)
+    em, descent = 800, 250
+    head, os2 = font['head'], font['OS/2']
+    head.unitsPerEm = em
+    # The pictures are up to 1.25 em wide, below 16 px.
+    head.xMin, head.yMin, head.xMax, head.yMax = 0, -descent, em * 5 // 4, em
+    for table in (font['hhea'], font['vhea']):
+        table.lineGap = 0
+    font['hhea'].ascent, font['hhea'].descent, font['hhea'].advanceWidthMax = em, -descent, em
+    font['vhea'].ascent, font['vhea'].descent, font['vhea'].advanceHeightMax = em // 2, -em // 2, em
+    os2.sTypoAscender, os2.sTypoDescender, os2.sTypoLineGap = em, -descent, 0
+    os2.usWinAscent, os2.usWinDescent = em, descent
+    os2.sxHeight, os2.sCapHeight, os2.xAvgCharWidth = em * 5 // 8, em, em
+    post = font['post']
+    post.underlinePosition, post.underlineThickness = -em * 5 // 32, em // 16
+    for table in (font['hmtx'], font['vmtx']):
+        table.metrics = {glyph: (em if advance else 0, 0) for glyph, (advance, _) in table.metrics.items()}
+    out = io.BytesIO()
+    font.save(out)
+    return out.getvalue()
+
+
 def macos_files(ref, extra):
     files = []
     for name, data in font_files(ref, 'macos') + extra_files(extra):
         fixed = with_windows_ucs4_cmap(data)
         if fixed is not data:
             print(f'macos: {name}: added a (3,10) cmap')
+        if name == 'AppleColorEmoji.ttf':
+            fixed = with_core_text_numbers(fixed)
         files.append((name, fixed))
     names = [name for name, _ in files]
     if len(set(names)) != len(names):

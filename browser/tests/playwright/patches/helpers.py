@@ -81,6 +81,11 @@ def font_pack(os_name: str) -> Dict[str, Dict[str, str]]:
     if pack is None or not pack.is_dir():
         raise SystemExit(f"FAIL: no {os_name} font pack; set ALIASMODE_FONT_PACKS to the folder "
                          f"the packs are unpacked in (one subfolder per OS)")
+    return font_folder(pack)
+
+
+def font_folder(pack: Path) -> Dict[str, Dict[str, str]]:
+    """Launch options for one folder of fonts, passed as a font pack is."""
     if sys.platform == "darwin":
         prefs = {"security.sandbox.content.mac.testing_read_path1": str(pack)}
     elif sys.platform == "win32":
