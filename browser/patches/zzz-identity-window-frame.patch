@@ -7,10 +7,10 @@ claimed OS does, moveTo, moveBy and resizeTo take such a rectangle, and the
 positions of the page and of the pointer stay the real ones. A pop-up has the
 title bar of the system: 31 px on Windows, 28 px on macOS, and on Linux what the
 window manager draws, which other windows had there too; for such an identity it is
-the one of the claimed OS. window.open() takes the position and the outer size as
-the page reads them back, and a pop-up asked for beyond the edge of the screen
-stops at the edge of the claimed one: a page could read the size of the real
-screen there. Builds on zz-window-menu-bar.patch.
+the one of the claimed OS. window.open() takes the position as the page reads it
+back, and a pop-up asked for beyond the edge of the screen stops at the edge of
+the claimed one: a page could read the size of the real screen there. Builds on
+zz-window-menu-bar.patch.
 
 diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
 --- a/dom/base/nsGlobalWindowOuter.cpp
@@ -324,22 +324,19 @@ diff --git a/dom/base/nsScreen.h b/dom/base/nsScreen.h
 diff --git a/toolkit/components/windowwatcher/nsWindowWatcher.cpp b/toolkit/components/windowwatcher/nsWindowWatcher.cpp
 --- a/toolkit/components/windowwatcher/nsWindowWatcher.cpp
 +++ b/toolkit/components/windowwatcher/nsWindowWatcher.cpp
-@@ -2319,18 +2319,31 @@ static void SizeOpenedWindow(nsIDocShellTreeOwner* aTreeOwner,
+@@ -2319,13 +2319,23 @@ static void SizeOpenedWindow(nsIDocShellTreeOwner* aTreeOwner,
      chromeHeight = height - contentSizeCSS.height;
    }
  
-+  // AliasMode: a page gives the position and the outer size of a pop-up as it
-+  // reads them back: with the frame and on the screen of the OS it is told.
-+  // `frame` is what that has more than the real window, which all below is about.
++  // AliasMode: a page gives the position of a pop-up as it reads it back: with
++  // the frame and on the screen of the OS it is told. `frame` is what that has
++  // more than the real window, which all below is about.
 +  nsGlobalWindowOuter* opener =
 +      aIsCallerChrome ? nullptr : nsGlobalWindowOuter::Cast(aParent);
 +  DesktopIntMargin frame;
 +  if (opener) {
 +    frame = opener->ClaimedPopupFrame(treeOwnerAsWin);
 +  }
-+  const CSSIntSize frameSize =
-+      RoundedToInt(DesktopIntSize(frame.LeftRight(), frame.TopBottom()) /
-+                   treeOwnerAsWin->GetUnscaledCSSToDesktopScale());
 +
    // Set up left/top
    if (aSizeSpec.mLeft) {
@@ -353,22 +350,7 @@ diff --git a/toolkit/components/windowwatcher/nsWindowWatcher.cpp b/toolkit/comp
    }
  
    // Set up width
-   if (aSizeSpec.mOuterWidth) {
--    width = *aSizeSpec.mOuterWidth;
-+    width = *aSizeSpec.mOuterWidth - frameSize.width;
-   } else if (aSizeSpec.mInnerWidth) {
-     sizeChromeWidth = false;
-     width = *aSizeSpec.mInnerWidth;
-@@ -2338,7 +2351,7 @@ static void SizeOpenedWindow(nsIDocShellTreeOwner* aTreeOwner,
- 
-   // Set up height
-   if (aSizeSpec.mOuterHeight) {
--    height = *aSizeSpec.mOuterHeight;
-+    height = *aSizeSpec.mOuterHeight - frameSize.height;
-   } else if (aSizeSpec.mInnerHeight) {
-     sizeChromeHeight = false;
-     height = *aSizeSpec.mInnerHeight;
-@@ -2378,7 +2391,18 @@ static void SizeOpenedWindow(nsIDocShellTreeOwner* aTreeOwner,
+@@ -2378,7 +2388,18 @@ static void SizeOpenedWindow(nsIDocShellTreeOwner* aTreeOwner,
  
        auto screenCssToDesktopScale = screen->GetCSSToDesktopScale();
  

@@ -70,8 +70,9 @@ async def run(binary):
 
     failures, logs = [], {}
     for os_name, starts in STARTS.items():
+        # The launcher covers the canvas of an identity of another OS with noise.
         async with AsyncCamoufox(headless="virtual", os=os_name, executable_path=str(binary),
-                                 i_know_what_im_doing=True) as browser:
+                                 canvas_noise=False, i_know_what_im_doing=True) as browser:
             page = await browser.new_page()
             await page.goto("about:blank")
             out = json.loads(await page.evaluate(PROBE))

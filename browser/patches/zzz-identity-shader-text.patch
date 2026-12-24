@@ -4,7 +4,8 @@ WEBGL_debug_shaders gives a page the text that Firefox made of its shader: GLSL
 ES for ANGLE on Windows, GLSL 4.10 on macOS, GLSL 4.50 with Mesa on Linux. An
 identity of another OS showed the language of the host next to a renderer that
 names Direct3D or Apple. Its text is now translated once more, the way the
-claimed OS does it; the shader that draws stays the same.
+claimed OS does it; the shader that draws stays the same. ANGLE had the step that
+macOS needs, without && and ||, in its Mac builds only.
 
 diff --git a/dom/canvas/WebGLContext.cpp b/dom/canvas/WebGLContext.cpp
 --- a/dom/canvas/WebGLContext.cpp
@@ -184,3 +185,36 @@ diff --git a/dom/canvas/WebGLShaderValidator.cpp b/dom/canvas/WebGLShaderValidat
  
    return ret;
  }
+diff --git a/third_party/angle/src/compiler/translator/tree_ops/glsl/apple/UnfoldShortCircuitAST.h b/third_party/angle/src/compiler/translator/tree_ops/glsl/apple/UnfoldShortCircuitAST.h
+--- a/third_party/angle/src/compiler/translator/tree_ops/glsl/apple/UnfoldShortCircuitAST.h
++++ b/third_party/angle/src/compiler/translator/tree_ops/glsl/apple/UnfoldShortCircuitAST.h
+@@ -19,7 +19,7 @@ namespace sh
+ class TCompiler;
+ class TIntermBlock;
+ 
+-#if defined(ANGLE_ENABLE_GLSL) && defined(ANGLE_PLATFORM_APPLE)
++#if defined(ANGLE_ENABLE_GLSL)
+ [[nodiscard]] bool UnfoldShortCircuitAST(TCompiler *compiler, TIntermBlock *root);
+ #else
+ [[nodiscard]] ANGLE_INLINE bool UnfoldShortCircuitAST(TCompiler *compiler, TIntermBlock *root)
+diff --git a/third_party/angle/translator_gn/moz.build b/third_party/angle/translator_gn/moz.build
+--- a/third_party/angle/translator_gn/moz.build
++++ b/third_party/angle/translator_gn/moz.build
+@@ -96,6 +96,7 @@ UNIFIED_SOURCES += [
+     "/third_party/angle/src/compiler/translator/tree_ops/EmulateMultiDrawShaderBuiltins.cpp",
+     "/third_party/angle/src/compiler/translator/tree_ops/FoldExpressions.cpp",
+     "/third_party/angle/src/compiler/translator/tree_ops/GatherDefaultUniforms.cpp",
++    "/third_party/angle/src/compiler/translator/tree_ops/glsl/apple/UnfoldShortCircuitAST.cpp",
+     "/third_party/angle/src/compiler/translator/tree_ops/glsl/ExpandFragmentOutputsToVec4.cpp",
+     "/third_party/angle/src/compiler/translator/tree_ops/glsl/RewriteRepeatedAssignToSwizzled.cpp",
+     "/third_party/angle/src/compiler/translator/tree_ops/glsl/UseInterfaceBlockFields.cpp",
+@@ -194,8 +195,7 @@ if CONFIG["OS_TARGET"] == "Darwin":
+ 
+     UNIFIED_SOURCES += [
+         "/third_party/angle/src/compiler/translator/tree_ops/glsl/apple/AddAndTrueToLoopCondition.cpp",
+-        "/third_party/angle/src/compiler/translator/tree_ops/glsl/apple/RewriteRowMajorMatrices.cpp",
+-        "/third_party/angle/src/compiler/translator/tree_ops/glsl/apple/UnfoldShortCircuitAST.cpp"
++        "/third_party/angle/src/compiler/translator/tree_ops/glsl/apple/RewriteRowMajorMatrices.cpp"
+     ]
+ 
+ if CONFIG["OS_TARGET"] == "Linux":
