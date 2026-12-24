@@ -15,6 +15,11 @@ advertises _NET_FRAME_EXTENTS through EWMH on the root window, then sets a
 frame on the browser window after it maps. The page must still read the
 identity's outer size once the hold has run.
 
+Stock Firefox on Linux counts such a frame in outerWidth and outerHeight. No
+window of Windows or macOS has it: a page with an identity of theirs reads the
+frame its own OS has, 8 px at the left and the right on Windows and none on
+macOS (zzz-identity-window-frame.patch).
+
     python browser/tests/playwright/patches/startup-size-frame-extents.py
 """
 
@@ -98,13 +103,13 @@ class X11:
         raise SystemExit("FAIL: the browser window never appeared")
 
 
-def probe() -> tuple:
+def probe(os_name: str) -> tuple:
     from camoufox.sync_api import Camoufox
 
     with hidden_display(screen="1400x900"):
         x11 = X11()
         x11.advertise_frame_extents()
-        with Camoufox(**launch_kwargs(headless=False, os="windows", config={**OUTER, **SCREEN},
+        with Camoufox(**launch_kwargs(headless=False, os=os_name, config={**OUTER, **SCREEN},
                                       i_know_what_im_doing=True)) as browser:
             page = browser.new_page()
             started = time.monotonic()
@@ -118,21 +123,38 @@ def probe() -> tuple:
 
 
 def main() -> int:
-    before, readings = probe()
-    print(json.dumps({"before": before, "after": readings}))
+    failures = []
     want = [OUTER["window.outerWidth"], OUTER["window.outerHeight"]]
     left, right = FRAME[:2]
+
+    before, readings = probe("linux")
+    print(json.dumps({"linux": {"before": before, "after": readings}}))
     last = readings[-1]
     # The frame counts towards the outer size whether or not the window was
     # resized to make up for it, so outerWidth - innerWidth grows by its width.
     # (The height also moves with the toolbars' layout, so it is no control.)
     if last[0] - last[2] != before[0] - before[2] + left + right:
-        print("FAIL: Firefox never counted the frame, so the check proves nothing")
+        failures.append("Firefox never counted the frame, so the check proves nothing")
+    if last[:2] != want:
+        failures.append(f"outer size settled at {last[:2]}, not the identity's {want}")
+
+    for os_name, sides in (("windows", 16), ("macos", 0)):
+        before, readings = probe(os_name)
+        print(json.dumps({os_name: {"before": before, "after": readings}}))
+        for reading in (before, readings[-1]):
+            if reading[0] - reading[2] != sides:
+                failures.append(f"{os_name}: outerWidth - innerWidth is {reading[0] - reading[2]}, not {sides}")
+        # Content sized for the real frame: the page is as much smaller as the frame is wide.
+        if readings[-1][2] != want[0] - left - right:
+            failures.append(f"{os_name}: the page is {readings[-1][2]} wide in a window of {want[0]} "
+                            f"with a frame of {left} + {right}")
+
+    for failure in failures:
+        print(f"FAIL: {failure}")
+    if failures:
         return 1
-    if readings[-1][:2] != want:
-        print(f"FAIL: outer size settled at {readings[-1][:2]}, not the identity's {want}")
-        return 1
-    print("PASS: a late window-manager frame does not change the identity's outer size")
+    print("PASS: a late window-manager frame does not change the identity's outer size, "
+          "and only a Linux identity reads it")
     return 0
 
 
