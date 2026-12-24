@@ -309,11 +309,16 @@ inline std::vector<std::string> GetStringList(std::string_view key) {
   return result;
 }
 
+// Only the ASCII letters: std::tolower() also changes bytes of UTF-8 names when
+// the locale of the process has a one-byte code page, as on Windows.
 inline std::vector<std::string> GetStringListLower(std::string_view key) {
   std::vector<std::string> result = GetStringList(key);
   for (auto& str : result) {
-    std::transform(str.begin(), str.end(), str.begin(),
-                   [](unsigned char c) { return std::tolower(c); });
+    for (char& c : str) {
+      if (c >= 'A' && c <= 'Z') {
+        c += 'a' - 'A';
+      }
+    }
   }
   return result;
 }
