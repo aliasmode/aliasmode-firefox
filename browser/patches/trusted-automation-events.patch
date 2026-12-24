@@ -13,7 +13,7 @@ index e887857a6f..3ca68e5271 100644
  #include "mozilla/MemoryReporting.h"
  #include "mozilla/Preferences.h"
  #include "mozilla/PresShell.h"
-@@ -2059,8 +2063,109 @@ already_AddRefed<DOMPoint> nsINode::ConvertPointFromNode(
+@@ -2061,8 +2065,136 @@ already_AddRefed<DOMPoint> nsINode::ConvertPointFromNode(
                                         aCallerType, aRv);
  }
  
@@ -68,6 +68,27 @@ index e887857a6f..3ca68e5271 100644
 +  return index < 0 ? nullptr : select->Item(index);
 +}
 +
++// A user's choice fires its events while the dropdown is still open. That also
++// keeps the press on the <option> from opening the dropdown, see
++// HTMLSelectElement::HandleMouseDown(). One that really is open is SelectChild's.
++class MOZ_STACK_CLASS AutoDropDownOpen final {
++ public:
++  explicit AutoDropDownOpen(HTMLSelectElement* aSelect)
++      : mSelect(aSelect->OpenInParentProcess() ? nullptr : aSelect) {
++    if (mSelect) {
++      mSelect->SetOpenInParentProcess(true);
++    }
++  }
++  ~AutoDropDownOpen() {
++    if (mSelect) {
++      mSelect->SetOpenInParentProcess(false);
++    }
++  }
++
++ private:
++  const RefPtr<HTMLSelectElement> mSelect;
++};
++
  bool nsINode::DispatchEvent(Event& aEvent, CallerType aCallerType,
                              ErrorResult& aRv) {
 +  // Playwright drives <select> and <input type=file> by mutating the control
@@ -102,20 +123,26 @@ index e887857a6f..3ca68e5271 100644
 +        IgnoredErrorResult ignored;
 +        control->Focus(options, CallerType::NonSystem, ignored);
 +      }
-+      if (nsCOMPtr<nsINode> option =
-+              byAutomationScript ? ComboboxSelectedOption(control) : nullptr) {
-+        DispatchSelectOptionMouseEvent(option, u"mousedown"_ns, false);
-+        DispatchSelectOptionMouseEvent(option, u"mouseup"_ns, false);
-+      }
 +    }
 +  }
 +
-+  // SelectChild wraps the pair in setHandlingUserInput(changed), so for a real
-+  // user a change handler runs as user-initiated -- window.open() and friends
-+  // are allowed there. Match that for the same two events.
++  // The choice in a dropdown. Captured before dispatch: a change handler may
++  // move the selection.
++  nsCOMPtr<nsINode> option;
++  Maybe<AutoDropDownOpen> dropDownOpen;
 +  if (byAutomationScript &&
-+      (eventType == nsGkAtoms::oninput || eventType == nsGkAtoms::onchange) &&
-+      ComboboxSelectedOption(this)) {
++      (eventType == nsGkAtoms::oninput || eventType == nsGkAtoms::onchange)) {
++    option = ComboboxSelectedOption(this);
++  }
++  if (option) {
++    dropDownOpen.emplace(HTMLSelectElement::FromNode(this));
++    if (eventType == nsGkAtoms::oninput) {
++      DispatchSelectOptionMouseEvent(option, u"mousedown"_ns, false);
++      DispatchSelectOptionMouseEvent(option, u"mouseup"_ns, false);
++    }
++    // SelectChild wraps the pair in setHandlingUserInput(changed), so for a
++    // real user a change handler runs as user-initiated -- window.open() and
++    // friends are allowed there. Match that for the same two events.
 +    OwnerDoc()->NotifyUserGestureActivation();
 +    handlingUserInput.emplace(true, aEvent.WidgetEventPtr());
 +  }
@@ -123,28 +150,15 @@ index e887857a6f..3ca68e5271 100644
    // XXX sXBL/XBL2 issue -- do we really want the owner here?  What
    // if that's the XBL document?  Would we want its presshell?  Or what?
    nsCOMPtr<Document> document = OwnerDoc();
-@@ -2073,6 +2178,12 @@ bool nsINode::DispatchEvent(Event& aEvent, CallerType aCallerType,
-   // Obtain a presentation shell
-   RefPtr<nsPresContext> context = document->GetPresContext();
- 
-+  // Captured before dispatch: a change handler may move the selection.
-+  nsCOMPtr<nsINode> optionToClick;
-+  if (byAutomationScript && eventType == nsGkAtoms::onchange) {
-+    optionToClick = ComboboxSelectedOption(this);
-+  }
-+
-   nsEventStatus status = nsEventStatus_eIgnore;
-   nsresult rv = EventDispatcher::DispatchDOMEvent(this, nullptr, &aEvent,
-                                                   context, &status);
-@@ -2080,6 +2191,12 @@ bool nsINode::DispatchEvent(Event& aEvent, CallerType aCallerType,
+@@ -2082,6 +2214,12 @@ bool nsINode::DispatchEvent(Event& aEvent, CallerType aCallerType,
    if (NS_FAILED(rv)) {
      aRv.Throw(rv);
    }
 +
-+  if (optionToClick) {
++  if (option && eventType == nsGkAtoms::onchange) {
 +    // Last, and outside the user-input state, exactly as SelectChild orders it.
 +    handlingUserInput.reset();
-+    DispatchSelectOptionMouseEvent(optionToClick, u"click"_ns, true);
++    DispatchSelectOptionMouseEvent(option, u"click"_ns, true);
 +  }
    return retval;
  }

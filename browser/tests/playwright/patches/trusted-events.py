@@ -150,6 +150,12 @@ async def main() -> int:
                ["focus", "input", "change"])
         _check(results, "select_option leaves the control focused",
                await page.evaluate("document.activeElement.id"), "selOpt")
+        # The press on the option is one of a user's events, not a new press on
+        # the control: it must not open the dropdown.
+        await page.wait_for_timeout(500)
+        _check(results, "select_option leaves the dropdown closed",
+               await page.evaluate("document.querySelector('#selOpt').matches(':open')"),
+               False)
 
         # --- the other actions that have no widget path ---
         await page.fill("#date", "2020-01-02")
