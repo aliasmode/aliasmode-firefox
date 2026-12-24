@@ -1,0 +1,25 @@
+name: webgpu look
+on: { push: { branches: ["tmp/webgpu-look"] } }
+permissions: { contents: read }
+jobs:
+  look:
+    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-26, windows-2025] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git clone -q --filter=blob:none https://github.com/gfx-rs/wgpu "$RUNNER_TEMP/wgpu"
+          cd "$RUNNER_TEMP/wgpu"; git checkout -q 4f4dc63098fae64a0e6d1d3dc6f4f328da8fd5c8; git config core.autocrlf false; git checkout -q -- .
+          git apply --ignore-whitespace "$GITHUB_WORKSPACE/look/wgpu.patch"; git status --short
+          CARGO_PROFILE_DEV_DEBUG=0 cargo build -p cts_runner 2>&1 | tail -5
+      - run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            d=$(ls -d "/c/Program Files (x86)/Windows Kits/10/bin/"10.*/x64/dxcompiler.dll | sort -V | tail -1); echo "$d"; cp "$(dirname "$d")"/dx*.dll "$RUNNER_TEMP/wgpu/target/debug/"
+          fi
+          exe="$RUNNER_TEMP/wgpu/target/debug/cts_runner"; [ -f "$exe.exe" ] && exe="$exe.exe"
+          python3 look/run.py "$exe" out.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "look-${{ matrix.os }}", path: out.json }
