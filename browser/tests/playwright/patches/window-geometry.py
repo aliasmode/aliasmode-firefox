@@ -40,8 +40,8 @@ a page must see:
             x=1920, the window's real position, as stock Firefox reports it:
             the page reads baseline protection's 0,0 area, and screenX/Y,
             mozInnerScreenX/Y and a click's screenX where the window is, less the
-            height of the panel, which Windows does not have. They used to be
-            moved by the offset between the two areas
+            height of the panel, which Windows does not have, and no higher
+            than the screen. They used to be moved by the offset between the two areas
             (window-screen-position.patch, removed), so a window at the
             desktop's corner read -70,-32.
   macos     a macOS identity, whose available area starts below the 25 px menu
@@ -235,7 +235,7 @@ def elsewhere(binary, failures):
         if g["avail"] != [0, 0, 1280, 752]:
             failures.append(f"{where}: the page reads the available area {g['avail']}, "
                             "not baseline protection's 1280x752 at 0,0")
-        expected = [real[0] - FRAME, real[1] - (WORKAREA[1] if FRAME else 0)]
+        expected = [real[0] - FRAME, max(real[1] - (WORKAREA[1] if FRAME else 0), 0)]
         if g["screen"] != expected:
             failures.append(f"{where}: the page reads the window at {g['screen']}, not where it is, {expected}")
         if not (0 <= g["mozInner"][0] - g["screen"][0] <= g["outer"][0] - g["inner"][0]
