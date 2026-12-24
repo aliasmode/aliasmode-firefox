@@ -201,12 +201,12 @@ package-windows:
 		--release $(release) \
 		--arch $(arch)
 
-# macos_extra: a folder of Apple's Hiragino faces (/System/Library/Fonts/ヒラギノ* of a Mac);
-# macos_extra_source: the macOS release they came from, for the manifest.
+# macos_fonts: the files of /System/Library/Fonts of a macOS 15 and its PingFangUI.ttc in one folder;
+# macos_fonts_source: its release, for the manifest.
 # windows_fonts: C:\Windows\Fonts of a Windows 11; windows_fonts_source: its release.
 font-packs:
 	python3 scripts/package-font-packs.py --out dist \
-		--macos-extra "$(macos_extra)" --macos-extra-source "$(macos_extra_source)" \
+		--macos "$(macos_fonts)" --macos-source "$(macos_fonts_source)" \
 		--windows "$(windows_fonts)" --windows-source "$(windows_fonts_source)"
 
 run:

@@ -21,27 +21,33 @@ data folder and passes the folder in the `aliasmode:fontsDir` config key.
 `font-pack-dir.patch` activates that folder after `fonts/` (DirectWrite, CoreText
 and fontconfig), except for a native identity. On macOS such a face reaches the
 GPU process as font data (`macos-font-pack-gpu.patch`). `make font-packs`
-(`browser/scripts/package-font-packs.py`) builds the packs from the per-OS sets
-of the 152.0.4-beta.30 r4 packages, the fonts the app's font lists were made for.
+(`browser/scripts/package-font-packs.py`) builds the packs: Windows and macOS from
+the files of that OS, Linux from the set of the 152.0.4-beta.30 r4 packages, the
+fonts the app's font lists were made for.
 
-Revision 2 changes the macOS pack only (the Windows and Linux zips are
-byte-identical to revision 1), so that every family the app reports for a macOS
-identity draws on Linux and Windows hosts too (invariant 1 below):
+A pack must draw every family the app reports for its OS (invariant 1 below).
+Revision 3 changed all three packs:
 
-- It adds Apple's Hiragino faces (`/System/Library/Fonts/ヒラギノ*`), which the r4
-  set lacks. The build workflow's `macos-fonts` job copies them on a `macos-15`
-  runner; the manifest (`aliasmode-fonts-<rev>.json`, `macosExtraSource`) records
-  that macOS release. Locally: `make font-packs macos_extra=<folder>
-  macos_extra_source=<macOS version>`.
-- A face whose only full-Unicode cmap is a Unicode-platform format 12 subtable
-  (Geneva, Apple Symbols, Big Caslon, STHeiti) gets a (3,10) copy of it, written
-  with fontTools. Firefox reads the Unicode-platform record only on macOS
+- The macOS pack holds every font file of a current macOS 15, copied by the build
+  workflow's `macos-fonts` job on a `macos-15-intel` runner; the manifest
+  (`aliasmode-fonts-<rev>.json`, `macosSource`) records that macOS release. The r4
+  set had San Francisco, New York and others of an older macOS, and lacked hidden
+  fonts that macOS uses for the letters its system font has not. Only two files
+  are still of the r4 set, because no other system can draw Apple's: the emoji
+  font, with the numbers that macOS has for it, and PingFang, with the characters,
+  the widths and the faces for Macau of macOS 15. `DecoTypeNastaleeqUrdu.ttc` (33 MB, used for one
+  character) is left out. Locally: `make font-packs macos_fonts=<folder>
+  macos_fonts_source=<macOS version>`.
+- A macOS face whose only full-Unicode cmap is a Unicode-platform format 12
+  subtable (Geneva, Apple Symbols, Big Caslon, STHeiti) gets a (3,10) copy of it,
+  written with fontTools. Firefox reads the Unicode-platform record only on macOS
   (`gfxFontUtils.cpp`, `FindPreferredSubtable`); elsewhere those faces mapped no
   character and measured as the fallback.
-
-Revision 3 changes the Windows and the Linux pack (the macOS zip is
-byte-identical to revision 2):
-
+- Two tables of `browser/scripts`, measured on that macOS, go into the macOS pack
+  as they are. `mac-fonts.tsv` says which font a Mac takes for a name, a style and
+  a character; AliasMode Chromium reads it (`--aliasmode-mac-fonts`).
+  `mac-names.tsv` has the weight, the width and the slant of each font on a Mac and
+  its names for `local()`; Firefox reads it (`zzz-identity-font-names.patch`).
 - The Windows pack holds every TrueType file of a current Windows 11, copied by
   the build workflow's `windows-fonts` job on a `windows-11-arm` runner; the
   manifest records that Windows release (`windowsSource`). Font files are the
@@ -50,8 +56,9 @@ byte-identical to revision 2):
   Cascadia Code, Sans Serif Collection and SimSun-ExtG were missing. Locally:
   `make font-packs windows_fonts=<folder> windows_fonts_source=<Windows version>`
   beside the macOS arguments.
-- Both hold Firefox's `TwemojiMozilla.ttf`. Firefox does not ship it on macOS, so
-  a page of a Windows or Linux identity on a Mac missed that family.
+- The Windows and Linux packs hold Firefox's `TwemojiMozilla.ttf`. Firefox does
+  not ship it on macOS, so a page of a Windows or Linux identity on a Mac missed
+  that family.
 
 An identity of another OS also gets that OS's names for fonts, numbers of a font
 and fallback order from the engine (`zzz-identity-*.patch`), so the pack is read

@@ -6,13 +6,13 @@ another OS needs that OS's fonts, so the app downloads its pack once, checks it
 against the SHA-256 it pins, unpacks it in its own data folder and passes the
 folder to the engine (config key aliasmode:fontsDir, font-pack-dir.patch).
 
-The macOS and Linux packs hold the OS's set of the 152.0.4-beta.30 r4 packages,
-which are the fonts the app's font lists were made for: bundle/fonts/<os>/ at
-SOURCE_REF, flattened, because DirectWrite and CoreText activate one flat
-directory. Names are unique within a set (checked here). The zip is
-reproducible: entries are sorted, with a fixed date and mode, so the same source
-gives the same pack. Each OS has its own revision, which rises when its pack
-changes.
+The Windows and macOS packs hold the font files of that OS, copied from it. The
+Linux pack holds the OS's set of the 152.0.4-beta.30 r4 packages, which are the
+fonts the app's font lists were made for: bundle/fonts/linux/ at SOURCE_REF.
+A pack is flat, because DirectWrite and CoreText activate one flat directory.
+Names are unique within a set (checked here). The zip is reproducible: entries
+are sorted, with a fixed date and mode, so the same source gives the same pack.
+Each OS has its own revision, which rises when its pack changes.
 
 Windows, revision 3: every TrueType file a current Windows 11 installs
 (--windows, C:\\Windows\\Fonts of a windows-11-arm runner; font files are the same
@@ -24,19 +24,32 @@ Windows and Linux, revision 3: Firefox's own emoji font. Firefox has it in its
 package on those systems and not on macOS, where a page of a Windows or Linux
 identity missed the family "Twemoji Mozilla".
 
-macOS, revision 2. Both changes keep docs/FONTS.md's first invariant (every
-family the app reports must be drawable) on a host that is not a Mac:
-- Apple's Hiragino faces, which the r4 set lacks, are added from a Mac
-  (--macos-extra). The app's macOS lists name Hiragino Sans and the other
-  Hiragino families every Mac has.
-- A face whose only full-Unicode cmap is a Unicode-platform format 12 subtable
-  (Geneva, Apple Symbols, Big Caslon, STHeiti) gets a (3,10) copy of it.
-  Firefox reads that subtable only on macOS (gfxFontUtils.cpp,
-  FindPreferredSubtable), so on Linux and Windows those faces mapped no
-  character and measured as not installed. The mapping itself is unchanged.
+macOS, revision 3: every font file a macOS 15 installs (--macos,
+/System/Library/Fonts of a macos-15-intel runner), without two large ones: Apple
+Color Emoji (188 MB) and DecoType Nastaleeq Urdu (33 MB, used for one character).
+Many files of the r4 set were those of an older macOS (another San Francisco, New
+York, Kohinoor Bangla, Mukta Mahee). Two files are still of that set:
+- AppleColorEmoji.ttf, a conversion of Apple's pictures to a format that all
+  engines draw. It gets the numbers that macOS has (with_core_text_numbers).
+- PingFang.ttc. It gets the characters and widths of PingFangUI.ttc, the file of
+  macOS 15, whose outlines only macOS can draw (with_new_pingfang).
+A face whose only full-Unicode cmap is a Unicode-platform format 12 subtable
+(Geneva, Apple Symbols, Big Caslon, STHeiti) gets a (3,10) copy of it. Firefox
+reads that subtable only on macOS (gfxFontUtils.cpp, FindPreferredSubtable), so
+on Linux and Windows those faces mapped no character and measured as not
+installed. The mapping itself is unchanged.
+
+Beside the fonts the macOS pack has two tables, measured on that macOS:
+- mac-fonts.tsv: which font a Mac takes for a name, a style and a character.
+  AliasMode Chromium finds the fonts of the pack with it
+  (skia/ext/mac_font_collection.h there). Its `file` lines name every font file
+  that it uses.
+- mac-names.tsv: for Firefox (zzz-identity-font-names.patch), the PostScript name
+  of each font, its weight, width in percent and slant on a Mac (0 0 0: those of
+  the file) and the names under which src: local() finds it there.
 
     python3 scripts/package-font-packs.py --out dist \
-        --macos-extra <folder of /System/Library/Fonts/ヒラギノ*> --macos-extra-source "<macOS version>" \
+        --macos <folder of /System/Library/Fonts and PingFangUI.ttc> --macos-source "<macOS version>" \
         --windows <folder of C:\\Windows\\Fonts> --windows-source "<Windows version>"
 """
 
@@ -53,14 +66,18 @@ import tempfile
 import urllib.request
 import zipfile
 
-from fontTools.ttLib import TTCollection, TTFont
+from fontTools.ttLib import TTCollection, TTFont, newTable
+from fontTools.ttLib.tables import otTables
 from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
+from fontTools.varLib.models import normalizeLocation, piecewiseLinearMap
+from fontTools.varLib.varStore import VarStoreInstancer
 
 from package import ascii_file_names
 
 # aliasmode-runtime-152.0.4-beta.30-r4: the last tree that kept the fonts in git.
 SOURCE_REF = 'ab1519b7caef2c32c83c59f5028745ae71bb9478'
 PACK_REVISIONS = {'windows': '3', 'macos': '3', 'linux': '3'}
+MACOS_TABLES = [os.path.join(os.path.dirname(os.path.abspath(__file__)), name) for name in ('mac-fonts.tsv', 'mac-names.tsv')]
 TWEMOJI = ('https://raw.githubusercontent.com/mozilla-firefox/firefox/FIREFOX_159_0_RELEASE/browser/fonts/TwemojiMozilla.ttf',
            '6d90152ee0d29e82fe2a87793af5aa4b7ad13e6538360889e141e81ed299ee8e')
 
@@ -99,18 +116,18 @@ def font_files(ref, os_name):
     return sorted(files.items())
 
 
-def extra_files(directory):
-    """(basename, bytes) for every face in `directory`, under the ASCII names the app's unzip needs."""
-    if not os.path.isdir(directory) or not os.listdir(directory):
-        raise SystemExit(f'--macos-extra {directory!r}: no faces to add to the macOS pack')
+def mac_files(directory):
+    """{basename: bytes} for every file of a Mac's own fonts, under the ASCII names the app's unzip needs."""
+    if not os.path.isdir(directory) or 'SFNS.ttf' not in os.listdir(directory):
+        raise SystemExit(f'--macos {directory!r} does not hold the fonts of a macOS 15')
     with tempfile.TemporaryDirectory() as temp:
         for name in os.listdir(directory):
             shutil.copyfile(os.path.join(directory, name), os.path.join(temp, name))
         ascii_file_names(temp)
-        files = []
+        files = {}
         for name in sorted(os.listdir(temp)):
             with open(os.path.join(temp, name), 'rb') as fh:
-                files.append((name, fh.read()))
+                files[name] = fh.read()
     return files
 
 
@@ -179,19 +196,71 @@ def with_core_text_numbers(data):
     return out.getvalue()
 
 
-def macos_files(ref, extra):
-    files = []
-    for name, data in font_files(ref, 'macos') + extra_files(extra):
-        fixed = with_windows_ucs4_cmap(data)
-        if fixed is not data:
+def with_new_pingfang(data, new):
+    """PingFang with the characters and the widths that `new`, the file of a current macOS, has. The
+    pack cannot have that file itself: its outlines are in a format of Apple's own that only macOS
+    draws. It has each face twice, and the weights of the hidden one (.PingFang) are right for both."""
+    fonts = TTCollection(io.BytesIO(data), recalcTimestamp=False, recalcBBoxes=False)
+    instances = {face['name'].getDebugName(instance.postscriptNameID): (face, instance.coordinates)
+                 for face in TTCollection(io.BytesIO(new), lazy=True) for instance in face['fvar'].instances}
+    for font in fonts:
+        name = font['name'].getDebugName(6)
+        face, place = instances['.' + name.lstrip('.')]
+        axes = face['fvar'].axes
+        place = normalizeLocation(place, {a.axisTag: (a.minValue, a.defaultValue, a.maxValue) for a in axes})
+        place = {tag: piecewiseLinearMap(at, face['avar'].segments[tag]) for tag, at in place.items()}
+        variations = face['HVAR'].table
+        delta = VarStoreInstancer(variations.VarStore, axes, place)
+        numbers = (variations.AdvWidthMap.mapping if variations.AdvWidthMap else face.getReverseGlyphMap())
+        characters = next(t.cmap for t in face['cmap'].tables if t.isUnicode() and t.format == 12)
+        metrics = font['hmtx'].metrics
+        for character, glyph in font.getBestCmap().items():
+            if character in characters:
+                there = characters[character]
+                width = face['hmtx'][there][0] + delta[numbers[there]]
+                metrics[glyph] = (round(width), metrics[glyph][1])
+        for table in font['cmap'].tables:
+            if table.format != 14:
+                table.cmap = {c: glyph for c, glyph in table.cmap.items() if c in characters}
+        if name.startswith('.'):
+            for number in ('ascent', 'descent', 'lineGap'):
+                setattr(font['hhea'], number, getattr(face['hhea'], number))
+        # Core Text and HarfBuzz use the tracking (`trak`) of fonts with a `STAT` table only.
+        font['STAT'] = newTable('STAT')
+        font['STAT'].table = stat = otTables.STAT()
+        stat.Version, stat.DesignAxisRecord, stat.AxisValueArray, stat.ElidedFallbackNameID = 0x00010001, None, None, 2
+    out = io.BytesIO()
+    fonts.save(out)
+    # The faces for Macau, which macOS 15 has too, are those for Hong Kong.
+    fonts, more = (TTCollection(io.BytesIO(out.getvalue()), lazy=True, recalcTimestamp=False, recalcBBoxes=False) for _ in range(2))
+    for font in more:
+        if font['name'].getDebugName(6).startswith('PingFangHK'):
+            for record in font['name'].names:
+                record.string = record.toUnicode().replace('PingFang HK', 'PingFang MO').replace('PingFangHK', 'PingFangMO')
+            fonts.fonts.append(font)
+    out = io.BytesIO()
+    fonts.save(out)
+    return out.getvalue()
+
+
+def macos_files(ref, directory):
+    files = mac_files(directory)
+    old = dict(font_files(ref, 'macos'))
+    files['AppleColorEmoji.ttf'] = with_core_text_numbers(old['AppleColorEmoji.ttf'])
+    files['PingFang.ttc'] = with_new_pingfang(old['PingFang.ttc'], files.pop('PingFangUI.ttc'))
+    for name, data in files.items():
+        files[name] = with_windows_ucs4_cmap(data)
+        if files[name] is not data:
             print(f'macos: {name}: added a (3,10) cmap')
-        if name == 'AppleColorEmoji.ttf':
-            fixed = with_core_text_numbers(fixed)
-        files.append((name, fixed))
-    names = [name for name, _ in files]
-    if len(set(names)) != len(names):
-        raise SystemExit('macos: a face of --macos-extra has the name of a face of the r4 set')
-    return sorted(files)
+    tables = {}
+    for path in MACOS_TABLES:
+        with open(path, 'rb') as fh:
+            tables[os.path.basename(path)] = fh.read()
+    used = {line.split('\t')[1] for line in tables['mac-fonts.tsv'].decode().splitlines() if line.startswith('file\t')}
+    if used - set(files):
+        raise SystemExit(f'macos: mac-fonts.tsv names fonts that the pack lacks: {sorted(used - set(files))}')
+    files.update(tables)
+    return sorted(files.items())
 
 
 def windows_files(directory):
@@ -235,11 +304,12 @@ def sha256(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('--ref', default=SOURCE_REF, help='commit whose bundle/fonts/<os>/ is packed')
+    parser.add_argument('--ref', default=SOURCE_REF, help='commit whose bundle/fonts/<os>/ is used')
     parser.add_argument('--out', default='dist', help='output directory')
-    parser.add_argument('--macos-extra', required=True, help="folder of Apple's Hiragino faces for the macOS pack")
-    parser.add_argument('--macos-extra-source', required=True,
-                        help='the macOS release the faces were copied from, recorded in the manifest')
+    parser.add_argument('--macos', required=True,
+                        help="a macOS 15's /System/Library/Fonts with the PingFangUI.ttc of its FontServices.framework")
+    parser.add_argument('--macos-source', required=True,
+                        help='the macOS release the files were copied from, recorded in the manifest')
     parser.add_argument('--windows', required=True, help="a Windows 11's C:\\Windows\\Fonts")
     parser.add_argument('--windows-source', required=True,
                         help='the Windows release the files were copied from, recorded in the manifest')
@@ -248,9 +318,9 @@ def main():
     ensure_commit(args.ref)
     os.makedirs(args.out, exist_ok=True)
     manifest = {'sourceRef': args.ref, 'revision': max(PACK_REVISIONS.values()),
-                'macosExtraSource': args.macos_extra_source, 'windowsSource': args.windows_source, 'packs': {}}
+                'macosSource': args.macos_source, 'windowsSource': args.windows_source, 'packs': {}}
     for os_name, revision in PACK_REVISIONS.items():
-        files = (macos_files(args.ref, args.macos_extra) if os_name == 'macos'
+        files = (macos_files(args.ref, args.macos) if os_name == 'macos'
                  else with_twemoji(windows_files(args.windows) if os_name == 'windows' else font_files(args.ref, os_name)))
         name = f'aliasmode-fonts-{os_name}-{revision}.zip'
         path = os.path.join(args.out, name)

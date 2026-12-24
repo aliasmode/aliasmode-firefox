@@ -1,0 +1,806 @@
+..SFCamera-Regular	0	0	0
+..SFCompactRounded-Regular	0	0	0
+.AlBayanPUA	0	0	0
+.AlBayanPUA-Bold	0	0	0
+.AlNilePUA	0	0	0
+.AlNilePUA-Bold	0	0	0
+.AlTarikhPUA	0	0	0
+.AppleSDGothicNeoI-Bold	0	0	0
+.AppleSDGothicNeoI-ExtraBold	0	0	0
+.AppleSDGothicNeoI-Heavy	0	0	0
+.AppleSDGothicNeoI-Light	0	0	0
+.AppleSDGothicNeoI-Medium	0	0	0
+.AppleSDGothicNeoI-Regular	0	0	0
+.AppleSDGothicNeoI-SemiBold	0	0	0
+.AppleSDGothicNeoI-Thin	0	0	0
+.AppleSDGothicNeoI-UltraLight	0	0	0
+.ArialHebrewDeskInterface	0	0	0
+.ArialHebrewDeskInterface-Bold	0	0	0
+.ArialHebrewDeskInterface-Light	0	0	0
+.BaghdadPUA	0	0	0
+.BeirutPUA	0	0	0
+.CJKSymbolsFallbackHK-Thin	0	0	0
+.CJKSymbolsFallbackMO-Thin	0	0	0
+.CJKSymbolsFallbackSC-Thin	0	0	0
+.CJKSymbolsFallbackTC-Thin	0	0	0
+.CJKSymbolsFallbackWatchHK-Thin	0	0	0
+.CJKSymbolsFallbackWatchMO-Thin	0	0	0
+.CJKSymbolsFallbackWatchSC-Thin	0	0	0
+.CJKSymbolsFallbackWatchTC-Thin	0	0	0
+.DamascusPUA	0	0	0
+.DamascusPUABold	0	0	0
+.DamascusPUALight	0	0	0
+.DamascusPUAMedium	0	0	0
+.DamascusPUASemiBold	0	0	0
+.DecoTypeNaskhPUA	0	0	0
+.DiwanKufiPUA	0	0	0
+.FarahPUA	0	0	0
+.GeezaProInterface	0	0	0
+.GeezaProInterface-Bold	0	0	0
+.GeezaProInterface-Light	0	0	0
+.GeezaProPUA	0	0	0
+.GeezaProPUA-Bold	0	0	0
+.HiraKakuInterface-W0	0	0	0
+.HiraKakuInterface-W1	0	0	0
+.HiraKakuInterface-W2	0	0	0
+.HiraKakuInterface-W3	0	0	0
+.HiraKakuInterface-W4	0	0	0
+.HiraKakuInterface-W5	0	0	0
+.HiraKakuInterface-W6	0	0	0
+.HiraKakuInterface-W7	0	0	0
+.HiraKakuInterface-W8	0	0	0
+.HiraKakuInterface-W9	0	0	0
+.HiraginoSansGBInterface-W3	0	0	0
+.HiraginoSansGBInterface-W6	0	0	0
+.Keyboard	0	0	0
+.KufiStandardGKPUA	0	0	0
+.LucidaGrandeUI	0	0	0
+.LucidaGrandeUI-Bold	0	0	0
+.MunaPUA	0	0	0
+.MunaPUABlack	0	0	0
+.MunaPUABold	0	0	0
+.NadeemPUA	0	0	0
+.NewYork-Regular	0	0	0
+.NewYork-RegularItalic	0	0	0
+.NotoNastaliqUrduUI	0	0	0
+.NotoNastaliqUrduUI-Bold	0	0	0
+.PingFangHK-Light	0	0	0
+.PingFangHK-Medium	0	0	0
+.PingFangHK-Regular	0	0	0
+.PingFangHK-Semibold	0	0	0
+.PingFangHK-Thin	0	0	0
+.PingFangHK-Ultralight	0	0	0
+.PingFangSC-Light	0	0	0
+.PingFangSC-Medium	0	0	0
+.PingFangSC-Regular	0	0	0
+.PingFangSC-Semibold	0	0	0
+.PingFangSC-Thin	0	0	0
+.PingFangSC-Ultralight	0	0	0
+.PingFangTC-Light	0	0	0
+.PingFangTC-Medium	0	0	0
+.PingFangTC-Regular	0	0	0
+.PingFangTC-Semibold	0	0	0
+.PingFangTC-Thin	0	0	0
+.PingFangTC-Ultralight	0	0	0
+.SFArabic-Regular	0	0	0
+.SFArabicRounded-Regular	0	0	0
+.SFArmenian-Regular	0	0	0
+.SFArmenianRounded-Regular	0	0	0
+.SFCompact-Black	0	0	0
+.SFCompact-BlackItalic	0	0	0
+.SFGeorgian-Regular	0	0	0
+.SFGeorgianRounded-Regular	0	0	0
+.SFHebrew-Regular	0	0	0
+.SFHebrewRounded-Regular	0	0	0
+.SFNS-Regular	0	0	0
+.SFNS-RegularItalic	0	0	0
+.SFNSMono-Light	0	0	0
+.SFNSMono-LightItalic	0	0	0
+.SFNSRounded-Regular	0	0	0
+.SanaPUA	0	0	0
+.SavoyeLetPlainCC	0	0	0
+.ThonburiUI-Regular	0	0	0
+.ThonburiUIWatch-Regular	0	0	0
+.ZitherIndia-Regular	0	0	0
+.ZitherMalayalam-Regular	0	0	0
+.ZitherTamil-Regular	0	0	0
+AcademyEngravedLetPlain	400	100	0	Academy Engraved LET	Academy Engraved LET Plain:1.0	AcademyEngravedLetPlain
+AlBayan	400	100	0	Al Bayan	Al Bayan Plain	AlBayan	البيان	البيان بسيط
+AlBayan-Bold	700	100	0	Al Bayan Bold	AlBayan-Bold	البيان عريض
+AlNile	400	100	0	Al Nile	AlNile	النيل	النيل عادي
+AlNile-Bold	700	100	0	Al Nile Bold	AlNile-Bold	النيل عريض
+AlTarikh	400	100	0	Al Tarikh	Al Tarikh Regular	AlTarikh	التاريخ	التاريخ عادي
+AmericanTypewriter	400	100	0	American Typewriter	AmericanTypewriter
+AmericanTypewriter-Bold	700	100	0	American Typewriter Bold	AmericanTypewriter-Bold
+AmericanTypewriter-Condensed	400	90	0	American Typewriter Condensed	AmericanTypewriter-Condensed
+AmericanTypewriter-CondensedBold	700	90	0	American Typewriter Condensed Bold	AmericanTypewriter-CondensedBold
+AmericanTypewriter-CondensedLight	300	90	0	American Typewriter Condensed Light	AmericanTypewriter-CondensedLight
+AmericanTypewriter-Light	300	100	0	American Typewriter Light	AmericanTypewriter-Light
+AmericanTypewriter-Semibold	600	100	0	American Typewriter Semibold	AmericanTypewriter-Semibold
+AndaleMono	400	100	0	Andale Mono	AndaleMono
+Apple-Chancery	400	100	0	Apple Chancery	Apple-Chancery
+AppleBraille	400	100	0	Apple Braille	AppleBraille
+AppleBraille-Outline6Dot	400	100	0	Apple Braille Outline 6 Dot	AppleBraille-Outline6Dot
+AppleBraille-Outline8Dot	400	100	0	Apple Braille Outline 8 Dot	AppleBraille-Outline8Dot
+AppleBraille-Pinpoint6Dot	400	100	0	Apple Braille Pinpoint 6 Dot	AppleBraille-Pinpoint6Dot
+AppleBraille-Pinpoint8Dot	400	100	0	Apple Braille Pinpoint 8 Dot	AppleBraille-Pinpoint8Dot
+AppleColorEmoji	400	100	0	Apple Color Emoji	AppleColorEmoji
+AppleGothic	300	100	0	AppleGothic	AppleGothic Regular	AppleGothic 일반체
+AppleMyungjo	400	100	0	AppleMyungjo	AppleMyungjo Regular	AppleMyungjo 일반체
+AppleSDGothicNeo-Bold	700	100	0	Apple SD Gothic Neo Bold	AppleSDGothicNeo-Bold
+AppleSDGothicNeo-ExtraBold	800	100	0	Apple SD Gothic Neo ExtraBold	AppleSDGothicNeo-ExtraBold
+AppleSDGothicNeo-Heavy	900	100	0	Apple SD Gothic Neo Heavy	AppleSDGothicNeo-Heavy
+AppleSDGothicNeo-Light	300	100	0	Apple SD Gothic Neo Light	AppleSDGothicNeo-Light
+AppleSDGothicNeo-Medium	500	100	0	Apple SD Gothic Neo Medium	AppleSDGothicNeo-Medium
+AppleSDGothicNeo-Regular	400	100	0	Apple SD Gothic Neo	Apple SD Gothic Neo Regular	AppleSDGothicNeo-Regular
+AppleSDGothicNeo-SemiBold	600	100	0	Apple SD Gothic Neo SemiBold	AppleSDGothicNeo-SemiBold
+AppleSDGothicNeo-Thin	100	100	0	Apple SD Gothic Neo Thin	AppleSDGothicNeo-Thin
+AppleSDGothicNeo-UltraLight	200	100	0	Apple SD Gothic Neo UltraLight	AppleSDGothicNeo-UltraLight
+AppleSymbols	400	100	0	Apple Symbols	AppleSymbols
+AquaKana	0	0	0
+AquaKana-Bold	0	0	0
+Arial-Black	900	100	0	Arial Black	Arial-Black
+Arial-BoldItalicMT	700	100	1	Arial Bold Italic	Arial-BoldItalicMT
+Arial-BoldMT	700	100	0	Arial Bold	Arial-BoldMT
+Arial-ItalicMT	400	100	1	Arial Italic	Arial-ItalicMT
+ArialHebrew	400	100	0	Arial Hebrew	ArialHebrew
+ArialHebrew-Bold	700	100	0	Arial Hebrew Bold	ArialHebrew-Bold
+ArialHebrew-Light	300	100	0	Arial Hebrew Light	ArialHebrew-Light
+ArialHebrewScholar	400	100	0	Arial Hebrew Scholar	ArialHebrewScholar
+ArialHebrewScholar-Bold	700	100	0	Arial Hebrew Scholar Bold	ArialHebrewScholar-Bold
+ArialHebrewScholar-Light	300	100	0	Arial Hebrew Scholar Light	ArialHebrewScholar-Light
+ArialMT	400	100	0	Arial	ArialMT
+ArialNarrow	400	100	0	Arial Narrow	ArialNarrow
+ArialNarrow-Bold	700	100	0	Arial Narrow Bold	ArialNarrow-Bold
+ArialNarrow-BoldItalic	700	100	1	Arial Narrow Bold Italic	ArialNarrow-BoldItalic
+ArialNarrow-Italic	400	100	1	Arial Narrow Italic	ArialNarrow-Italic
+ArialRoundedMTBold	400	100	0	Arial Rounded MT Bold	ArialRoundedMTBold
+ArialUnicodeMS	400	100	0	Arial Unicode MS	ArialUnicodeMS
+Athelas-Bold	700	100	0	Athelas Bold	Athelas-Bold
+Athelas-BoldItalic	700	100	1	Athelas Bold Italic	Athelas-BoldItalic
+Athelas-Italic	400	100	1	Athelas Italic	Athelas-Italic
+Athelas-Regular	400	100	0	Athelas	Athelas Regular	Athelas-Regular
+Avenir-Black	900	100	0	Avenir Black	Avenir-Black
+Avenir-BlackOblique	900	100	1	Avenir Black Oblique	Avenir-BlackOblique
+Avenir-Book	300	100	0	Avenir	Avenir Book	Avenir-Book
+Avenir-BookOblique	300	100	1	Avenir Book Oblique	Avenir-BookOblique
+Avenir-Heavy	800	100	0	Avenir Heavy	Avenir-Heavy
+Avenir-HeavyOblique	800	100	1	Avenir Heavy Oblique	Avenir-HeavyOblique
+Avenir-Light	300	100	0	Avenir Light	Avenir-Light
+Avenir-LightOblique	300	100	1	Avenir Light Oblique	Avenir-LightOblique
+Avenir-Medium	500	100	0	Avenir Medium	Avenir-Medium
+Avenir-MediumOblique	500	100	1	Avenir Medium Oblique	Avenir-MediumOblique
+Avenir-Oblique	400	100	1	Avenir Oblique	Avenir-Oblique
+Avenir-Roman	400	100	0	Avenir Roman	Avenir-Roman
+AvenirNext-Bold	700	100	0	Avenir Next Bold	AvenirNext-Bold
+AvenirNext-BoldItalic	700	100	1	Avenir Next Bold Italic	AvenirNext-BoldItalic
+AvenirNext-DemiBold	600	100	0	Avenir Next Demi Bold	AvenirNext-DemiBold
+AvenirNext-DemiBoldItalic	600	100	1	Avenir Next Demi Bold Italic	AvenirNext-DemiBoldItalic
+AvenirNext-Heavy	800	100	0	Avenir Next Heavy	AvenirNext-Heavy
+AvenirNext-HeavyItalic	800	100	1	Avenir Next Heavy Italic	AvenirNext-HeavyItalic
+AvenirNext-Italic	400	100	1	Avenir Next Italic	AvenirNext-Italic
+AvenirNext-Medium	500	100	0	Avenir Next Medium	AvenirNext-Medium
+AvenirNext-MediumItalic	500	100	1	Avenir Next Medium Italic	AvenirNext-MediumItalic
+AvenirNext-Regular	400	100	0	Avenir Next	Avenir Next Regular	AvenirNext-Regular
+AvenirNext-UltraLight	100	100	0	Avenir Next Ultra Light	AvenirNext-UltraLight
+AvenirNext-UltraLightItalic	100	100	1	Avenir Next Ultra Light Italic	AvenirNext-UltraLightItalic
+AvenirNextCondensed-Bold	700	90	0	Avenir Next Condensed Bold	AvenirNextCondensed-Bold
+AvenirNextCondensed-BoldItalic	700	90	1	Avenir Next Condensed Bold Italic	AvenirNextCondensed-BoldItalic
+AvenirNextCondensed-DemiBold	600	90	0	Avenir Next Condensed Demi Bold	AvenirNextCondensed-DemiBold
+AvenirNextCondensed-DemiBoldItalic	600	90	1	Avenir Next Condensed Demi Bold Italic	AvenirNextCondensed-DemiBoldItalic
+AvenirNextCondensed-Heavy	800	90	0	Avenir Next Condensed Heavy	AvenirNextCondensed-Heavy
+AvenirNextCondensed-HeavyItalic	800	90	1	Avenir Next Condensed Heavy Italic	AvenirNextCondensed-HeavyItalic
+AvenirNextCondensed-Italic	400	90	1	Avenir Next Condensed Italic	AvenirNextCondensed-Italic
+AvenirNextCondensed-Medium	500	90	0	Avenir Next Condensed Medium	AvenirNextCondensed-Medium
+AvenirNextCondensed-MediumItalic	500	90	1	Avenir Next Condensed Medium Italic	Avenir Next Medium Condensed Italic	AvenirNextCondensed-MediumItalic
+AvenirNextCondensed-Regular	400	90	0	Avenir Next Condensed	Avenir Next Condensed Regular	AvenirNextCondensed-Regular
+AvenirNextCondensed-UltraLight	100	90	0	Avenir Next Condensed Ultra Light	AvenirNextCondensed-UltraLight
+AvenirNextCondensed-UltraLightItalic	100	90	1	Avenir Next Condensed Ultra Light Italic	AvenirNextCondensed-UltraLightItalic
+Ayuthaya	400	100	0	Ayuthaya
+Baghdad	400	100	0	Baghdad	Baghdad Regular	بغداد	بغداد عادي
+BanglaMN	400	100	0	Bangla MN	BanglaMN
+BanglaMN-Bold	700	100	0	Bangla MN Bold	BanglaMN-Bold
+BanglaSangamMN	400	100	0	Bangla Sangam MN	BanglaSangamMN
+BanglaSangamMN-Bold	700	100	0	Bangla Sangam MN Bold	BanglaSangamMN-Bold
+Baskerville	400	100	0	Baskerville
+Baskerville-Bold	700	100	0	Baskerville Bold	Baskerville-Bold
+Baskerville-BoldItalic	700	100	1	Baskerville Bold Italic	Baskerville-BoldItalic
+Baskerville-Italic	400	100	1	Baskerville Italic	Baskerville-Italic
+Baskerville-SemiBold	600	100	0	Baskerville SemiBold	Baskerville-SemiBold
+Baskerville-SemiBoldItalic	600	100	1	Baskerville SemiBold Italic	Baskerville-SemiBoldItalic
+Beirut	700	100	0	Beirut	Beirut Regular	بيروت	بيروت عادي
+BigCaslon-Medium	400	100	0	Big Caslon	Big Caslon Medium	BigCaslon-Medium
+BodoniOrnamentsITCTT	400	100	0	Bodoni Ornaments	BodoniOrnamentsITCTT
+BodoniSvtyTwoITCTT-Bold	700	100	0	Bodoni 72 Bold	BodoniSvtyTwoITCTT-Bold
+BodoniSvtyTwoITCTT-Book	400	100	0	Bodoni 72	Bodoni 72 Book	BodoniSvtyTwoITCTT-Book
+BodoniSvtyTwoITCTT-BookIta	400	100	1	Bodoni 72 Book Italic	BodoniSvtyTwoITCTT-BookIta
+BodoniSvtyTwoOSITCTT-Bold	700	100	0	Bodoni 72 Oldstyle Bold	BodoniSvtyTwoOSITCTT-Bold
+BodoniSvtyTwoOSITCTT-Book	400	100	0	Bodoni 72 Oldstyle	Bodoni 72 Oldstyle Book	BodoniSvtyTwoOSITCTT-Book
+BodoniSvtyTwoOSITCTT-BookIt	400	100	1	Bodoni 72 Oldstyle Book Italic	BodoniSvtyTwoOSITCTT-BookIt
+BodoniSvtyTwoSCITCTT-Book	400	100	0	Bodoni 72 Smallcaps	Bodoni 72 Smallcaps Book	BodoniSvtyTwoSCITCTT-Book
+BradleyHandITCTT-Bold	700	120	0	Bradley Hand	Bradley Hand Bold	BradleyHandITCTT-Bold
+BrushScriptMT	400	100	0	Brush Script MT	Brush Script MT Italic	BrushScriptMT
+Chalkboard	400	100	0	Chalkboard
+Chalkboard-Bold	700	100	0	Chalkboard Bold	Chalkboard-Bold
+ChalkboardSE-Bold	700	100	0	Chalkboard SE Bold	ChalkboardSE-Bold
+ChalkboardSE-Light	300	100	0	Chalkboard SE Light	ChalkboardSE-Light
+ChalkboardSE-Regular	400	100	0	Chalkboard SE	Chalkboard SE Regular	ChalkboardSE-Regular
+Chalkduster	400	100	0	Chalkduster
+Charter-Black	900	100	0	Charter Black	Charter-Black
+Charter-BlackItalic	900	100	1	Charter Black Italic	Charter-BlackItalic
+Charter-Bold	700	100	0	Charter Bold	Charter-Bold
+Charter-BoldItalic	700	100	1	Charter BT Bold Italic	Charter Bold Italic	Charter-BoldItalic
+Charter-Italic	400	100	1	Charter Italic	Charter-Italic
+Charter-Roman	400	100	0	Charter	Charter Roman	Charter-Roman
+Cochin	400	100	0	Cochin
+Cochin-Bold	700	100	0	Cochin Bold	Cochin-Bold
+Cochin-BoldItalic	700	100	1	Cochin Bold Italic	Cochin-BoldItalic
+Cochin-Italic	400	100	1	Cochin Italic	Cochin-Italic
+ComicSansMS	400	100	0	Comic Sans MS	ComicSansMS
+ComicSansMS-Bold	700	100	0	Comic Sans MS Bold	ComicSansMS-Bold
+Copperplate	400	100	0	Copperplate
+Copperplate-Bold	700	100	0	Copperplate Bold	Copperplate-Bold
+Copperplate-Light	300	100	0	Copperplate Light	Copperplate-Light
+CorsivaHebrew	400	100	0	Corsiva Hebrew	CorsivaHebrew
+CorsivaHebrew-Bold	700	100	0	Corsiva Hebrew Bold	CorsivaHebrew-Bold
+Courier	400	100	0	Courier
+Courier-Bold	700	100	0	Courier Bold	Courier-Bold
+Courier-BoldOblique	700	100	1	Courier Bold Oblique	Courier-BoldOblique
+Courier-Oblique	400	100	1	Courier Oblique	Courier-Oblique
+CourierNewPS-BoldItalicMT	700	100	1	Courier New Bold Italic	CourierNewPS-BoldItalicMT
+CourierNewPS-BoldMT	700	100	0	Courier New Bold	CourierNewPS-BoldMT
+CourierNewPS-ItalicMT	400	100	1	Courier New Italic	CourierNewPS-ItalicMT
+CourierNewPSMT	400	100	0	Courier New	CourierNewPSMT
+DINAlternate-Bold	700	100	0	DIN Alternate	DIN Alternate Bold	DINAlternate-Bold
+DINCondensed-Bold	700	90	0	DIN Condensed	DIN Condensed Bold	DINCondensed-Bold
+Damascus	400	100	0	Damascus	Damascus Regular	دمشق	دمشق عادي
+DamascusBold	700	100	0	Damascus Bold	DamascusBold	دمشق عريض
+DamascusLight	300	100	0	Damascus Light	DamascusLight	دمشق فاتح
+DamascusMedium	500	100	0	Damascus Medium	DamascusMedium	دمشق متوسط
+DamascusSemiBold	600	100	0	Damascus Semi Bold	DamascusSemiBold	دمشق شبه عريض
+DecoTypeNaskh	400	100	0	DecoType Naskh	DecoType Naskh Regular	DecoTypeNaskh	نسخ	نسخ عادي
+DevanagariMT	400	100	0	Devanagari MT	DevanagariMT
+DevanagariMT-Bold	700	100	0	Devanagari MT Bold	DevanagariMT-Bold
+DevanagariSangamMN	400	100	0	Devanagari Sangam MN	DevanagariSangamMN
+DevanagariSangamMN-Bold	700	100	0	Devanagari Sangam MN Bold	DevanagariSangamMN-Bold
+Didot	400	100	0	Didot
+Didot-Bold	700	100	0	Didot Bold	Didot-Bold
+Didot-Italic	400	100	1	Didot Italic	Didot-Italic
+DiwanKufi	400	100	0	Diwan Kufi	Diwan Kufi Regular	DiwanKufi	ديوان كوفي	ديوان كوفي عادي
+DiwanMishafi	400	100	0	DiwanMishafi	Mishafi	Mishafi Regular	مِصحفي	مِصحفي عادي
+DiwanMishafiGold	400	100	0	DiwanMishafiGold	Mishafi Gold	Mishafi Gold Regular	مِصحفي ذهبي	مِصحفي ذهبي عادي
+DiwanThuluth	400	100	0	Diwan Thuluth	Diwan Thuluth Regular	DiwanThuluth	ديوان ثلث	ديوان ثلث عادي
+EuphemiaUCAS	400	100	0	Euphemia UCAS	EuphemiaUCAS
+EuphemiaUCAS-Bold	700	100	0	Euphemia UCAS Bold	EuphemiaUCAS-Bold
+EuphemiaUCAS-Italic	400	100	1	Euphemia UCAS Italic	EuphemiaUCAS-Italic
+Farah	400	100	0	Farah	Farah Regular	فرح	فرح عادي
+Farisi	400	100	0	Farisi	Farisi Regular	فارسي	فارسي عادي
+Futura-Bold	700	100	0	Futura Bold	Futura-Bold
+Futura-CondensedExtraBold	900	90	0	Futura Condensed ExtraBold	Futura-CondensedExtraBold
+Futura-CondensedMedium	500	90	0	Futura Condensed Medium	Futura-CondensedMedium
+Futura-Medium	500	100	0	Futura	Futura Medium	Futura-Medium
+Futura-MediumItalic	500	100	1	Futura Medium Italic	Futura-MediumItalic
+GB18030Bitmap	400	100	0	GB18030 Bitmap	GB18030Bitmap
+Galvji	400	100	0	Galvji
+Galvji-Bold	700	100	0	Galvji Bold	Galvji-Bold
+Galvji-BoldOblique	700	100	1	Galvji Bold Oblique	Galvji-BoldOblique
+Galvji-Oblique	400	100	1	Galvji Oblique	Galvji-Oblique
+GeezaPro	400	100	0	Geeza Pro	Geeza Pro Regular	GeezaPro	جيزة	جيزة عادي
+GeezaPro-Bold	700	100	0	Geeza Pro Bold	GeezaPro-Bold	جيزة عريض
+Geneva	400	100	0	Geneva
+Georgia	400	100	0	Georgia
+Georgia-Bold	700	100	0	Georgia Bold	Georgia-Bold
+Georgia-BoldItalic	700	100	1	Georgia Bold Italic	Georgia-BoldItalic
+Georgia-Italic	400	100	1	Georgia Italic	Georgia-Italic
+GillSans	400	100	0	Gill Sans	GillSans
+GillSans-Bold	700	100	0	Gill Sans Bold	GillSans-Bold
+GillSans-BoldItalic	700	100	1	Gill Sans Bold Italic	GillSans-BoldItalic
+GillSans-Italic	400	100	1	Gill Sans Italic	GillSans-Italic
+GillSans-Light	300	100	0	Gill Sans Light	GillSans-Light
+GillSans-LightItalic	300	100	1	Gill Sans Light Italic	GillSans-LightItalic
+GillSans-SemiBold	600	100	0	Gill Sans SemiBold	GillSans-SemiBold
+GillSans-SemiBoldItalic	600	100	1	Gill Sans SemiBold Italic	GillSans-SemiBoldItalic
+GillSans-UltraBold	900	100	0	Gill Sans UltraBold	GillSans-UltraBold
+GranthaSangamMN-Bold	700	100	0	Grantha Sangam MN Bold	GranthaSangamMN-Bold
+GranthaSangamMN-Regular	400	100	0	Grantha Sangam MN	Grantha Sangam MN Regular	GranthaSangamMN-Regular
+GujaratiMT	400	100	0	Gujarati MT	GujaratiMT
+GujaratiMT-Bold	700	100	0	Gujarati MT Bold	GujaratiMT-Bold
+GujaratiSangamMN	400	100	0	Gujarati Sangam MN	GujaratiSangamMN
+GujaratiSangamMN-Bold	700	100	0	Gujarati Sangam MN Bold	GujaratiSangamMN-Bold
+GurmukhiMN	400	100	0	Gurmukhi MN	GurmukhiMN
+GurmukhiMN-Bold	700	100	0	Gurmukhi MN Bold	GurmukhiMN-Bold
+GurmukhiSangamMN	400	100	0	Gurmukhi Sangam MN	GurmukhiSangamMN
+GurmukhiSangamMN-Bold	700	100	0	Gurmukhi Sangam MN Bold	GurmukhiSangamMN-Bold
+Helvetica	400	100	0	Helvetica
+Helvetica-Bold	700	100	0	Helvetica Bold	Helvetica-Bold
+Helvetica-BoldOblique	700	100	1	Helvetica Bold Oblique	Helvetica-BoldOblique
+Helvetica-Light	300	100	0	Helvetica Light	Helvetica-Light
+Helvetica-LightOblique	300	100	1	Helvetica Light Oblique	Helvetica-LightOblique
+Helvetica-Oblique	400	100	1	Helvetica Oblique	Helvetica-Oblique
+HelveticaNeue	400	100	0	Helvetica Neue	HelveticaNeue
+HelveticaNeue-Bold	700	100	0	Helvetica Neue Bold	HelveticaNeue-Bold
+HelveticaNeue-BoldItalic	700	100	1	Helvetica Neue Bold Italic	HelveticaNeue-BoldItalic
+HelveticaNeue-CondensedBlack	900	90	0	Helvetica Neue Condensed Black	HelveticaNeue-CondensedBlack
+HelveticaNeue-CondensedBold	700	90	0	Helvetica Neue Condensed Bold	HelveticaNeue-CondensedBold
+HelveticaNeue-Italic	400	100	1	Helvetica Neue Italic	HelveticaNeue-Italic
+HelveticaNeue-Light	300	100	0	Helvetica Neue Light	HelveticaNeue-Light
+HelveticaNeue-LightItalic	300	100	1	Helvetica Neue Light Italic	HelveticaNeue-LightItalic
+HelveticaNeue-Medium	500	100	0	Helvetica Neue Medium	HelveticaNeue-Medium
+HelveticaNeue-MediumItalic	500	100	1	Helvetica Neue Medium Italic	HelveticaNeue-MediumItalic
+HelveticaNeue-Thin	200	100	0	Helvetica Neue Thin	HelveticaNeue-Thin
+HelveticaNeue-ThinItalic	200	100	1	Helvetica Neue Thin Italic	HelveticaNeue-ThinItalic
+HelveticaNeue-UltraLight	100	100	0	Helvetica Neue UltraLight	HelveticaNeue-UltraLight
+HelveticaNeue-UltraLightItalic	100	100	1	Helvetica Neue UltraLight Italic	HelveticaNeue-UltraLightItalic
+Herculanum	400	100	0	Herculanum
+HiraKakuPro-W3	400	100	0	HiraKakuPro-W3	Hiragino Kaku Gothic Pro	Hiragino Kaku Gothic Pro W3	ヒラギノ角ゴ Pro	ヒラギノ角ゴ Pro W3
+HiraKakuPro-W6	700	100	0	HiraKakuPro-W6	Hiragino Kaku Gothic Pro W6	ヒラギノ角ゴ Pro W6
+HiraKakuProN-W3	400	100	0	HiraKakuProN-W3	Hiragino Kaku Gothic ProN	Hiragino Kaku Gothic ProN W3	ヒラギノ角ゴ ProN	ヒラギノ角ゴ ProN W3
+HiraKakuProN-W6	700	100	0	HiraKakuProN-W6	Hiragino Kaku Gothic ProN W6	ヒラギノ角ゴ ProN W6
+HiraKakuStd-W8	900	100	0	HiraKakuStd-W8	Hiragino Kaku Gothic Std	Hiragino Kaku Gothic Std W8	ヒラギノ角ゴ Std	ヒラギノ角ゴ Std W8
+HiraKakuStdN-W8	900	100	0	HiraKakuStdN-W8	Hiragino Kaku Gothic StdN	Hiragino Kaku Gothic StdN W8	ヒラギノ角ゴ StdN	ヒラギノ角ゴ StdN W8
+HiraMaruPro-W4	400	100	0	HiraMaruPro-W4	Hiragino Maru Gothic Pro	Hiragino Maru Gothic Pro W4	ヒラギノ丸ゴ Pro	ヒラギノ丸ゴ Pro W4
+HiraMaruProN-W4	400	100	0	HiraMaruProN-W4	Hiragino Maru Gothic ProN	Hiragino Maru Gothic ProN W4	ヒラギノ丸ゴ ProN	ヒラギノ丸ゴ ProN W4
+HiraMinPro-W3	400	100	0	HiraMinPro-W3	Hiragino Mincho Pro	Hiragino Mincho Pro W3	ヒラギノ明朝 Pro	ヒラギノ明朝 Pro W3
+HiraMinPro-W6	700	100	0	HiraMinPro-W6	Hiragino Mincho Pro W6	ヒラギノ明朝 Pro W6
+HiraMinProN-W3	400	100	0	HiraMinProN-W3	Hiragino Mincho ProN	Hiragino Mincho ProN W3	ヒラギノ明朝 ProN	ヒラギノ明朝 ProN W3
+HiraMinProN-W6	700	100	0	HiraMinProN-W6	Hiragino Mincho ProN W6	ヒラギノ明朝 ProN W6
+HiraginoSans-W0	100	100	0	Hiragino Sans W0	HiraginoSans-W0	ヒラギノ角ゴシック W0
+HiraginoSans-W1	200	100	0	Hiragino Sans W1	HiraginoSans-W1	ヒラギノ角ゴシック W1
+HiraginoSans-W2	300	100	0	Hiragino Sans W2	HiraginoSans-W2	ヒラギノ角ゴシック W2
+HiraginoSans-W3	400	100	0	Hiragino Sans	Hiragino Sans W3	HiraginoSans-W3	ヒラギノ角ゴシック	ヒラギノ角ゴシック W3
+HiraginoSans-W4	500	100	0	Hiragino Sans W4	HiraginoSans-W4	ヒラギノ角ゴシック W4
+HiraginoSans-W5	600	100	0	Hiragino Sans W5	HiraginoSans-W5	ヒラギノ角ゴシック W5
+HiraginoSans-W6	700	100	0	Hiragino Sans W6	HiraginoSans-W6	ヒラギノ角ゴシック W6
+HiraginoSans-W7	800	100	0	Hiragino Sans W7	HiraginoSans-W7	ヒラギノ角ゴシック W7
+HiraginoSans-W8	900	100	0	Hiragino Sans W8	HiraginoSans-W8	ヒラギノ角ゴシック Sans W8
+HiraginoSans-W9	900	100	0	Hiragino Sans W9	HiraginoSans-W9	ヒラギノ角ゴシック W9
+HiraginoSansGB-W3	400	100	0	Hiragino Sans GB	Hiragino Sans GB W3	HiraginoSansGB-W3	冬青黑体简体中文	冬青黑体简体中文 W3
+HiraginoSansGB-W6	700	100	0	Hiragino Sans GB W6	HiraginoSansGB-W6	冬青黑体简体中文 W6
+HoeflerText-Black	700	100	0	Hoefler Text Black	HoeflerText-Black
+HoeflerText-BlackItalic	700	100	1	Hoefler Text Black Italic	HoeflerText-BlackItalic
+HoeflerText-Italic	400	100	1	Hoefler Text Italic	HoeflerText-Italic
+HoeflerText-Ornaments	400	100	0	Hoefler Text Ornaments	HoeflerText-Ornaments
+HoeflerText-Regular	400	100	0	Hoefler Text	HoeflerText-Regular
+ITFDevanagari-Bold	700	100	0	ITF Devanagari Bold	ITFDevanagari-Bold
+ITFDevanagari-Book	400	100	0	ITF Devanagari	ITF Devanagari Book	ITFDevanagari-Book
+ITFDevanagari-Demi	600	100	0	ITF Devanagari Demi	ITFDevanagari-Demi
+ITFDevanagari-Light	300	100	0	ITF Devanagari Light	ITFDevanagari-Light
+ITFDevanagari-Medium	500	100	0	ITF Devanagari Medium	ITFDevanagari-Medium
+ITFDevanagariMarathi-Bold	700	100	0	ITF Devanagari Marathi Bold	ITFDevanagari Marathi-Bold	ITFDevanagariMarathi-Bold
+ITFDevanagariMarathi-Book	400	100	0	ITF Devanagari Marathi	ITF Devanagari Marathi Book	ITFDevanagari Marathi-Book	ITFDevanagariMarathi-Book
+ITFDevanagariMarathi-Demi	600	100	0	ITF Devanagari Marathi Demi	ITFDevanagari Marathi-Demi	ITFDevanagariMarathi-Demi
+ITFDevanagariMarathi-Light	300	100	0	ITF Devanagari Marathi Light	ITFDevanagari Marathi Light	ITFDevanagariMarathi-Light
+ITFDevanagariMarathi-Medium	500	100	0	ITF Devanagari Marathi Medium	ITFDevanagariMarathi-Medium
+Impact	900	90	0	Impact
+InaiMathi	300	100	0	InaiMathi
+InaiMathi-Bold	700	100	0	InaiMathi Bold	InaiMathi-Bold
+IowanOldStyle-Black	900	100	0	Iowan Old Style Black	IowanOldStyle-Black
+IowanOldStyle-BlackItalic	900	100	1	Iowan Old Style Black Italic	IowanOldStyle-BlackItalic
+IowanOldStyle-Bold	700	100	0	Iowan Old Style Bold	IowanOldStyle-Bold
+IowanOldStyle-BoldItalic	700	100	1	Iowan Old Style Bold Italic	IowanOldStyle-BoldItalic
+IowanOldStyle-Italic	400	100	1	Iowan Old Style Italic	IowanOldStyle-Italic
+IowanOldStyle-Roman	400	100	0	Iowan Old Style	Iowan Old Style Roman	IowanOldStyle-Roman
+IowanOldStyle-Titling	400	100	0	Iowan Old Style Titling	IowanOldStyle-Titling
+Kailasa	400	100	0	Kailasa	Kailasa Regular
+Kailasa-Bold	700	100	0	Kailasa Bold	Kailasa-Bold
+KannadaMN	400	100	0	Kannada MN	KannadaMN
+KannadaMN-Bold	700	100	0	Kannada MN Bold	KannadaMN-Bold
+KannadaSangamMN	400	100	0	Kannada Sangam MN	KannadaSangamMN
+KannadaSangamMN-Bold	700	100	0	Kannada Sangam MN Bold	KannadaSangamMN-Bold
+Kefa-Bold	700	100	0	Kefa Bold	Kefa-Bold
+Kefa-Regular	400	100	0	Kefa	Kefa Regular	Kefa-Regular
+KhmerMN	400	100	0	Khmer MN	KhmerMN
+KhmerMN-Bold	700	100	0	Khmer MN Bold	KhmerMN-Bold
+KhmerSangamMN	400	100	0	Khmer Sangam MN	KhmerSangamMN
+KohinoorBangla-Bold	700	100	0	Kohinoor Bangla Bold	KohinoorBangla-Bold
+KohinoorBangla-Light	300	100	0	Kohinoor Bangla Light	KohinoorBangla-Light
+KohinoorBangla-Medium	500	100	0	Kohinoor Bangla Medium	KohinoorBangla-Medium
+KohinoorBangla-Regular	400	100	0	Kohinoor Bangla	KohinoorBangla-Regular
+KohinoorBangla-Semibold	600	100	0	Kohinoor Bangla Semibold	KohinoorBangla-Semibold
+KohinoorDevanagari-Bold	700	100	0	Kohinoor Devanagari Bold	KohinoorDevanagari-Bold	कोहिनूर देवनागरी बोल्ड
+KohinoorDevanagari-Light	300	100	0	Kohinoor Devanagari Light	KohinoorDevanagari-Light
+KohinoorDevanagari-Medium	500	100	0	Kohinoor Devanagari Medium	KohinoorDevanagari-Medium
+KohinoorDevanagari-Regular	400	100	0	Kohinoor Devanagari	Kohinoor Devanagari Regular	KohinoorDevanagari-Regular	कोहिनूर देवनागरी
+KohinoorDevanagari-Semibold	600	100	0	Kohinoor Devanagari Semibold	KohinoorDevanagari-Semibold
+KohinoorGujarati-Bold	700	100	0	Kohinoor Gujarati Bold	KohinoorGujarati-Bold
+KohinoorGujarati-Light	300	100	0	Kohinoor Gujarati Light	KohinoorGujarati-Light
+KohinoorGujarati-Medium	500	100	0	Kohinoor Gujarati Medium	KohinoorGujarati-Medium
+KohinoorGujarati-Regular	400	100	0	Kohinoor Gujarati	Kohinoor Gujarati Regular	KohinoorGujarati-Regular
+KohinoorGujarati-Semibold	600	100	0	Kohinoor Gujarati Semibold	KohinoorGujarati-Semibold
+KohinoorTelugu-Bold	700	100	0	Kohinoor Telugu Bold	KohinoorTelugu-Bold
+KohinoorTelugu-Light	300	100	0	Kohinoor Telugu Light	KohinoorTelugu-Light
+KohinoorTelugu-Medium	500	100	0	Kohinoor Telugu Medium	KohinoorTelugu-Medium
+KohinoorTelugu-Regular	400	100	0	Kohinoor Telugu	KohinoorTelugu-Regular
+KohinoorTelugu-Semibold	600	100	0	Kohinoor Telugu Semibold	KohinoorTelugu-Semibold
+Kokonor	400	100	0	Kokonor	Kokonor Regular
+Krungthep	700	100	0	Krungthep
+KufiStandardGK	400	100	0	KufiStandardGK	KufiStandardGK Regular	كوفي	كوفي عادي
+LaoMN	400	100	0	Lao MN	LaoMN
+LaoMN-Bold	700	100	0	Lao MN Bold	LaoMN-Bold
+LaoSangamMN	400	100	0	Lao Sangam MN	LaoSangamMN
+LastResort	0	0	0
+LucidaGrande	400	100	0	Lucida Grande	LucidaGrande
+LucidaGrande-Bold	700	100	0	Lucida Grande Bold	LucidaGrande-Bold
+Luminari-Regular	400	100	0	Luminari	Luminari-Regular
+MalayalamMN	400	100	0	Malayalam MN	MalayalamMN
+MalayalamMN-Bold	700	100	0	Malayalam MN Bold	MalayalamMN-Bold
+MalayalamSangamMN	400	100	0	Malayalam Sangam MN	MalayalamSangamMN
+MalayalamSangamMN-Bold	700	100	0	Malayalam Sangam MN Bold	MalayalamSangamMN-Bold
+Marion-Bold	700	100	0	Marion Bold	Marion-Bold
+Marion-Italic	400	100	1	Marion Italic	Marion-Italic
+Marion-Regular	400	100	0	Marion	Marion Regular	Marion-Regular
+MarkerFelt-Thin	400	100	0	Marker Felt	Marker Felt Thin	MarkerFelt-Thin
+MarkerFelt-Wide	700	100	0	Marker Felt Wide	MarkerFelt-Wide
+Menlo-Bold	700	100	0	Menlo Bold	Menlo-Bold
+Menlo-BoldItalic	700	100	1	Menlo Bold Italic	Menlo-BoldItalic
+Menlo-Italic	400	100	1	Menlo Italic	Menlo-Italic
+Menlo-Regular	400	100	0	Menlo	Menlo Regular	Menlo-Regular
+MicrosoftSansSerif	400	100	0	Microsoft Sans Serif	MicrosoftSansSerif
+Monaco	400	100	0	Monaco
+MonotypeGurmukhi	300	100	0	Gurmukhi MT	MonotypeGurmukhi
+Mshtakan	400	100	0	Mshtakan
+MshtakanBold	700	100	0	Mshtakan Bold	MshtakanBold
+MshtakanBoldOblique	700	100	1	Mshtakan BoldOblique	MshtakanBoldOblique
+MshtakanOblique	400	100	1	Mshtakan Oblique	MshtakanOblique
+MuktaMahee-Bold	700	100	0	MuktaMahee Bold	MuktaMahee-Bold
+MuktaMahee-ExtraBold	800	100	0	MuktaMahee ExtraBold	MuktaMahee-ExtraBold
+MuktaMahee-ExtraLight	100	100	0	MuktaMahee ExtraLight	MuktaMahee-ExtraLight
+MuktaMahee-Light	300	100	0	MuktaMahee Light	MuktaMahee-Light
+MuktaMahee-Medium	500	100	0	MuktaMahee Medium	MuktaMahee-Medium
+MuktaMahee-Regular	400	100	0	Mukta Mahee	MuktaMahee Regular	MuktaMahee-Regular
+MuktaMahee-SemiBold	600	100	0	MuktaMahee SemiBold	MuktaMahee-SemiBold
+Muna	400	100	0	Muna	Muna Regular	منى	منى عادي
+MunaBlack	900	100	0	Muna Black	MunaBlack	منى أسود
+MunaBold	700	100	0	Muna Bold	MunaBold	منى عريض
+MyanmarMN	400	100	0	Myanmar MN	MyanmarMN
+MyanmarMN-Bold	700	100	0	Myanmar MN Bold	MyanmarMN-Bold
+MyanmarSangamMN	400	100	0	Myanmar Sangam MN	MyanmarSangamMN
+MyanmarSangamMN-Bold	700	100	0	Myanmar Sangam MN Bold	MyanmarSangamMN-Bold
+Nadeem	400	100	0	Nadeem	Nadeem Regular	نديم	نديم عادي
+NewPeninimMT	400	100	0	New Peninim MT	NewPeninimMT
+NewPeninimMT-Bold	700	100	0	New Peninim MT Bold	NewPeninimMT-Bold
+NewPeninimMT-BoldInclined	700	100	1	New Peninim MT Bold Inclined	NewPeninimMT-BoldInclined
+NewPeninimMT-Inclined	400	100	1	New Peninim MT Inclined	NewPeninimMT-Inclined
+Noteworthy-Bold	700	100	0	Noteworthy Bold	Noteworthy-Bold
+Noteworthy-Light	400	100	0	Noteworthy	Noteworthy Light	Noteworthy-Light
+NotoNastaliqUrdu	400	100	0	Noto Nastaliq Urdu	NotoNastaliqUrdu
+NotoNastaliqUrdu-Bold	700	100	0	Noto Nastaliq Urdu Bold	NotoNastaliqUrdu-Bold
+NotoSansAdlam-Regular	400	100	0	Noto Sans Adlam	Noto Sans Adlam Regular	NotoSansAdlam-Regular
+NotoSansArmenian-Black	900	100	0	Noto Sans Armenian Black	Noto Sans Armenian Blk	NotoSansArmenian-Black
+NotoSansArmenian-Bold	700	100	0	Noto Sans Armenian Bold	NotoSansArmenian-Bold
+NotoSansArmenian-ExtraBold	800	100	0	Noto Sans Armenian ExtBd	Noto Sans Armenian ExtraBold	NotoSansArmenian-ExtraBold
+NotoSansArmenian-ExtraLight	300	100	0	Noto Sans Armenian ExtLt	Noto Sans Armenian ExtraLight	NotoSansArmenian-ExtraLight
+NotoSansArmenian-Light	300	100	0	Noto Sans Armenian Light	NotoSansArmenian-Light
+NotoSansArmenian-Medium	500	100	0	Noto Sans Armenian Med	Noto Sans Armenian Medium	NotoSansArmenian-Medium
+NotoSansArmenian-Regular	400	100	0	Noto Sans Armenian	Noto Sans Armenian Regular	NotoSansArmenian-Regular
+NotoSansArmenian-SemiBold	600	100	0	Noto Sans Armenian SemBd	Noto Sans Armenian SemiBold	NotoSansArmenian-SemiBold
+NotoSansArmenian-Thin	200	100	0	Noto Sans Armenian Thin	NotoSansArmenian-Thin
+NotoSansAvestan-Regular	400	100	0	Noto Sans Avestan	Noto Sans Avestan Regular	NotoSansAvestan-Regular
+NotoSansBamum-Regular	400	100	0	Noto Sans Bamum	Noto Sans Bamum Regular	NotoSansBamum-Regular
+NotoSansBassaVah-Regular	400	100	0	Noto Sans Bassa Vah	Noto Sans Bassa Vah Regular	NotoSansBassaVah-Regular
+NotoSansBatak-Regular	400	100	0	Noto Sans Batak	Noto Sans Batak Regular	NotoSansBatak-Regular
+NotoSansBhaiksuki-Regular	400	100	0	Noto Sans Bhaiksuki	Noto Sans Bhaiksuki Regular	NotoSansBhaiksuki-Regular
+NotoSansBrahmi-Regular	400	100	0	Noto Sans Brahmi	Noto Sans Brahmi Regular	NotoSansBrahmi-Regular
+NotoSansBuginese-Regular	400	100	0	Noto Sans Buginese	Noto Sans Buginese Regular	NotoSansBuginese-Regular
+NotoSansBuhid-Regular	400	100	0	Noto Sans Buhid	Noto Sans Buhid Regular	NotoSansBuhid-Regular
+NotoSansCanadianAboriginal-Regular	400	100	0
+NotoSansCarian-Regular	400	100	0	Noto Sans Carian	Noto Sans Carian Regular	NotoSansCarian-Regular
+NotoSansCaucasianAlbanian-Regular	400	100	0	Noto Sans CaucAlban	Noto Sans Caucasian Albanian	Noto Sans Caucasian Albanian Regular	NotoSansCaucasianAlbanian-Regular
+NotoSansChakma-Regular	400	100	0	Noto Sans Chakma	Noto Sans Chakma Regular	NotoSansChakma-Regular
+NotoSansCham-Regular	400	100	0	Noto Sans Cham	Noto Sans Cham Regular	NotoSansCham-Regular
+NotoSansCoptic-Regular	400	100	0	Noto Sans Coptic	Noto Sans Coptic Regular	NotoSansCoptic-Regular
+NotoSansCuneiform-Regular	400	100	0	Noto Sans Cuneiform	Noto Sans Cuneiform Regular	NotoSansCuneiform-Regular
+NotoSansCypriot-Regular	400	100	0	Noto Sans Cypriot	Noto Sans Cypriot Regular	NotoSansCypriot-Regular
+NotoSansDuployan-Regular	400	100	0	Noto Sans Duployan	Noto Sans Duployan Regular	NotoSansDuployan-Regular
+NotoSansEgyptianHieroglyphs-Regular	400	100	0	Noto Sans EgyptHiero	Noto Sans Egyptian Hieroglyphs	Noto Sans Egyptian Hieroglyphs Regular	NotoSansEgyptianHieroglyphs-Regular
+NotoSansElbasan-Regular	400	100	0	Noto Sans Elbasan	Noto Sans Elbasan Regular	NotoSansElbasan-Regular
+NotoSansGlagolitic-Regular	400	100	0	Noto Sans Glagolitic	Noto Sans Glagolitic Regular	NotoSansGlagolitic-Regular
+NotoSansGothic-Regular	400	100	0	Noto Sans Gothic	Noto Sans Gothic Regular	NotoSansGothic-Regular
+NotoSansGunjalaGondi-Regular	400	100	0	Noto Sans Gunjala Gondi	Noto Sans Gunjala Gondi Regular	NotoSansGunjalaGondi-Regular
+NotoSansHanifiRohingya-Regular	400	100	0	Noto Sans Hanifi Rohingya	Noto Sans Hanifi Rohingya Regular	Noto Sans HanifiRohg	NotoSansHanifiRohingya-Regular
+NotoSansHanunoo-Regular	400	100	0	Noto Sans Hanunoo	Noto Sans Hanunoo Regular	NotoSansHanunoo-Regular
+NotoSansHatran-Regular	400	100	0	Noto Sans Hatran	Noto Sans Hatran Regular	NotoSansHatran-Regular
+NotoSansImperialAramaic-Regular	400	100	0	Noto Sans ImpAramaic	Noto Sans Imperial Aramaic	Noto Sans Imperial Aramaic Regular	NotoSansImperialAramaic-Regular
+NotoSansInscriptionalPahlavi-Regular	400	100	0	Noto Sans InsPahlavi	Noto Sans Inscriptional Pahlavi	Noto Sans Inscriptional Pahlavi Regular	NotoSansInscriptionalPahlavi-Regular
+NotoSansInscriptionalParthian-Regular	400	100	0	Noto Sans InsParthi	Noto Sans Inscriptional Parthian	Noto Sans Inscriptional Parthian Regular	NotoSansInscriptionalParthian-Regular
+NotoSansJavanese-Regular	400	100	0	Noto Sans Javanese	Noto Sans Javanese Regular	NotoSansJavanese-Regular
+NotoSansKaithi-Regular	400	100	0	Noto Sans Kaithi	Noto Sans Kaithi Regular	NotoSansKaithi-Regular
+NotoSansKannada-Black	900	100	0	Noto Sans Kannada Black	NotoSansKannada-Black
+NotoSansKannada-Bold	700	100	0	Noto Sans Kannada Bold	NotoSansKannada-Bold
+NotoSansKannada-ExtraBold	800	100	0	Noto Sans Kannada ExtraBold	NotoSansKannada-ExtraBold
+NotoSansKannada-ExtraLight	100	100	0	Noto Sans Kannada ExtraLight	NotoSansKannada-ExtraLight
+NotoSansKannada-Light	300	100	0	Noto Sans Kannada Light	NotoSansKannada-Light
+NotoSansKannada-Medium	500	100	0	Noto Sans Kannada Medium	NotoSansKannada-Medium
+NotoSansKannada-Regular	400	100	0	Noto Sans Kannada	Noto Sans Kannada Regular	NotoSansKannada-Regular
+NotoSansKannada-SemiBold	600	100	0	Noto Sans Kannada SemiBold	NotoSansKannada-SemiBold
+NotoSansKannada-Thin	200	100	0	Noto Sans Kannada Thin	NotoSansKannada-Thin
+NotoSansKayahLi-Regular	400	100	0	Noto Sans Kayah Li	Noto Sans Kayah Li Regular	NotoSansKayahLi-Regular
+NotoSansKharoshthi-Regular	400	100	0	Noto Sans Kharoshthi	Noto Sans Kharoshthi Regular	NotoSansKharoshthi-Regular
+NotoSansKhojki-Regular	400	100	0	Noto Sans Khojki	Noto Sans Khojki Regular	NotoSansKhojki-Regular
+NotoSansKhudawadi-Regular	400	100	0	Noto Sans Khudawadi	Noto Sans Khudawadi Regular	NotoSansKhudawadi-Regular
+NotoSansLepcha-Regular	400	100	0	Noto Sans Lepcha	Noto Sans Lepcha Regular	NotoSansLepcha-Regular
+NotoSansLimbu-Regular	400	100	0	Noto Sans Limbu	Noto Sans Limbu Regular	NotoSansLimbu-Regular
+NotoSansLinearA-Regular	400	100	0	Noto Sans Linear A	Noto Sans Linear A Regular	NotoSansLinearA-Regular
+NotoSansLinearB-Regular	400	100	0	Noto Sans Linear B	Noto Sans Linear B Regular	NotoSansLinearB-Regular
+NotoSansLisu-Regular	400	100	0	Noto Sans Lisu	Noto Sans Lisu Regular	NotoSansLisu-Regular
+NotoSansLycian-Regular	400	100	0	Noto Sans Lycian	Noto Sans Lycian Regular	NotoSansLycian-Regular
+NotoSansLydian-Regular	400	100	0	Noto Sans Lydian	Noto Sans Lydian Regular	NotoSansLydian-Regular
+NotoSansMahajani-Regular	400	100	0	Noto Sans Mahajani	Noto Sans Mahajani Regular	NotoSansMahajani-Regular
+NotoSansMandaic-Regular	400	100	0	Noto Sans Mandaic	Noto Sans Mandaic Regular	NotoSansMandaic-Regular
+NotoSansManichaean-Regular	400	100	0	Noto Sans Manichaean	Noto Sans Manichaean Regular	NotoSansManichaean-Regular
+NotoSansMarchen-Regular	400	100	0	Noto Sans Marchen	Noto Sans Marchen Regular	NotoSansMarchen-Regular
+NotoSansMasaramGondi-Regular	400	100	0	Noto Sans Masaram Gondi	Noto Sans Masaram Gondi Regular	NotoSansMasaramGondi-Regular
+NotoSansMeeteiMayek-Regular	400	100	0	Noto Sans Meetei Mayek	Noto Sans Meetei Mayek Regular	Noto Sans MeeteiMayek	NotoSansMeeteiMayek-Regular
+NotoSansMendeKikakui-Regular	400	100	0	Noto Sans Mende Kikakui	Noto Sans Mende Kikakui Regular	NotoSansMendeKikakui-Regular
+NotoSansMeroitic-Regular	400	100	0	Noto Sans Meroitic	Noto Sans Meroitic Regular	NotoSansMeroitic-Regular
+NotoSansMiao-Regular	400	100	0	Noto Sans Miao	Noto Sans Miao Regular	NotoSansMiao-Regular
+NotoSansModi-Regular	400	100	0	Noto Sans Modi	Noto Sans Modi Regular	NotoSansModi-Regular
+NotoSansMongolian-Regular	400	100	0	Noto Sans Mongolian	Noto Sans Mongolian Regular	NotoSansMongolian	NotoSansMongolian-Regular
+NotoSansMro-Regular	400	100	0	Noto Sans Mro	Noto Sans Mro Regular	NotoSansMro-Regular
+NotoSansMultani-Regular	400	100	0	Noto Sans Multani	Noto Sans Multani Regular	NotoSansMultani-Regular
+NotoSansMyanmar-Black	900	100	0	Noto Sans Myanmar Black	Noto Sans Myanmar Blk	NotoSansMyanmar-Black
+NotoSansMyanmar-Bold	700	100	0	Noto Sans Myanmar Bold	NotoSansMyanmar-Bold
+NotoSansMyanmar-ExtraBold	800	100	0	Noto Sans Myanmar ExtBd	Noto Sans Myanmar ExtraBold	NotoSansMyanmar-ExtraBold
+NotoSansMyanmar-ExtraLight	100	100	0	Noto Sans Myanmar ExtLt	Noto Sans Myanmar ExtraLight	NotoSansMyanmar-ExtraLight
+NotoSansMyanmar-Light	300	100	0	Noto Sans Myanmar Light	NotoSansMyanmar-Light
+NotoSansMyanmar-Medium	500	100	0	Noto Sans Myanmar Med	Noto Sans Myanmar Medium	NotoSansMyanmar-Medium
+NotoSansMyanmar-Regular	400	100	0	Noto Sans Myanmar	Noto Sans Myanmar Regular	NotoSansMyanmar-Regular
+NotoSansMyanmar-SemiBold	600	100	0	Noto Sans Myanmar SemBd	Noto Sans Myanmar SemiBold	NotoSansMyanmar-SemiBold
+NotoSansMyanmar-Thin	200	100	0	Noto Sans Myanmar Thin	NotoSansMyanmar-Thin
+NotoSansNKo-Regular	400	100	0	Noto Sans NKo	Noto Sans NKo Regular	NotoSansNKo-Regular
+NotoSansNabataean-Regular	400	100	0	Noto Sans Nabataean	Noto Sans Nabataean Regular	NotoSansNabataean-Regular
+NotoSansNewTaiLue-Regular	400	100	0	Noto Sans New Tai Lue	Noto Sans New Tai Lue Regular	Noto Sans NewTaiLue	NotoSansNewTaiLue-Regular
+NotoSansNewa-Regular	400	100	0	Noto Sans Newa	Noto Sans Newa Regular	NotoSansNewa-Regular
+NotoSansOlChiki-Regular	400	100	0	Noto Sans Ol Chiki	Noto Sans Ol Chiki Regular	NotoSansOlChiki-Regular
+NotoSansOldHungarian-Regular	400	100	0	Noto Sans Old Hungarian	Noto Sans Old Hungarian Regular	Noto Sans OldHung	NotoSansOldHungarian-Regular
+NotoSansOldItalic-Regular	400	100	0	Noto Sans Old Italic	Noto Sans Old Italic Regular	NotoSansOldItalic-Regular
+NotoSansOldNorthArabian-Regular	400	100	0	Noto Sans Old North Arabian	Noto Sans Old North Arabian Regular	Noto Sans OldNorArab	NotoSansOldNorthArabian-Regular
+NotoSansOldPermic-Regular	400	100	0	Noto Sans Old Permic	Noto Sans Old Permic Regular	NotoSansOldPermic-Regular
+NotoSansOldPersian-Regular	400	100	0	Noto Sans Old Persian	Noto Sans Old Persian Regular	Noto Sans OldPersian	NotoSansOldPersian-Regular
+NotoSansOldSouthArabian-Regular	400	100	0	Noto Sans Old South Arabian	Noto Sans Old South Arabian Regular	Noto Sans OldSouArab	NotoSansOldSouthArabian-Regular
+NotoSansOldTurkic-Regular	400	100	0	Noto Sans Old Turkic	Noto Sans Old Turkic Regular	NotoSansOldTurkic-Regular
+NotoSansOriya	400	100	0	Noto Sans Oriya	NotoSansOriya
+NotoSansOriya-Bold	700	100	0	Noto Sans Oriya Bold	NotoSansOriya-Bold
+NotoSansOsage-Regular	400	100	0	Noto Sans Osage	Noto Sans Osage Regular	NotoSansOsage-Regular
+NotoSansOsmanya-Regular	400	100	0	Noto Sans Osmanya	Noto Sans Osmanya Regular	NotoSansOsmanya-Regular
+NotoSansPahawhHmong-Regular	400	100	0	Noto Sans Pahawh Hmong	Noto Sans Pahawh Hmong Regular	NotoSansPahawhHmong-Regular
+NotoSansPalmyrene-Regular	400	100	0	Noto Sans Palmyrene	Noto Sans Palmyrene Regular	NotoSansPalmyrene-Regular
+NotoSansPauCinHau-Regular	400	100	0	Noto Sans Pau Cin Hau	Noto Sans Pau Cin Hau Regular	Noto Sans PauCinHau	NotoSansPauCinHau-Regular
+NotoSansPhagsPa-Regular	400	100	0	Noto Sans PhagsPa	Noto Sans PhagsPa Regular	NotoSansPhagsPa-Regular
+NotoSansPhoenician-Regular	400	100	0	Noto Sans Phoenician	Noto Sans Phoenician Regular	NotoSansPhoenician-Regular
+NotoSansPsalterPahlavi-Regular	400	100	0	Noto Sans PsaPahlavi	Noto Sans Psalter Pahlavi	Noto Sans Psalter Pahlavi Regular	NotoSansPsalterPahlavi-Regular
+NotoSansRejang-Regular	400	100	0	Noto Sans Rejang	Noto Sans Rejang Regular	NotoSansRejang-Regular
+NotoSansSamaritan-Regular	400	100	0	Noto Sans Samaritan	Noto Sans Samaritan Regular	NotoSansSamaritan-Regular
+NotoSansSaurashtra-Regular	400	100	0	Noto Sans Saurashtra	Noto Sans Saurashtra Regular	NotoSansSaurashtra-Regular
+NotoSansSharada-Regular	400	100	0	Noto Sans Sharada	Noto Sans Sharada Regular	NotoSansSharada-Regular
+NotoSansSiddham-Regular	400	100	0	Noto Sans Siddham	Noto Sans Siddham Regular	NotoSansSiddham-Regular
+NotoSansSoraSompeng-Regular	400	100	0	Noto Sans Sora Sompeng	Noto Sans Sora Sompeng Regular	Noto Sans SoraSomp	NotoSansSoraSompeng-Regular
+NotoSansSundanese-Regular	400	100	0	Noto Sans Sundanese	Noto Sans Sundanese Regular	NotoSansSundanese-Regular
+NotoSansSylotiNagri-Regular	400	100	0	Noto Sans Syloti Nagri	Noto Sans Syloti Nagri Regular	NotoSansSylotiNagri-Regular
+NotoSansSyriac-Regular	0	0	0	Noto Sans Syriac	Noto Sans Syriac Regular	Noto Sans Syriac Regular Black	Noto Sans Syriac Regular Bold	Noto Sans Syriac Regular ExtraBold	Noto Sans Syriac Regular ExtraLight	Noto Sans Syriac Regular Light	Noto Sans Syriac Regular Medium	Noto Sans Syriac Regular Regular	Noto Sans Syriac Regular SemiBold	Noto Sans Syriac Regular Thin	NotoSansSyriac-Regular	NotoSansSyriac-Regular_Black	NotoSansSyriac-Regular_Bold	NotoSansSyriac-Regular_ExtraBold	NotoSansSyriac-Regular_ExtraLight	NotoSansSyriac-Regular_Light	NotoSansSyriac-Regular_Medium	NotoSansSyriac-Regular_SemiBold	NotoSansSyriac-Regular_Thin
+NotoSansTagalog-Regular	400	100	0	Noto Sans Tagalog	Noto Sans Tagalog Regular	NotoSansTagalog-Regular
+NotoSansTagbanwa-Regular	400	100	0	Noto Sans Tagbanwa	Noto Sans Tagbanwa Regular	NotoSansTagbanwa-Regular
+NotoSansTaiLe-Regular	400	100	0	Noto Sans Tai Le	Noto Sans Tai Le Regular	NotoSansTaiLe-Regular
+NotoSansTaiTham	400	100	0	Noto Sans Tai Tham	NotoSansTaiTham
+NotoSansTaiViet-Regular	400	100	0	Noto Sans Tai Viet	Noto Sans Tai Viet Regular	NotoSansTaiViet-Regular
+NotoSansTakri-Regular	400	100	0	Noto Sans Takri	Noto Sans Takri Regular	NotoSansTakri-Regular
+NotoSansThaana-Regular	400	100	0	Noto Sans Thaana	Noto Sans Thaana Regular	NotoSansThaana-Regular
+NotoSansTifinagh-Regular	400	100	0	Noto Sans Tifinagh	Noto Sans Tifinagh Regular	NotoSansTifinagh-Regular
+NotoSansTirhuta-Regular	400	100	0	Noto Sans Tirhuta	Noto Sans Tirhuta Regular	NotoSansTirhuta-Regular
+NotoSansUgaritic-Regular	400	100	0	Noto Sans Ugaritic	Noto Sans Ugaritic Regular	NotoSansUgaritic-Regular
+NotoSansVai-Regular	400	100	0	Noto Sans Vai	Noto Sans Vai Regular	NotoSansVai-Regular
+NotoSansWancho-Regular	400	100	0	Noto Sans Wancho	Noto Sans Wancho Regular	NotoSansWancho-Regular
+NotoSansWarangCiti-Regular	400	100	0	Noto Sans Warang Citi	Noto Sans Warang Citi Regular	Noto Sans WarangCiti	NotoSansWarangCiti-Regular
+NotoSansYi-Regular	400	100	0	Noto Sans Yi	Noto Sans Yi Regular	NotoSansYi-Regular
+NotoSansZawgyi-Black	900	100	0	Noto Sans Zawgyi Black	Noto Sans Zawgyi Blk	NotoSansZawgyi-Black
+NotoSansZawgyi-Bold	700	100	0	Noto Sans Zawgyi Bold	NotoSansZawgyi-Bold
+NotoSansZawgyi-ExtraBold	800	100	0	Noto Sans Zawgyi ExtBd	Noto Sans Zawgyi ExtraBold	NotoSansZawgyi-ExtraBold
+NotoSansZawgyi-ExtraLight	300	100	0	Noto Sans Zawgyi ExtLt	Noto Sans Zawgyi ExtraLight	NotoSansZawgyi-ExtraLight
+NotoSansZawgyi-Light	300	100	0	Noto Sans Zawgyi Light	NotoSansZawgyi-Light
+NotoSansZawgyi-Medium	500	100	0	Noto Sans Zawgyi Med	Noto Sans Zawgyi Medium	NotoSansZawgyi-Medium
+NotoSansZawgyi-Regular	400	100	0	Noto Sans Zawgyi	Noto Sans Zawgyi Regular	NotoSansZawgyi-Regular
+NotoSansZawgyi-SemiBold	600	100	0	Noto Sans Zawgyi SemBd	Noto Sans Zawgyi SemiBold	NotoSansZawgyi-SemiBold
+NotoSansZawgyi-Thin	200	100	0	Noto Sans Zawgyi Thin	NotoSansZawgyi-Thin
+NotoSerifAhom-Regular	400	100	0	Noto Serif Ahom	Noto Serif Ahom Regular	NotoSerifAhom-Regular
+NotoSerifBalinese-Regular	400	100	0	Noto Serif Balinese	Noto Serif Balinese Regular	NotoSerifBalinese-Regular
+NotoSerifHmongNyiakeng-Regular	400	100	0
+NotoSerifMyanmar-Black	900	100	0	Noto Serif Myanmar Black	Noto Serif Myanmar Blk	NotoSerifMyanmar-Black
+NotoSerifMyanmar-Bold	700	100	0	Noto Serif Myanmar Bold	NotoSerifMyanmar-Bold
+NotoSerifMyanmar-ExtraBold	800	100	0	Noto Serif Myanmar ExtBd	Noto Serif Myanmar ExtraBold	NotoSerifMyanmar-ExtraBold
+NotoSerifMyanmar-ExtraLight	100	100	0	Noto Serif Myanmar ExtLt	Noto Serif Myanmar ExtraLight	NotoSerifMyanmar-ExtraLight
+NotoSerifMyanmar-Light	300	100	0	Noto Serif Myanmar Light	NotoSerifMyanmar-Light
+NotoSerifMyanmar-Medium	500	100	0	Noto Serif Myanmar Med	Noto Serif Myanmar Medium	NotoSerifMyanmar-Medium
+NotoSerifMyanmar-Regular	400	100	0	Noto Serif Myanmar	Noto Serif Myanmar Regular	NotoSerifMyanmar-Regular
+NotoSerifMyanmar-SemiBold	600	100	0	Noto Serif Myanmar SemBd	Noto Serif Myanmar SemiBold	NotoSerifMyanmar-SemiBold
+NotoSerifMyanmar-Thin	200	100	0	Noto Serif Myanmar Thin	NotoSerifMyanmar-Thin
+NotoSerifYezidi-Regular	400	100	0	Noto Serif Yezidi	Noto Serif Yezidi Regular	NotoSerifYezidi-Regular
+Optima-Bold	700	100	0	Optima Bold	Optima-Bold
+Optima-BoldItalic	700	100	1	Optima Bold Italic	Optima-BoldItalic
+Optima-ExtraBlack	900	100	0	Optima ExtraBlack	Optima-ExtraBlack
+Optima-Italic	400	100	1	Optima Italic	Optima-Italic
+Optima-Regular	400	100	0	Optima	Optima Regular	Optima-Regular
+OriyaMN	400	100	0	Oriya MN	OriyaMN
+OriyaMN-Bold	700	100	0	Oriya MN Bold	OriyaMN-Bold
+OriyaSangamMN	400	100	0	Oriya Sangam MN	OriyaSangamMN
+OriyaSangamMN-Bold	700	100	0	Oriya Sangam MN Bold	OriyaSangamMN-Bold
+PTMono-Bold	700	100	0	PT Mono Bold	PTMono-Bold
+PTMono-Regular	400	100	0	PT Mono	PTMono-Regular
+PTSans-Bold	700	100	0	PT Sans Bold	PTSans-Bold
+PTSans-BoldItalic	700	100	1	PT Sans Bold Italic	PTSans-BoldItalic
+PTSans-Caption	400	100	0	PT Sans Caption	PTSans-Caption
+PTSans-CaptionBold	700	100	0	PT Sans Caption Bold	PTSans-CaptionBold
+PTSans-Italic	400	100	1	PT Sans Italic	PTSans-Italic
+PTSans-Narrow	400	90	0	PT Sans Narrow	PTSans-Narrow
+PTSans-NarrowBold	700	90	0	PT Sans Narrow Bold	PTSans-NarrowBold
+PTSans-Regular	400	100	0	PT Sans	PTSans-Regular
+PTSerif-Bold	700	100	0	PT Serif Bold	PTSerif-Bold
+PTSerif-BoldItalic	700	100	1	PT Serif Bold Italic	PTSerif-BoldItalic
+PTSerif-Caption	400	100	0	PT Serif Caption	PTSerif-Caption
+PTSerif-CaptionItalic	400	100	1	PT Serif Caption Italic	PTSerif-CaptionItalic
+PTSerif-Italic	400	100	1	PT Serif Italic	PTSerif-Italic
+PTSerif-Regular	400	100	0	PT Serif	PTSerif-Regular
+Palatino-Bold	700	100	0	Palatino Bold	Palatino-Bold
+Palatino-BoldItalic	700	100	1	Palatino Bold Italic	Palatino-BoldItalic
+Palatino-Italic	400	100	1	Palatino Italic	Palatino-Italic
+Palatino-Roman	400	100	0	Palatino	Palatino-Roman
+Papyrus	400	100	0	Papyrus
+Papyrus-Condensed	400	90	0	Papyrus Condensed	Papyrus-Condensed
+PartyLetPlain	400	100	0	Party LET	Party LET Plain	PartyLetPlain
+Phosphate-Inline	400	100	0	Phosphate	Phosphate Inline	Phosphate-Inline
+Phosphate-Solid	400	100	0	Phosphate Solid	Phosphate-Solid
+PingFangHK-Light	300	100	0	PingFang HK Light	PingFangHK-Light
+PingFangHK-Medium	500	100	0	PingFang HK Medium	PingFangHK-Medium
+PingFangHK-Regular	400	100	0	PingFang HK	PingFang HK Regular	PingFangHK-Regular	蘋方-港
+PingFangHK-Semibold	600	100	0	PingFang HK Semibold	PingFangHK-Semibold
+PingFangHK-Thin	200	100	0	PingFang HK Thin	PingFangHK-Thin
+PingFangHK-Ultralight	100	100	0	PingFang HK Ultralight	PingFangHK-Ultralight
+PingFangMO-Light	300	100	0	PingFang MO Light	PingFangMO-Light
+PingFangMO-Medium	500	100	0	PingFang MO Medium	PingFangMO-Medium
+PingFangMO-Regular	400	100	0	PingFang MO	PingFang MO Regular	PingFangMO-Regular
+PingFangMO-Semibold	600	100	0	PingFang MO Semibold	PingFangMO-Semibold
+PingFangMO-Thin	200	100	0	PingFang MO Thin	PingFangMO-Thin
+PingFangMO-Ultralight	100	100	0	PingFang MO Ultralight	PingFangMO-Ultralight
+PingFangSC-Light	300	100	0	PingFang SC Light	PingFangSC-Light
+PingFangSC-Medium	500	100	0	PingFang SC Medium	PingFangSC-Medium
+PingFangSC-Regular	400	100	0	PingFang SC	PingFang SC Regular	PingFangSC-Regular	苹方-简
+PingFangSC-Semibold	600	100	0	PingFang SC Semibold	PingFangSC-Semibold
+PingFangSC-Thin	200	100	0	PingFang SC Thin	PingFangSC-Thin
+PingFangSC-Ultralight	100	100	0	PingFang SC Ultralight	PingFangSC-Ultralight
+PingFangTC-Light	300	100	0	PingFang TC Light	PingFangTC-Light
+PingFangTC-Medium	500	100	0	PingFang TC Medium	PingFangTC-Medium
+PingFangTC-Regular	400	100	0	PingFang TC	PingFang TC Regular	PingFangTC-Regular	蘋方-繁
+PingFangTC-Semibold	600	100	0	PingFang TC Semibold	PingFangTC-Semibold
+PingFangTC-Thin	200	100	0	PingFang TC Thin	PingFangTC-Thin
+PingFangTC-Ultralight	100	100	0	PingFang TC Ultralight	PingFangTC-Ultralight
+PlantagenetCherokee	400	100	0	Plantagenet Cherokee	PlantagenetCherokee
+Raanana	400	100	0	Raanana
+RaananaBold	700	100	0	Raanana Bold	RaananaBold
+Rockwell-Bold	700	100	0	Rockwell Bold	Rockwell-Bold
+Rockwell-BoldItalic	700	100	1	Rockwell Bold Italic	Rockwell-BoldItalic
+Rockwell-Italic	400	100	1	Rockwell Italic	Rockwell-Italic
+Rockwell-Regular	400	100	0	Rockwell	Rockwell-Regular
+STHeitiSC-Light	400	100	0	Heiti SC	Heiti SC Light	STHeitiSC-Light	黑体-简	黑体-简 细体
+STHeitiSC-Medium	700	100	0	Heiti SC Medium	STHeitiSC-Medium	黑体-简 中等
+STHeitiTC-Light	400	100	0	Heiti TC	Heiti TC Light	STHeitiTC-Light	黑體-繁	黑體-繁 細體
+STHeitiTC-Medium	700	100	0	Heiti TC Medium	STHeitiTC-Medium	黑體-繁 中黑
+STIXGeneral-Bold	700	100	0
+STIXGeneral-BoldItalic	700	100	1
+STIXGeneral-Italic	400	100	1
+STIXGeneral-Regular	400	100	0
+STIXIntegralsD-Bold	700	100	0
+STIXIntegralsD-Regular	400	100	0
+STIXIntegralsSm-Bold	700	100	0
+STIXIntegralsSm-Regular	400	100	0
+STIXIntegralsUp-Bold	700	100	0
+STIXIntegralsUp-Regular	400	100	0
+STIXIntegralsUpD-Bold	700	100	0
+STIXIntegralsUpD-Regular	400	100	0
+STIXIntegralsUpSm-Bold	700	100	0
+STIXIntegralsUpSm-Regular	400	100	0
+STIXNonUnicode-Bold	700	100	0
+STIXNonUnicode-BoldItalic	700	100	1
+STIXNonUnicode-Italic	400	100	1
+STIXNonUnicode-Regular	400	100	0
+STIXSizeFiveSym-Regular	400	100	0
+STIXSizeFourSym-Bold	700	100	0
+STIXSizeFourSym-Regular	400	100	0
+STIXSizeOneSym-Bold	700	100	0
+STIXSizeOneSym-Regular	400	100	0
+STIXSizeThreeSym-Bold	700	100	0
+STIXSizeThreeSym-Regular	400	100	0
+STIXSizeTwoSym-Bold	700	100	0
+STIXSizeTwoSym-Regular	400	100	0
+STIXTwoMath-Regular	400	100	0	STIX Two Math	STIX Two Math Regular	STIXTwoMath-Regular
+STIXTwoText	0	0	0	STIX Two Text	STIX Two Text Bold	STIX Two Text Medium	STIX Two Text Regular	STIX Two Text SemiBold	STIXTwoText	STIXTwoText_Bold	STIXTwoText_Medium	STIXTwoText_SemiBold
+STIXTwoText-Italic	0	0	0	STIX Two Text Italic	STIX Two Text Italic Bold Italic	STIX Two Text Italic Italic	STIX Two Text Italic Medium Italic	STIX Two Text Italic SemiBold Italic	STIXTwoText-Italic	STIXTwoText-Italic_Bold-Italic	STIXTwoText-Italic_Medium-Italic	STIXTwoText-Italic_SemiBold-Italic
+STIXVariants-Bold	700	100	0
+STIXVariants-Regular	400	100	0
+STSong	400	100	0	STSong	华文宋体
+STSongti-SC-Black	900	100	0	STSongti-SC-Black	Songti SC Black	宋体-简 黑体
+STSongti-SC-Bold	700	100	0	STSongti-SC-Bold	Songti SC Bold	宋体-简 粗体
+STSongti-SC-Light	300	100	0	STSongti-SC-Light	Songti SC Light	宋体-简 细体
+STSongti-SC-Regular	400	100	0	STSongti-SC-Regular	Songti SC	Songti SC Regular	宋体-简	宋体-简 常规体
+STSongti-TC-Bold	700	100	0	STSongti-TC-Bold	Songti TC Bold	宋體-繁 粗體
+STSongti-TC-Light	300	100	0	STSongti-TC-Light	Songti TC Light	宋體-繁 細體
+STSongti-TC-Regular	400	100	0	STSongti-TC-Regular	Songti TC	Songti TC Regular	宋體-繁	宋體-繁 標準體
+Sana	400	100	0	Sana	Sana Regular	صنعاء	صنعاء عادي
+Sathu	400	100	0	Sathu
+SavoyeLetPlain	300	100	0	Savoye LET	Savoye LET Plain:1.0	SavoyeLetPlain
+Seravek	400	100	0	Seravek
+Seravek-Bold	700	100	0	Seravek Bold	Seravek-Bold
+Seravek-BoldItalic	700	100	1	Seravek Bold Italic	Seravek-BoldItalic
+Seravek-ExtraLight	100	100	0	Seravek ExtraLight	Seravek-ExtraLight
+Seravek-ExtraLightItalic	100	100	1	Seravek ExtraLight Italic	Seravek-ExtraLightItalic
+Seravek-Italic	400	100	1	Seravek Italic	Seravek-Italic
+Seravek-Light	300	100	0	Seravek Light	Seravek-Light
+Seravek-LightItalic	300	100	1	Seravek Light Italic	Seravek-LightItalic
+Seravek-Medium	500	100	0	Seravek Medium	Seravek-Medium
+Seravek-MediumItalic	500	100	1	Seravek Medium Italic	Seravek-MediumItalic
+ShreeDev0714	400	100	0	Shree Devanagari 714	ShreeDev0714
+ShreeDev0714-Bold	700	100	0	Shree Devanagari 714 Bold	ShreeDev0714-Bold
+ShreeDev0714-BoldItalic	700	100	1	Shree Devanagari 714 Bold Italic	ShreeDev0714-BoldItalic
+ShreeDev0714-Italic	400	100	1	Shree Devanagari 714 Italic	ShreeDev0714-Italic
+SignPainter-HouseScript	400	90	0	SignPainter	SignPainter-HouseScript
+SignPainter-HouseScriptSemibold	600	90	0	SignPainter-HouseScript Semibold	SignPainter-HouseScriptSemibold
+Silom	700	100	0	Silom
+SinhalaMN	400	100	0	Sinhala MN	SinhalaMN
+SinhalaMN-Bold	700	100	0	Sinhala MN Bold	SinhalaMN-Bold
+SinhalaSangamMN	400	100	0	Sinhala Sangam MN	SinhalaSangamMN
+SinhalaSangamMN-Bold	700	100	0	Sinhala Sangam MN Bold	SinhalaSangamMN-Bold
+Skia-Regular	0	0	0	Skia	Skia Black	Skia Black Condensed	Skia Black Extended	Skia Bold	Skia Condensed	Skia Extended	Skia Light	Skia Light Condensed	Skia Light Extended	Skia Regular	Skia-Regular	Skia-Regular_Black	Skia-Regular_Black-Condensed	Skia-Regular_Black-Extended	Skia-Regular_Bold	Skia-Regular_Condensed	Skia-Regular_Extended	Skia-Regular_Light	Skia-Regular_Light-Condensed	Skia-Regular_Light-Extended
+SnellRoundhand	400	100	0	Snell Roundhand	SnellRoundhand
+SnellRoundhand-Black	900	100	0	Snell Roundhand Black	SnellRoundhand-Black
+SnellRoundhand-Bold	700	100	0	Snell Roundhand Bold	SnellRoundhand-Bold
+SukhumvitSet-Bold	700	100	0	Sukhumvit Set Bold	SukhumvitSet-Bold
+SukhumvitSet-Light	300	100	0	Sukhumvit Set Light	SukhumvitSet-Light
+SukhumvitSet-Medium	500	100	0	Sukhumvit Set Medium	SukhumvitSet-Medium
+SukhumvitSet-SemiBold	600	100	0	Sukhumvit Set Semi Bold	SukhumvitSet-SemiBold
+SukhumvitSet-Text	400	100	0	Sukhumvit Set	Sukhumvit Set Text	SukhumvitSet-Text
+SukhumvitSet-Thin	200	90	0	Sukhumvit Set Thin	SukhumvitSet-Thin
+Superclarendon-Black	900	100	0	Superclarendon Black	Superclarendon-Black
+Superclarendon-BlackItalic	900	100	1	Superclarendon Black Italic	Superclarendon-BlackItalic
+Superclarendon-Bold	700	100	0	Superclarendon Bold	Superclarendon-Bold
+Superclarendon-BoldItalic	700	100	1	Superclarendon Bold Italic	Superclarendon-BoldItalic
+Superclarendon-Italic	400	100	1	Superclarendon Italic	Superclarendon-Italic
+Superclarendon-Light	300	100	0	Superclarendon Light	Superclarendon-Light
+Superclarendon-LightItalic	300	100	1	Superclarendon Light Italic	Superclarendon-LightItalic
+Superclarendon-Regular	400	100	0	Superclarendon	Superclarendon Regular	Superclarendon-Regular
+Symbol	400	100	0	Symbol
+Tahoma	400	100	0	Tahoma
+Tahoma-Bold	700	100	0	Tahoma Bold	Tahoma-Bold
+TamilMN	400	100	0	Tamil MN	TamilMN
+TamilMN-Bold	700	100	0	Tamil MN Bold	TamilMN-Bold
+TamilSangamMN	400	100	0	Tamil Sangam MN	TamilSangamMN
+TamilSangamMN-Bold	700	100	0	Tamil Sangam MN Bold	TamilSangamMN-Bold
+TeluguMN	400	100	0	Telugu MN	TeluguMN
+TeluguMN-Bold	700	100	0	Telugu MN Bold	TeluguMN-Bold
+TeluguSangamMN	400	100	0	Telugu Sangam MN	TeluguSangamMN
+TeluguSangamMN-Bold	700	100	0	Telugu Sangam MN Bold	TeluguSangamMN-Bold
+Thonburi	400	100	0	Thonburi
+Thonburi-Bold	700	100	0	Thonburi Bold	Thonburi-Bold
+Thonburi-Light	300	100	0	Thonburi Light	Thonburi-Light
+Times-Bold	700	100	0	Times Bold	Times-Bold
+Times-BoldItalic	700	100	1	Times Bold Italic	Times-BoldItalic
+Times-Italic	400	100	1	Times Italic	Times-Italic
+Times-Roman	400	100	0	Times	Times Roman	Times-Roman
+TimesNewRomanPS-BoldItalicMT	700	100	1	Times New Roman Bold Italic	TimesNewRomanPS-BoldItalicMT
+TimesNewRomanPS-BoldMT	700	100	0	Times New Roman Bold	TimesNewRomanPS-BoldMT
+TimesNewRomanPS-ItalicMT	400	100	1	Times New Roman Italic	TimesNewRomanPS-ItalicMT
+TimesNewRomanPSMT	400	100	0	Times New Roman	TimesNewRomanPSMT
+Trattatello	400	100	0	Trattatello
+Trebuchet-BoldItalic	700	100	1	Trebuchet MS Bold Italic	Trebuchet-BoldItalic
+TrebuchetMS	400	100	0	Trebuchet MS	TrebuchetMS
+TrebuchetMS-Bold	700	100	0	Trebuchet MS Bold	TrebuchetMS-Bold
+TrebuchetMS-Italic	400	100	1	Trebuchet MS Italic	TrebuchetMS-Italic
+Verdana	400	100	0	Verdana
+Verdana-Bold	700	100	0	Verdana Bold	Verdana-Bold
+Verdana-BoldItalic	700	100	1	Verdana Bold Italic	Verdana-BoldItalic
+Verdana-Italic	400	100	1	Verdana Italic	Verdana-Italic
+Waseem	400	100	0	Waseem	Waseem Regular	وسيم	وسيم عادي
+WaseemLight	300	100	0	Waseem Light	WaseemLight	وسيم فاتح
+Webdings	400	100	0	Webdings
+Wingdings-Regular	400	100	0	Wingdings	Wingdings-Regular
+Wingdings2	400	100	0	Wingdings 2	Wingdings2
+Wingdings3	400	100	0	Wingdings 3	Wingdings3
+ZapfDingbatsITC	400	100	0	Zapf Dingbats	ZapfDingbatsITC
+Zapfino	400	100	0	Zapfino
