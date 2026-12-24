@@ -7,10 +7,8 @@ iterates `documentOrShadowRoot.adoptedStyleSheets` for every frame. Under
 Camoufox that world is a Cu.Sandbox with Xray vision, and through an Xray
 wrapper the ObservableArray behind adoptedStyleSheets presents as a plain,
 non-iterable object -- so the iteration throws, Playwright swallows the
-error, and the snapshot is dropped. FrameTree.js gives the sandbox-side
-Document and ShadowRoot prototypes an accessor for the property that
-returns the Xray-waived (live, iterable) array, without changing the
-page's own prototypes or the rest of the isolated world's Xray view.
+error, and the snapshot is dropped. Firefox 159 reads an ObservableArray
+through its Xray, which fixed it; this guards that it stays fixed.
 
 Run against a specific build:
     CAMOUFOX_EXECUTABLE_PATH=/path/to/camoufox-bin python browser/tests/playwright/patches/tracing-frame-snapshots.py
@@ -26,7 +24,10 @@ What PASS means:
       after set_content, not only for the initial blank page;
     * a snapshot carries the stylesheet adopted into the document and the
       one adopted into an open shadow root, so both adoptedStyleSheets
-      accessors iterated instead of throwing midway through the frame.
+      accessors iterated instead of throwing midway through the frame;
+    * the page counts no call to the getters and the array iterator it
+      redefined, so it cannot tell that a trace reads its sheets, while its
+      own read does count.
 """
 
 import asyncio
@@ -45,6 +46,12 @@ PAGE = """
 <button id="probe">probe</button>
 <div id="host"></div>
 <script>
+  let calls = 0;
+  const count = (object, name) => {
+    const {get, set, value, ...rest} = Object.getOwnPropertyDescriptor(object, name);
+    const counted = f => function() { calls++; return f.apply(this, arguments); };
+    Object.defineProperty(object, name, value ? {...rest, value: counted(value)} : {...rest, get: counted(get), set});
+  };
   const sheet = new CSSStyleSheet();
   sheet.replaceSync('h1 { margin-top: 7px; }');
   document.adoptedStyleSheets.push(sheet);
@@ -55,8 +62,16 @@ PAGE = """
   shadowSheet.replaceSync('span { margin-left: 9px; }');
   shadow.adoptedStyleSheets.push(shadowSheet);
 
+  count(Document.prototype, 'adoptedStyleSheets');
+  count(ShadowRoot.prototype, 'adoptedStyleSheets');
+  count(CSSStyleSheet.prototype, 'cssRules');
+  count(Array.prototype, Symbol.iterator);
+
   document.querySelector('#probe').addEventListener('click', () => {
     document.querySelector('#target').textContent = 'clicked';
+    document.documentElement.dataset.traced = calls;
+    document.adoptedStyleSheets;
+    document.documentElement.dataset.own = calls;
   });
 </script>
 """
@@ -77,6 +92,8 @@ async def _run() -> bool:
         page = await context.new_page()
         await page.set_content(PAGE)
         await page.click("#probe")
+        traced, own = await page.evaluate(
+            "[document.documentElement.dataset.traced, document.documentElement.dataset.own]")
 
         with tempfile.TemporaryDirectory() as tmp:
             trace_path = Path(tmp) / "trace.zip"
@@ -110,6 +127,9 @@ async def _run() -> bool:
         "snapshot carries the adopted shadow sheet",
         any("margin-left: 9px" in line for line in snapshots),
     )
+
+    _check(results, "the page sees no read of its sheets", traced == "0", f"{traced} calls")
+    _check(results, "the page's counter counts its own read", own == "1", f"{own} calls")
 
     return all(results.values())
 
