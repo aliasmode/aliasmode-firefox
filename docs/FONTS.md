@@ -39,6 +39,24 @@ identity draws on Linux and Windows hosts too (invariant 1 below):
   (`gfxFontUtils.cpp`, `FindPreferredSubtable`); elsewhere those faces mapped no
   character and measured as the fallback.
 
+Revision 3 changes the Windows and the Linux pack (the macOS zip is
+byte-identical to revision 2):
+
+- The Windows pack holds every TrueType file of a current Windows 11, copied by
+  the build workflow's `windows-fonts` job on a `windows-11-arm` runner; the
+  manifest records that Windows release (`windowsSource`). Font files are the
+  same for every processor. The r4 set mixed files of Windows Server 2022 with
+  others, so a page measured some fonts in a version that no Windows 11 has, and
+  Cascadia Code, Sans Serif Collection and SimSun-ExtG were missing. Locally:
+  `make font-packs windows_fonts=<folder> windows_fonts_source=<Windows version>`
+  beside the macOS arguments.
+- Both hold Firefox's `TwemojiMozilla.ttf`. Firefox does not ship it on macOS, so
+  a page of a Windows or Linux identity on a Mac missed that family.
+
+An identity of another OS also gets that OS's names for fonts, numbers of a font
+and fallback order from the engine (`zzz-identity-*.patch`), so the pack is read
+the way Windows or macOS reads it.
+
 ## Getting the bundle
 
 The bundle is **a release asset, not repo content** — 1513 faces, 2.16 GB
