@@ -10,13 +10,72 @@ the name of a family for macOS, and the default font (Arial, Helvetica). The
 faces of a family are those of the claimed OS too: one for every style of a
 variable font, which keeps its optical size, the weights that the names of the
 files say, and the line height of families with a high underline. Impact is a
-bold font for Core Text, so macOS does not make it bolder. Identities of the
-host's own OS, and the browser's own windows, are as before.
+bold font for Core Text, so macOS does not make it bolder. On a Mac, Firefox
+registers Apple's fonts for more languages at start; for such an identity it
+does not, because Core Text then opened Apple's Arial Bold, and 32 others, in
+place of the font pack's. Identities of the host's own OS, and the browser's own
+windows, are as before.
 
 diff --git a/gfx/thebes/CoreTextFontList.cpp b/gfx/thebes/CoreTextFontList.cpp
 --- a/gfx/thebes/CoreTextFontList.cpp
 +++ b/gfx/thebes/CoreTextFontList.cpp
-@@ -1587,6 +1587,24 @@ already_AddRefed<gfxFontEntry> CoreTextFontList::LookupLocalFont(
+@@ -1198,19 +1198,23 @@ void CoreTextFontList::ActivateFontsFromDir(
+     }
+     CFArrayAppendValue(urls, url);
+ 
+-    if (!aLoadedFamilies || !descriptors || !CFArrayGetCount(descriptors)) {
++    if (!aLoadedFamilies || !descriptors) {
+       continue;
+     }
+-    CTFontDescriptorRef desc =
+-        (CTFontDescriptorRef)CFArrayGetValueAtIndex(descriptors, 0);
+-    AutoCFTypeRef<CFStringRef> name((CFStringRef)CTFontDescriptorCopyAttribute(
+-        desc, kCTFontFamilyNameAttribute));
+-    nsAutoCString key;
+-    key.SetLength((CFStringGetLength(name) + 1) * 3);
+-    if (CFStringGetCString(name, key.BeginWriting(), key.Length(),
+-                           kCFStringEncodingUTF8)) {
+-      key.SetLength(strlen(key.get()));
+-      aLoadedFamilies->Insert(key);
++    // AliasMode: a collection can have fonts of several families.
++    for (CFIndex i = 0; i < CFArrayGetCount(descriptors); i++) {
++      CTFontDescriptorRef desc =
++          (CTFontDescriptorRef)CFArrayGetValueAtIndex(descriptors, i);
++      AutoCFTypeRef<CFStringRef> name(
++          (CFStringRef)CTFontDescriptorCopyAttribute(
++              desc, kCTFontFamilyNameAttribute));
++      nsAutoCString key;
++      key.SetLength((CFStringGetLength(name) + 1) * 3);
++      if (CFStringGetCString(name, key.BeginWriting(), key.Length(),
++                             kCFStringEncodingUTF8)) {
++        key.SetLength(strlen(key.get()));
++        aLoadedFamilies->Insert(key);
++      }
+     }
+   } while (result != kCFURLEnumeratorEnd);
+ 
+@@ -1355,8 +1359,19 @@ void CoreTextFontList::InitSharedFontListForPlatform() {
+       NS_ConvertUTF16toUTF8 name(name16);
+       nsAutoCString key;
+       GenerateFontListKey(name, key);
++      // AliasMode: the font pack of an identity of Windows or Linux. Windows
++      // gives the families of font.blacklist.underline_offset, whose underline
++      // is too high, higher lines of text.
++      const auto claimedOS = MaskConfig::GetSpoofedOS();
++      const bool isWindows = claimedOS == MaskConfig::SpoofedOS::Windows;
++      const bool isFontPack =
++          (isWindows || claimedOS == MaskConfig::SpoofedOS::Linux) &&
++          mBundledFamilies.Contains(name);
+       families.AppendElement(fontlist::Family::InitData(
+-          key, name, fontlist::Family::kNoIndex, GetVisibilityForFamily(name)));
++          key, name, fontlist::Family::kNoIndex, GetVisibilityForFamily(name),
++          isFontPack,
++          isFontPack && isWindows &&
++              mBadUnderlineFamilyNames.ContainsSorted(key)));
+     }
+ #if USE_DEPRECATED_FONT_FAMILY_NAMES
+     for (const nsACString& name : kDeprecatedFontFamilies) {
+@@ -1587,6 +1602,24 @@ already_AddRefed<gfxFontEntry> CoreTextFontList::LookupLocalFont(
        MakeRefPtr<CTFontEntry>(aFontName, fontRef, aWeightForEntry,
                                aWidthForEntry, aStyleForEntry, false, true);
    fe->mFamilyName = familyName;
@@ -41,7 +100,7 @@ diff --git a/gfx/thebes/CoreTextFontList.cpp b/gfx/thebes/CoreTextFontList.cpp
    return fe.forget();
  }
  
-@@ -1639,7 +1657,9 @@ bool CoreTextFontList::FindAndAddFamiliesLocked(
+@@ -1639,7 +1672,9 @@ bool CoreTextFontList::FindAndAddFamiliesLocked(
      StyleGenericFontFamily aGeneric, const nsACString& aFamily,
      nsTArray<FamilyAndGeneric>* aOutput, FindFamiliesFlags aFlags,
      gfxFontStyle* aStyle, nsAtom* aLanguage, gfxFloat aDevToCssSize) {
@@ -52,6 +111,149 @@ diff --git a/gfx/thebes/CoreTextFontList.cpp b/gfx/thebes/CoreTextFontList.cpp
      // Search for special system font name, -apple-system. This is not done via
      // the shared fontlist because the hidden system font may not be included
      // there; we create a separate gfxFontFamily to manage this family.
+@@ -1891,6 +1926,131 @@ void CoreTextFontList::AddFaceInitData(
+   }
+ }
+ 
++// AliasMode: the faces of a family of the font pack as the claimed OS lists
++// them. Core Text also returns the computer's own fonts of that name, it has a
++// font for every instance of a variable font, with the optical size of that
++// instance, and its weights and widths are on a scale of its own. DirectWrite
++// and fontconfig take the numbers in the file.
++static void AddFontPackFaces(CFArrayRef aFonts, bool aLoadCmaps,
++                             nsTArray<fontlist::Face::InitData>& aFaces) {
++  constexpr float kWidths[] = {50.0f,  62.5f,  75.0f,  87.5f, 100.0f,
++                               112.5f, 125.0f, 150.0f, 200.0f};
++  const bool isWindows =
++      MaskConfig::GetSpoofedOS() == MaskConfig::SpoofedOS::Windows;
++  nsTHashSet<nsCString> seen;
++  for (CFIndex i = 0; i < CFArrayGetCount(aFonts); i++) {
++    auto desc = (CTFontDescriptorRef)CFArrayGetValueAtIndex(aFonts, i);
++    AutoCFTypeRef<CFURLRef> url(
++        (CFURLRef)CTFontDescriptorCopyAttribute(desc, kCTFontURLAttribute));
++    if (!url ||
++        CTFontManagerGetScopeForURL(url) != kCTFontManagerScopeProcess) {
++      continue;
++    }
++    AutoCFTypeRef<CTFontRef> font(
++        CTFontCreateWithFontDescriptor(desc, 0.0, nullptr));
++    const auto getTable = [&](CTFontTableTag aTag) {
++      return CTFontCopyTable(font, aTag, kCTFontTableOptionNoOptions);
++    };
++
++    double weight = 400.0;
++    double width = 100.0;
++    AutoCFTypeRef<CFDataRef> os2Data(getTable(kCTFontTableOS2));
++    if (os2Data &&
++        size_t(CFDataGetLength(os2Data)) >= offsetof(OS2Table, fsType)) {
++      auto* os2 = reinterpret_cast<const OS2Table*>(CFDataGetBytePtr(os2Data));
++      weight = std::clamp(int(uint16_t(os2->usWeightClass)), 1, 1000);
++      width =
++          kWidths[std::clamp(int(uint16_t(os2->usWidthClass)), 1, 9) - 1];
++    }
++
++    AutoCFTypeRef<CFStringRef> name(
++        (CFStringRef)CTFontDescriptorCopyAttribute(desc, kCTFontNameAttribute));
++    AutoCFTypeRef<CFStringRef> style((CFStringRef)CTFontDescriptorCopyAttribute(
++        desc, kCTFontStyleNameAttribute));
++    nsAutoString name16;
++    GetStringForCFString(name, name16);
++    nsAutoCString psname;
++    CopyUTF16toUTF8(name16, psname);
++
++    AutoCFTypeRef<CFDataRef> fvar(getTable(kCTFontTableFvar));
++    if (fvar) {
++      // Only the axes that are not at their default.
++      AutoCFTypeRef<CFDictionaryRef> variation(CTFontCopyVariation(font));
++      const auto getAxis = [&](int32_t aTag, double* aValue) {
++        AutoCFTypeRef<CFNumberRef> key(
++            CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &aTag));
++        const void* value;
++        if (variation &&
++            CFDictionaryGetValueIfPresent(variation, key, &value)) {
++          CFNumberGetValue((CFNumberRef)value, kCFNumberDoubleType, aValue);
++        }
++      };
++      getAxis(HB_TAG('w', 'g', 'h', 't'), &weight);
++      getAxis(HB_TAG('w', 'd', 't', 'h'), &width);
++
++      // The font itself, so that the size of the text counts.
++      AutoCFTypeRef<CFDataRef> names(getTable(kCTFontTableName));
++      nsAutoCString ownName;
++      if (names &&
++          NS_SUCCEEDED(gfxFontUtils::ReadCanonicalName(
++              reinterpret_cast<const char*>(CFDataGetBytePtr(names)),
++              CFDataGetLength(names), gfxFontUtils::NAME_ID_POSTSCRIPT,
++              ownName))) {
++        psname.Assign(ownName);
++      }
++    } else if (isWindows && weight == 400.0 && style &&
++               CFStringHasPrefix(style, CFSTR("Light"))) {
++      weight = 300.0;  // Candara Light
++    }
++    if (!isWindows) {
++      // fontconfig's weights in gfxFcPlatformFontList are full hundreds.
++      weight = 100.0 * std::clamp((int(weight) + 49) / 100, 1, 9);
++    }
++
++    const CTFontSymbolicTraits traits = CTFontGetSymbolicTraits(font);
++    const bool isItalic = traits & kCTFontItalicTrait;
++    if (fvar) {
++      // Those that differ in other axes alone are one style.
++      nsAutoCString key(psname);
++      for (const double value : {weight, width, double(isItalic)}) {
++        key.Append(' ');
++        key.AppendFloat(value);
++      }
++      if (!seen.EnsureInserted(key)) {
++        continue;
++      }
++    }
++
++    RefPtr<gfxCharacterMap> charmap;
++    if (aLoadCmaps) {
++      if (AutoCFTypeRef<CFDataRef> cmap(getTable(kCTFontTableCmap)); cmap) {
++        uint32_t offset;
++        charmap = new gfxCharacterMap(256);
++        gfxFontUtils::ReadCMAP(CFDataGetBytePtr(cmap), CFDataGetLength(cmap),
++                               *charmap, offset);
++      }
++    }
++
++    auto data = fontlist::Face::InitData{
++        std::move(psname),
++        0,
++        bool(traits & kCTFontMonoSpaceTrait),
++        WeightRange(FontWeight::FromFloat(float(weight))),
++        WidthRange(FontWidth::FromFloat(float(width))),
++        SlantStyleRange(isItalic ? FontSlantStyle::ITALIC
++                                 : FontSlantStyle::NORMAL),
++        charmap,
++    };
++    // As AddFaceInitData does.
++    if (style &&
++        CFStringCompare(style, CFSTR("Regular"), 0) == kCFCompareEqualTo) {
++      aFaces.InsertElementAt(0, std::move(data));
++    } else {
++      aFaces.AppendElement(std::move(data));
++    }
++  }
++}
++
+ void CoreTextFontList::GetFacesInitDataForFamily(
+     const fontlist::Family* aFamily, nsTArray<fontlist::Face::InitData>& aFaces,
+     bool aLoadCmaps) const {
+@@ -1920,6 +2080,10 @@ void CoreTextFontList::GetFacesInitDataForFamily(
+       CTFontDescriptorCreateMatchingFontDescriptors(descriptor, nullptr));
+ 
+   if (faces) {
++    if (aFamily->IsBundled()) {
++      AddFontPackFaces(faces, aLoadCmaps, aFaces);
++      return;
++    }
+     Context context{aFaces, aLoadCmaps};
+     CFArrayApplyFunction(faces, CFRangeMake(0, CFArrayGetCount(faces)),
+                          addFaceFunc, &context);
 diff --git a/gfx/thebes/SharedFontList.cpp b/gfx/thebes/SharedFontList.cpp
 --- a/gfx/thebes/SharedFontList.cpp
 +++ b/gfx/thebes/SharedFontList.cpp
@@ -168,22 +370,21 @@ diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFont
      // get canonical name
      uint32_t cIndex = FindCanonicalNameIndex(aPattern, FC_FAMILYLANG);
      FcChar8* canonical = nullptr;
-@@ -1991,6 +2021,14 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
+@@ -1991,6 +2021,13 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
      keyName = ToCharPtr(canonical);
      ToLowerCase(keyName);
  
-+    // AliasMode: Windows and macOS have a list of families whose underline is
-+    // too high (font.blacklist.underline_offset); it makes the lines of text
-+    // higher.
++    // AliasMode: on Windows the families of font.blacklist.underline_offset,
++    // whose underline is too high, get higher lines of text.
 +    const auto badUnderline = [&]() MOZ_NO_THREAD_SAFETY_ANALYSIS {
-+      return aAppFont && isForeign &&
++      return aAppFont && claimedOS == MaskConfig::SpoofedOS::Windows &&
 +             mBadUnderlineFamilyNames.ContainsSorted(keyName);
 +    };
 +
      aLastFamilyName = canonical;
      aFamilyName = ToCharPtr(canonical);
  
-@@ -2007,7 +2045,7 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
+@@ -2007,7 +2044,7 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
                    families.AppendElement(fontlist::Family::InitData(
                        keyName, aFamilyName, fontlist::Family::kNoIndex,
                        visibility,
@@ -192,7 +393,7 @@ diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFont
                    return MakeUnique<FacesData>();
                  })
              .get();
-@@ -2028,7 +2066,11 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
+@@ -2028,7 +2065,11 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
      WidthRange width(FontWidth::NORMAL);
      SlantStyleRange style(FontSlantStyle::NORMAL);
      uint16_t size;
@@ -205,7 +406,7 @@ diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFont
  
      auto initData = fontlist::Face::InitData{descriptor, 0,     size, false,
                                               weight,     width, style};
-@@ -2051,7 +2093,7 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
+@@ -2051,7 +2092,7 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
                  families.AppendElement(fontlist::Family::InitData(
                      keyName, otherFamilyName, fontlist::Family::kNoIndex,
                      visibility,
@@ -214,7 +415,7 @@ diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFont
  
                  return MakeUnique<FacesData>();
                })
-@@ -2067,7 +2109,7 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
+@@ -2067,7 +2108,7 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
      const bool singleName = n == 1;
      faceList->Add(std::move(initData), singleName);
  
@@ -223,7 +424,7 @@ diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFont
        // map the psname, fullname ==> font family for local font lookups
        nsAutoCString psname, fullname;
        GetFaceNames(aPattern, aFamilyName, psname, fullname);
-@@ -2096,9 +2138,9 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
+@@ -2096,9 +2137,9 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
    };
  
    // Returns the number of families with FontVisibility::Base that were found.
@@ -236,7 +437,7 @@ diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFont
      size_t count = 0;
      if (NS_WARN_IF(!aFontSet)) {
        return count;
-@@ -2106,6 +2148,54 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
+@@ -2106,6 +2147,54 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
      FcChar8* lastFamilyName = (FcChar8*)"";
      RefPtr<gfxFontconfigFontFamily> fontFamily;
      nsAutoCString familyName;
@@ -291,7 +492,7 @@ diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFont
      for (int f = 0; f < aFontSet->nfont; f++) {
        FcPattern* pattern = aFontSet->fonts[f];
  
-@@ -2115,6 +2205,17 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
+@@ -2115,6 +2204,17 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
        if (FcPatternGetString(pattern, FC_FILE, 0, &path) != FcResultMatch) {
          continue;
        }
@@ -309,7 +510,7 @@ diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFont
        if (access(reinterpret_cast<const char*>(path), F_OK | R_OK) != 0) {
          continue;
        }
-@@ -2156,8 +2257,46 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
+@@ -2156,8 +2256,46 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
        if (IsTrueTypeOrOpenTypeFont(clone)) {
          FcPatternDel(clone, FC_CHARSET);
        }
@@ -358,7 +559,7 @@ diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFont
        }
        MOZ_POP_THREAD_SAFETY
  
-@@ -2473,11 +2612,17 @@ bool gfxFcPlatformFontList::FindAndAddFamiliesLocked(
+@@ -2473,11 +2611,17 @@ bool gfxFcPlatformFontList::FindAndAddFamiliesLocked(
    nsAutoCString familyName(aFamily);
    ToLowerCase(familyName);
  
@@ -378,7 +579,7 @@ diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFont
        familyName.AssignLiteral("sans-serif");
        isDeprecatedGeneric = true;
      } else if (familyName.EqualsLiteral("mono")) {
-@@ -2498,6 +2643,12 @@ bool gfxFcPlatformFontList::FindAndAddFamiliesLocked(
+@@ -2498,6 +2642,12 @@ bool gfxFcPlatformFontList::FindAndAddFamiliesLocked(
      }
    }
  
@@ -610,3 +811,29 @@ diff --git a/gfx/thebes/gfxPlatformFontList.h b/gfx/thebes/gfxPlatformFontList.h
  #ifdef MOZ_WIDGET_GTK
    // AliasMode: the desktop font a Linux identity shows on a Linux host, for a
    // CSS2 system-font keyword or a form control: the host's own when the
+diff --git a/gfx/thebes/gfxPlatformMac.cpp b/gfx/thebes/gfxPlatformMac.cpp
+--- a/gfx/thebes/gfxPlatformMac.cpp
++++ b/gfx/thebes/gfxPlatformMac.cpp
+@@ -6,6 +6,7 @@
+ 
+ #include "AppleUtils.h"
+ #include "CFTypeRefPtr.h"
++#include "MaskConfig.hpp"
+ #include "gfxConfig.h"
+ #include "gfxCoreTextShaper.h"
+ #include "gfxMacFont.h"
+@@ -89,7 +90,13 @@ PRThread* gfxPlatformMac::sFontRegistrationThread = nullptr;
+ /* static */
+ gfxPlatformMac::SupplementalFontThread
+ gfxPlatformMac::RegisterSupplementalFonts() {
+-  if (XRE_GetProcessType() == GeckoProcessType_Default) {
++  // AliasMode: a page of an identity of Windows or Linux finds none of these
++  // fonts, and Core Text would open them in place of those in its font pack
++  // that have the same name: it takes the one it got first.
++  const auto claimedOS = MaskConfig::GetSpoofedOS();
++  if (XRE_GetProcessType() == GeckoProcessType_Default &&
++      claimedOS != MaskConfig::SpoofedOS::Windows &&
++      claimedOS != MaskConfig::SpoofedOS::Linux) {
+     // We activate the fonts on a separate thread, to minimize the startup-
+     // time cost.
+     sFontRegistrationThread = PR_CreateThread(
