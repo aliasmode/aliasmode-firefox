@@ -54,15 +54,13 @@ CONFIG = {
     "window.screenY": CLAIMED[1],
     "screen.width": 1920,
     "screen.height": 1080,
-    "screen.availLeft": 0,
-    "screen.availTop": 0,
-    "screen.availWidth": 1920,
-    "screen.availHeight": 1080,
     "window.innerWidth": 1366,
     "window.innerHeight": 643,
     "window.outerWidth": 1366,
     "window.outerHeight": 728,
 }
+# The available area of each OS, as baseline protection tells a page.
+AVAILABLE = {"windows": (0, 1032), "macos": (25, 1004), "linux": (0, 1080)}
 FRAME_SIZE = f"""() => new Promise(resolve => {{
   const frame = document.createElement('iframe');
   frame.style = 'border:0;width:{FRAME[0]}px;height:{FRAME[1]}px';
@@ -74,7 +72,10 @@ FRAME_SIZE = f"""() => new Promise(resolve => {{
 async def probe(binary, os_name):
     from camoufox.async_api import AsyncCamoufox
 
-    async with AsyncCamoufox(headless=True, os=os_name, executable_path=str(binary), config=CONFIG,
+    top, height = AVAILABLE[os_name]
+    config = {**CONFIG, "screen.availLeft": 0, "screen.availTop": top,
+              "screen.availWidth": 1920, "screen.availHeight": height}
+    async with AsyncCamoufox(headless=True, os=os_name, executable_path=str(binary), config=config,
                              i_know_what_im_doing=True) as browser:
         page = await browser.new_page()
         await page.goto("about:blank")

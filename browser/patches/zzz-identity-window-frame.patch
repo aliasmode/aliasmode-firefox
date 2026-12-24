@@ -18,7 +18,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
  #include "nsArrayUtils.h"
  #include "nsBaseCommandController.h"
  #include "nsContentSecurityManager.h"
-@@ -3614,8 +3615,59 @@ CSSIntSize nsGlobalWindowOuter::GetOuterSize(CallerType aCallerType,
+@@ -3614,8 +3615,65 @@ CSSIntSize nsGlobalWindowOuter::GetOuterSize(CallerType aCallerType,
      return {};
    }
  
@@ -45,9 +45,15 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
 +    return {};
 +  }
 +  nsCOMPtr<nsIBaseWindow> treeOwnerAsWin = GetTreeOwnerWindow();
-+  nsCOMPtr<nsIWidget> mainWidget = GetMainWidget();
++  nsCOMPtr<nsIWidget> widget;
++  if (BrowserChild* child = BrowserChild::GetFrom(GetDocShell())) {
++    // GetMainWidget() answers in the parent process only.
++    widget = child->WebWidget();
++  } else {
++    widget = GetMainWidget();
++  }
 +  RefPtr<mozilla::widget::Screen> realScreen =
-+      mainWidget ? mainWidget->GetWidgetScreen() : nullptr;
++      widget ? widget->GetWidgetScreen() : nullptr;
 +  if (!treeOwnerAsWin || !realScreen) {
 +    return {};
 +  }
@@ -57,7 +63,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
 +  LayoutDeviceIntRect avail = realScreen->GetAvailRect();
 +  // A full-screen window has no frame. A cross-origin frame is not told that
 +  // the window's state changed, so the rectangle counts too.
-+  if (mainWidget->SizeMode() == nsSizeMode_Fullscreen ||
++  if (widget->SizeMode() == nsSizeMode_Fullscreen ||
 +      (window.IsEqualEdges(full) && (sign < 0 || !avail.IsEqualEdges(full)))) {
 +    return {};
 +  }
@@ -80,7 +86,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
  }
  
  int32_t nsGlobalWindowOuter::GetOuterWidthOuter(CallerType aCallerType,
-@@ -3662,6 +3714,10 @@ CSSIntPoint nsGlobalWindowOuter::GetScreenXY(CallerType aCallerType,
+@@ -3662,6 +3720,10 @@ CSSIntPoint nsGlobalWindowOuter::GetScreenXY(CallerType aCallerType,
  
    LayoutDeviceIntPoint windowPos;
    aError = treeOwnerAsWin->GetPosition(&windowPos.x.value, &windowPos.y.value);
@@ -91,7 +97,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
  
    CSSToLayoutDeviceScale scale = CSSToDevScaleForBaseWindow(treeOwnerAsWin);
    return RoundedToInt(windowPos / scale);
-@@ -3774,26 +3830,37 @@ int32_t nsGlobalWindowOuter::GetScreenYOuter(CallerType aCallerType,
+@@ -3774,26 +3836,37 @@ int32_t nsGlobalWindowOuter::GetScreenYOuter(CallerType aCallerType,
  // page reads every vertical position (screenY, mozInnerScreenY, a pointer
  // event's screenY) that much lower, and moveTo/moveBy take positions on that
  // screen. Elsewhere, and on a Mac, positions are the real ones, as in stock.
@@ -136,7 +142,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
  }
  
  // NOTE: Arguments to this function should have values scaled to
-@@ -3862,8 +3929,9 @@ void nsGlobalWindowOuter::CheckSecurityLeftAndTop(int32_t* aLeft, int32_t* aTop,
+@@ -3862,8 +3935,9 @@ void nsGlobalWindowOuter::CheckSecurityLeftAndTop(int32_t* aLeft, int32_t* aTop,
  
      if (treeOwnerAsWin && screen) {
        CSSToLayoutDeviceScale scale = CSSToDevScaleForBaseWindow(treeOwnerAsWin);
@@ -148,7 +154,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
  
        // Get the screen dimensions
        // XXX This should use nsIScreenManager once it's fully fleshed out.
-@@ -5423,6 +5491,10 @@ void nsGlobalWindowOuter::MoveToOuter(int32_t aXPos, int32_t aYPos,
+@@ -5423,6 +5497,10 @@ void nsGlobalWindowOuter::MoveToOuter(int32_t aXPos, int32_t aYPos,
  
    auto devPos =
        RoundedToInt(cssPos * CSSToDevScaleForBaseWindow(treeOwnerAsWin));
@@ -159,7 +165,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
    aError = treeOwnerAsWin->SetPosition(devPos.x, devPos.y);
    CheckForDPIChange();
  }
-@@ -5451,7 +5523,13 @@ void nsGlobalWindowOuter::MoveByOuter(int32_t aXDif, int32_t aYDif,
+@@ -5451,7 +5529,13 @@ void nsGlobalWindowOuter::MoveByOuter(int32_t aXDif, int32_t aYDif,
    }
  
    auto cssScale = CSSToDevScaleForBaseWindow(treeOwnerAsWin);
@@ -174,7 +180,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
  
    cssPos.x += aXDif;
    cssPos.y += aYDif;
-@@ -5463,7 +5541,8 @@ void nsGlobalWindowOuter::MoveByOuter(int32_t aXDif, int32_t aYDif,
+@@ -5463,7 +5547,8 @@ void nsGlobalWindowOuter::MoveByOuter(int32_t aXDif, int32_t aYDif,
  
    CheckSecurityLeftAndTop(&cssPos.x.value, &cssPos.y.value, aCallerType);
  
@@ -184,7 +190,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
    aError = treeOwnerAsWin->SetPosition(newDevPos.x, newDevPos.y);
  
    CheckForDPIChange();
-@@ -5513,6 +5592,10 @@ void nsGlobalWindowOuter::ResizeToOuter(int32_t aWidth, int32_t aHeight,
+@@ -5513,6 +5598,10 @@ void nsGlobalWindowOuter::ResizeToOuter(int32_t aWidth, int32_t aHeight,
  
    LayoutDeviceIntSize devSize =
        RoundedToInt(cssSize * CSSToDevScaleForBaseWindow(treeOwnerAsWin));
