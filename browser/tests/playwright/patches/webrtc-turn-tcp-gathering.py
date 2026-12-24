@@ -67,7 +67,6 @@ PAGE = b"<!doctype html><title>proxied</title><body>"
 APP_PREFS = {
     "media.peerconnection.ice.proxy_only": True,
     "media.peerconnection.ice.default_address_only": True,
-    "media.peerconnection.ice.no_host": True,
 }
 # The relay candidate and end-of-candidates came 11 s apart; now together.
 END_AFTER_RELAY_MS = 5000

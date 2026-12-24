@@ -63,7 +63,6 @@ PAGE = b"<!doctype html><title>proxied</title><body>"
 APP_PREFS = {
     "media.peerconnection.ice.proxy_only": True,
     "media.peerconnection.ice.default_address_only": True,
-    "media.peerconnection.ice.no_host": True,
 }
 
 # The main world: an isolated world cannot read the RTCStatsReport getStats()
