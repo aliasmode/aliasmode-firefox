@@ -9,7 +9,8 @@ title bar of the system: 31 px on Windows, 28 px on macOS, and on Linux what the
 window manager draws, which other windows had there too; for such an identity it is
 the one of the claimed OS. window.open() takes the position as the page reads it
 back, and a pop-up asked for beyond the edge of the screen stops at the edge of
-the claimed one: a page could read the size of the real screen there. Builds on
+the claimed one: a page could read the size of the real screen there. A pop-up
+without a size is as large as its opener, as the page reads both. Builds on
 zz-window-menu-bar.patch.
 
 diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
@@ -324,7 +325,25 @@ diff --git a/dom/base/nsScreen.h b/dom/base/nsScreen.h
 diff --git a/toolkit/components/windowwatcher/nsWindowWatcher.cpp b/toolkit/components/windowwatcher/nsWindowWatcher.cpp
 --- a/toolkit/components/windowwatcher/nsWindowWatcher.cpp
 +++ b/toolkit/components/windowwatcher/nsWindowWatcher.cpp
-@@ -2319,13 +2319,23 @@ static void SizeOpenedWindow(nsIDocShellTreeOwner* aTreeOwner,
+@@ -314,6 +314,8 @@ struct SizeSpec {
+   Maybe<CSSIntCoord> mInnerHeight;  // Content area height
+ 
+   bool mLockAspectRatio = false;
++  // AliasMode: see SizeOpenedWindow.
++  bool mIsPopup = false;
+ 
+   bool PositionSpecified() const { return mLeft.isSome() || mTop.isSome(); }
+ 
+@@ -523,6 +525,8 @@ nsWindowWatcher::OpenWindowWithRemoteTab(nsIRemoteTab* aRemoteTab,
+   }
+   SizeSpec sizeSpec = CalcSizeSpec(aFeatures, false, cssToDesktopScale);
+   sizeSpec.ScaleBy(aOpenerFullZoom);
++  // AliasMode: see SizeOpenedWindow.
++  sizeSpec.mIsPopup = ShouldOpenPopup(aFeatures);
+ 
+   // This is not initiated by window.open call in content context, and we
+   // don't need to propagate isPopupRequested out-parameter to the resulting
+@@ -2319,29 +2323,56 @@ static void SizeOpenedWindow(nsIDocShellTreeOwner* aTreeOwner,
      chromeHeight = height - contentSizeCSS.height;
    }
  
@@ -334,8 +353,21 @@ diff --git a/toolkit/components/windowwatcher/nsWindowWatcher.cpp b/toolkit/comp
 +  nsGlobalWindowOuter* opener =
 +      aIsCallerChrome ? nullptr : nsGlobalWindowOuter::Cast(aParent);
 +  DesktopIntMargin frame;
++  // The same for the outer size. A pop-up that is given no size has the one of
++  // its opener, whose frame may be another one.
++  CSSIntSize frameSize, openerFrameSize;
 +  if (opener) {
 +    frame = opener->ClaimedPopupFrame(treeOwnerAsWin);
++    const LayoutDeviceIntMargin openerFrame = opener->ClaimedFrame();
++    frameSize =
++        RoundedToInt(DesktopSize(frame.LeftRight(), frame.TopBottom()) /
++                     treeOwnerAsWin->GetUnscaledCSSToDesktopScale());
++    openerFrameSize =
++        aSizeSpec.mIsPopup
++            ? RoundedToInt(LayoutDeviceSize(openerFrame.LeftRight(),
++                                            openerFrame.TopBottom()) /
++                           treeOwnerAsWin->UnscaledDevicePixelsPerCSSPixel())
++            : frameSize;
 +  }
 +
    // Set up left/top
@@ -350,7 +382,29 @@ diff --git a/toolkit/components/windowwatcher/nsWindowWatcher.cpp b/toolkit/comp
    }
  
    // Set up width
-@@ -2378,7 +2388,18 @@ static void SizeOpenedWindow(nsIDocShellTreeOwner* aTreeOwner,
+   if (aSizeSpec.mOuterWidth) {
+-    width = *aSizeSpec.mOuterWidth;
++    width = *aSizeSpec.mOuterWidth - frameSize.width;
+   } else if (aSizeSpec.mInnerWidth) {
+     sizeChromeWidth = false;
+     width = *aSizeSpec.mInnerWidth;
++  } else {
++    width += openerFrameSize.width - frameSize.width;
+   }
+ 
+   // Set up height
+   if (aSizeSpec.mOuterHeight) {
+-    height = *aSizeSpec.mOuterHeight;
++    height = *aSizeSpec.mOuterHeight - frameSize.height;
+   } else if (aSizeSpec.mInnerHeight) {
+     sizeChromeHeight = false;
+     height = *aSizeSpec.mInnerHeight;
++  } else {
++    height += openerFrameSize.height - frameSize.height;
+   }
+ 
+   bool positionSpecified = aSizeSpec.PositionSpecified();
+@@ -2378,7 +2409,18 @@ static void SizeOpenedWindow(nsIDocShellTreeOwner* aTreeOwner,
  
        auto screenCssToDesktopScale = screen->GetCSSToDesktopScale();
  
@@ -370,3 +424,12 @@ diff --git a/toolkit/components/windowwatcher/nsWindowWatcher.cpp b/toolkit/comp
        // Get screen dimensions (in CSS pixels)
        const CSSSize screenCssSize =
            screenDesktopRect.Size() / screenCssToDesktopScale;
+@@ -2465,7 +2507,7 @@ static void SizeOpenedWindow(nsIDocShellTreeOwner* aTreeOwner,
+     treeOwnerAsWin->SetPositionDesktopPix(left, top);
+   }
+ 
+-  if (aSizeSpec.SizeSpecified()) {
++  if (aSizeSpec.SizeSpecified() || frameSize != openerFrameSize) {
+     const CSSToLayoutDeviceScale scale =
+         treeOwnerAsWin->UnscaledDevicePixelsPerCSSPixel();
+ 
