@@ -29,7 +29,7 @@ What PASS means, behind an HTTP proxy with the app's prefs:
       after it;
     * the offer after the rollback gathers host and srflx candidates on a new
       port.
-The times are the page's own, between two of its events.
+The times and the order are the page's own.
 
     python browser/tests/playwright/patches/webrtc-ice-restart-rollback.py
 """
@@ -57,7 +57,7 @@ APP_PREFS = {
 RUN = r"""async (a) => {
   const t0 = performance.now();
   const T = () => Math.round(performance.now() - t0);
-  const log = [], snaps = {}, marks = {};
+  const log = [], snaps = {}, marks = {}, places = {};
   const pc = new RTCPeerConnection({iceServers: [{urls: a.stun}]});
   const peer = new RTCPeerConnection();
   const ev = (k, v) => log.push([T(), k, v]);
@@ -95,7 +95,7 @@ RUN = r"""async (a) => {
     else if (op === 'failed') {
       const until = performance.now() + 20000;
       while (pc.iceConnectionState !== 'failed' && performance.now() < until) await sleep(20);
-    } else if (op === 'mark') marks[x] = T();
+    } else if (op === 'mark') { marks[x] = T(); places[x] = log.length; }
     else if (op === 'snap') {
       const local = [];
       let dtls = null;
@@ -110,7 +110,7 @@ RUN = r"""async (a) => {
   }
   pc.close();
   peer.close();
-  return {log, snaps, marks};
+  return {log, snaps, marks, places};
 }"""
 
 
@@ -177,8 +177,9 @@ def ports(lines: list) -> set:
 def restored(label: str, r: dict) -> list:
     failures = []
     before, after = r["snaps"]["before"], r["snaps"]["after"]
-    start, end = r["marks"]["rolled back"], r["marks"]["settled"]
-    late = [event for event in r["log"] if event[1] == "cand" and event[2] and start <= event[0] <= end]
+    # By place in the log: a candidate from just before the rollback can have the same millisecond.
+    start, end = r["places"]["rolled back"], r["places"]["settled"]
+    late = [event for event in r["log"][start:end] if event[1] == "cand" and event[2]]
     if late:
         failures.append(f"candidates after the rollback: {late}")
     if after["gathering"] != "complete":
@@ -200,7 +201,7 @@ def check(results: dict) -> list:
     if failed is None or failed - r["marks"]["rolled back"] < 10000:
         failures.append(f"{label}: failed at {failed}, rollback at {r['marks']['rolled back']}; "
                         "stock's checks run 11.1 s from the rollback")
-    again = [event[2] for event in r["log"] if event[1] == "cand" and event[2] and event[0] >= r["marks"]["again"]]
+    again = [event[2] for event in r["log"][r["places"]["again"]:] if event[1] == "cand" and event[2]]
     kinds = {(line.split()[7], line.split()[2].lower()) for line in again}
     if kinds != {("host", "udp"), ("host", "tcp"), ("srflx", "udp")}:
         failures.append(f"{label}: the next offer gathered {again}")
@@ -214,7 +215,7 @@ def check(results: dict) -> list:
     if r["snaps"]["pending"]["local"]:
         failures.append(f"{label}: getStats() lists {r['snaps']['pending']['local']} while the restart's offer "
                         "is pending; stock lists none")
-    quiet = [event for event in r["log"] if r["marks"]["rolled back"] <= event[0] <= r["marks"]["settled"]]
+    quiet = r["log"][r["places"]["rolled back"]:r["places"]["settled"]]
     if quiet:
         failures.append(f"{label}: events after the rollback: {quiet}")
 
