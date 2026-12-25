@@ -11,8 +11,8 @@ has. Before, a Windows identity on a Mac or on Linux llvmpipe read MAX_SAMPLES
 lists [8, 4, 2, 1] or more.
 
 Checks (headless), on launches that state a GeForce GTX 980 on Linux (32
-samples, sizes of 32768), an Apple M1 (4 samples, sizes of 8192) and a GeForce
-GTX 980 on Windows (8 samples): RGBA8 lists every power of two from MAX_SAMPLES
+samples, sizes of 32768), an Apple M1 on macOS (4 samples, sizes of 8192) and a
+GeForce GTX 980 on Windows (8 samples): RGBA8 lists every power of two from MAX_SAMPLES
 down to 2, or to 1 with Direct3D; each count allocates and reads back, on the
 renderbuffer and on its framebuffer, and one above the largest fails; one
 sample draws two shades and more draw edges; MAX_VIEWPORT_DIMS and the vertex
@@ -94,7 +94,7 @@ def stated(samples, size, viewport, vectors):
 # whether every host has the stated sizes (each desktop GPU has 8192).
 LAUNCHES = (
     ("GeForce GTX 980 (Linux)", "linux", stated(32, 32768, 32768, 4096), 2, False),
-    ("Apple M1", "linux", stated(4, 8192, 16384, 1024), 2, True),
+    ("Apple M1", "macos", stated(4, 8192, 16384, 1024), 2, True),
     ("GeForce GTX 980 (Windows)", "windows", stated(8, 16384, 32767, 4095), 1, False),
 )
 ERRORS = {"MAX_SAMPLES": INVALID_OPERATION, "MAX_RENDERBUFFER_SIZE": INVALID_VALUE, "MAX_TEXTURE_SIZE": INVALID_VALUE}
