@@ -9,7 +9,9 @@ Run:
     python3 scripts/patch.py <version> <release>
 """
 
+import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -41,6 +43,24 @@ def reset_to_unpatched():
 
     print("Resetting to unpatched state...")
     run('git reset --hard unpatched && ./mach clobber && git clean -fdx')
+
+
+def empty_crate_checksums(patch_files):
+    """
+    Let cargo build the vendored crates that our patches change: it refuses a crate whose
+    files differ from its checksum file. Not a patch, because that file is one line that
+    every update of the crate changes.
+    """
+    crates = set()
+    for patch_file in patch_files:
+        with open(patch_file, encoding='utf-8', errors='replace') as f:
+            crates.update(re.findall(r'^\+\+\+ b/(third_party/rust/[^/\s]+)/', f.read(), re.M))
+    for crate in sorted(crates):
+        checksum = os.path.join(crate, '.cargo-checksum.json')
+        with open(checksum, encoding='utf-8') as f:
+            package = json.load(f).get('package')
+        with open(checksum, 'w', encoding='utf-8') as f:
+            json.dump({'files': {}, 'package': package}, f)
 
 
 @dataclass
@@ -87,6 +107,8 @@ class Patcher:
                             print(f'  - {reject}')
                     print('='*70)
                     sys.exit(1)
+
+                empty_crate_checksums(list_patches())
 
             print('Complete!')
 
