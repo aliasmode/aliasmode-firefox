@@ -153,8 +153,9 @@ computes:
   FFT runs ffvpx's aarch64 transform codelets (`tx_float_neonemu.c`).
 - libopus runs its aarch64 CELT kernels and NEON inverse MDCT
   (`celt_neonemu.c`, `celt_tx_neonemu.c`), for encoding and decoding.
-- The JIT and the interpreter make positive NaNs, and wasm relaxed SIMD gives
-  ARMv8's lanes (`JS::SetEmulateArm64`).
+- The JIT, the interpreter and WebAssembly make positive NaNs
+  (`zzz-identity-processor.patch`), and wasm relaxed SIMD gives ARMv8's lanes
+  (`JS::SetEmulateArm64`).
 - libvpx is built realtime-only for Linux and Windows arm64 (not macOS), which
   gives VP9 another bitstream and rejects VP8 with lookahead.
   `media.libvpx.realtime_only` makes that a runtime switch; the launcher sets
