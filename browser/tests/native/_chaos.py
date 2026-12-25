@@ -5,7 +5,6 @@ Camoufox's real process tree, as observed rather than assumed:
     python (the test)
     ├── node                  Playwright's driver
     │   └── camoufox-bin      the browser parent
-    │       ├── Socket Process
     │       └── forkserver
     │           ├── Web Content     one per content process
     │           ├── RDD Process     media decoder
@@ -37,7 +36,6 @@ from typing import List, Optional
 # is the binary under test (conftest.binary), named by its build's app name.
 BROWSER = Path(os.environ.get("CAMOUFOX_EXECUTABLE_PATH")
                or os.environ.get("CAMOUFOX_BINARY") or "camoufox-bin").name
-SOCKET_PROCESS = "Socket Process"
 FORKSERVER = "forkserver"
 WEB_CONTENT = "Web Content"
 RDD = "RDD Process"
