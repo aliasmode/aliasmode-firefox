@@ -1,0 +1,49 @@
+name: cpuprobe
+on:
+  push:
+    branches: [tmp/cpu-probe]
+permissions: { contents: read }
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04-arm, ubuntu-latest, ubuntu-24.04, ubuntu-22.04]
+        n: [1, 2]
+        version: ["159.0", "163.0b7"]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record
+        run: |
+          cd browser/tests/cpu-probe; A=linux-$(uname -m)
+          sed -i "s/159\.0/${{ matrix.version }}/g" Dockerfile
+          docker build -q --build-arg FFARCH=$A -t probe . 
+          mkdir -p out; lscpu | grep -E "Model name|Vendor ID" | head -3
+          docker run --rm -v "$PWD:/probe:ro" probe python3 -I probe.py /opt/firefox/firefox > "out/$A-$(lscpu | sed -n 's/^Vendor ID: *//p' | head -1)-${{ matrix.version }}-${{ matrix.runner }}-${{ matrix.n }}.json"
+          head -c 300 out/*.json
+      - uses: actions/upload-artifact@v4
+        with: { name: "cpu-${{ matrix.runner }}-${{ matrix.n }}-${{ matrix.version }}", path: browser/tests/cpu-probe/out }
+  other:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, windows-latest]
+        version: ["159.0", "163.0b7"]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record
+        shell: bash
+        run: |
+          set -e; V=${{ matrix.version }}; B=https://ftp.mozilla.org/pub/firefox/releases/$V; T=${RUNNER_TEMP//\\//}; cd browser/tests/cpu-probe; mkdir -p out "$T/stock"
+          if [ "$RUNNER_OS" = Windows ]; then
+            curl -fsSL -o "$T/ff.exe" "$B/win64/en-US/Firefox%20Setup%20$V.exe"; 7z x "$T/ff.exe" "-o$T/stock" -y | tail -1; exe=$T/stock/core/firefox.exe; A=windows-x86_64-$(powershell -Command "(Get-CimInstance Win32_Processor).Manufacturer" | head -1 | tr -d '\r ')
+          else
+            curl -fsSL -o "$T/ff.dmg" "$B/mac/en-US/Firefox%20$V.dmg"; hdiutil attach -nobrowse -readonly -mountpoint "$T/ffmnt" "$T/ff.dmg" | tail -1; cp -R "$T/ffmnt/Firefox.app" "$T/stock/"; exe=$T/stock/Firefox.app/Contents/MacOS/firefox; A=macos-arm64
+          fi
+          python3 -I probe.py "$exe" > "out/$A-$V.json"; head -c 300 out/*.json
+      - uses: actions/upload-artifact@v4
+        with: { name: "cpu-${{ matrix.runner }}-${{ matrix.version }}", path: browser/tests/cpu-probe/out }
