@@ -22,7 +22,10 @@ What PASS means:
       voices with the punctuation apart. A Linux identity's fires none, as
       speech-dispatcher's;
     * `end` arrives about as long after `start` as the text takes to say at
-      ~150 words per minute (about 1.8s here), not in the same tick.
+      ~150 words per minute (about 1.8s here), not in the same tick;
+    * the first page that asks finds the whole list at every `voiceschanged`:
+      two of them on Windows, one on macOS and Linux. On a Windows host the
+      first one came with an empty list for a macOS or Linux identity.
 
     python browser/tests/playwright/patches/spoofed-voice-speaks.py
 """
@@ -63,7 +66,16 @@ PROBE = """async ([text, uri]) => {
 }"""
 
 
-async def speak(claimed, text=TEXT, uri=None):
+EVENTS = """async () => {
+  const lists = [], voices = () => speechSynthesis.getVoices().length;
+  speechSynthesis.onvoiceschanged = () => lists.push(voices());
+  voices();
+  await new Promise(r => setTimeout(r, 2500));
+  return {lists, voices: voices()};
+}"""
+
+
+async def speak(claimed, text=TEXT, uri=None, probe=PROBE):
     from camoufox.async_api import AsyncCamoufox
 
     # An unreachable speech-dispatcher socket: the host backend fails to start,
@@ -73,7 +85,7 @@ async def speak(claimed, text=TEXT, uri=None):
                              executable_path=str(resolve_binary())) as browser:
         page = await browser.new_page()
         await page.goto("about:blank")
-        return await page.evaluate(PROBE, [text, uri])
+        return await page.evaluate(probe, [text, uri])
 
 
 WINDOWS_BOUNDARIES = ["sentence@0+22", "word@0+3", "word@4+3", "word@8+2", "word@11+2", "word@14+3", "word@18+4"]
@@ -119,6 +131,11 @@ MAC_VOICES = {"urn:moz-tts:osx:com.apple.voice.": MAC_BOUNDARIES, "urn:moz-tts:o
 
 async def main() -> int:
     failures = []
+    for claimed, count in (("windows", 2), ("macos", 1), ("linux", 1)):
+        got = await speak(claimed, probe=EVENTS)
+        print(f"  {claimed:8} {got}")
+        if not got["voices"] or got["lists"] != [got["voices"]] * count:
+            failures.append(f"claiming {claimed}: expected {count} voiceschanged events with the whole list, got {got}")
     for claimed, between in (("windows", WINDOWS_BOUNDARIES), ("linux", [])):
         got = await speak(claimed)
         print(f"  {claimed:8} {got}")

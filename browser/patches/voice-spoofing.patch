@@ -10,7 +10,7 @@ index bcec423..4387a22 100644
 +# DOM Mask
 +LOCAL_INCLUDES += ['/camoucfg']
 diff --git a/dom/media/webspeech/synth/nsSynthVoiceRegistry.cpp b/dom/media/webspeech/synth/nsSynthVoiceRegistry.cpp
-index e046255..646803f 100644
+index e046255..cd61df4 100644
 --- a/dom/media/webspeech/synth/nsSynthVoiceRegistry.cpp
 +++ b/dom/media/webspeech/synth/nsSynthVoiceRegistry.cpp
 @@ -23,7 +23,15 @@
@@ -30,7 +30,7 @@ index e046255..646803f 100644
  using mozilla::intl::LocaleService;
  
  #undef LOG
-@@ -166,12 +174,74 @@ nsSynthVoiceRegistry* nsSynthVoiceRegistry::GetInstance() {
+@@ -166,12 +174,86 @@ nsSynthVoiceRegistry* nsSynthVoiceRegistry::GetInstance() {
        // Start up all speech synth services.
        NS_CreateServicesFromCategory(NS_SPEECH_SYNTH_STARTED, nullptr,
                                      NS_SPEECH_SYNTH_STARTED);
@@ -87,16 +87,28 @@ index e046255..646803f 100644
 +    return;
 +  }
 +  if (auto voices = MaskConfig::MVoices()) {
++    bool sapi = false;
 +    for (const auto& [lang, name, uri, isDefault, isLocal] : voices.value()) {
 +      const NS_ConvertUTF8toUTF16 voiceUri(uri);
 +      // SAPI voices queue their utterances and macOS's do not, as each
 +      // backend registers them.
 +      const bool queues =
 +          StringBeginsWith(voiceUri, u"urn:moz-tts:sapi:"_ns);
++      sapi |= queues;
 +      AddVoiceImpl(nullptr, voiceUri, NS_ConvertUTF8toUTF16(name),
 +                   NS_ConvertUTF8toUTF16(lang), isLocal, queues);
 +      if (isDefault) {
 +        SetDefaultVoice(voiceUri, true);
++      }
++    }
++    // SapiService adds its voices while this registry starts, so the page that
++    // asks first gets two events: this one, and one with the list for its
++    // process. The backends of macOS and Linux add theirs later: one event.
++    if (sapi) {
++      nsTArray<SpeechSynthesisParent*> ssplist;
++      GetAllSpeechSynthActors(ssplist);
++      for (SpeechSynthesisParent* actor : ssplist) {
++        (void)actor->SendNotifyVoicesChanged();
 +      }
 +    }
 +  }
@@ -105,7 +117,7 @@ index e046255..646803f 100644
  already_AddRefed<nsSynthVoiceRegistry>
  nsSynthVoiceRegistry::GetInstanceForService() {
    RefPtr<nsSynthVoiceRegistry> registry = GetInstance();
-@@ -302,6 +372,16 @@ nsSynthVoiceRegistry::AddVoice(nsISpeechService* aService,
+@@ -302,6 +384,16 @@ nsSynthVoiceRegistry::AddVoice(nsISpeechService* aService,
      return NS_ERROR_NOT_AVAILABLE;
    }
  
@@ -122,7 +134,21 @@ index e046255..646803f 100644
    return AddVoiceImpl(aService, aUri, aName, aLang, aLocalService,
                        aQueuesUtterances);
  }
-@@ -374,6 +454,16 @@ nsSynthVoiceRegistry::NotifyVoicesChanged() {
+@@ -354,6 +446,13 @@ nsSynthVoiceRegistry::RemoveVoice(nsISpeechService* aService,
+ 
+ NS_IMETHODIMP
+ nsSynthVoiceRegistry::NotifyVoicesChanged() {
++  // The host's backend tells of its own voices, which no page gets to see. On
++  // a Windows host it does so before the identity's voices are in: a page that
++  // reads the list at the first event would find none.
++  if (XRE_IsParentProcess() && MaskConfig::SpoofsVoices()) {
++    return NS_OK;
++  }
++
+   if (XRE_IsParentProcess()) {
+     nsTArray<SpeechSynthesisParent*> ssplist;
+     GetAllSpeechSynthActors(ssplist);
+@@ -374,6 +473,16 @@ nsSynthVoiceRegistry::NotifyVoicesChanged() {
  
  NS_IMETHODIMP
  nsSynthVoiceRegistry::NotifyVoicesError(const nsAString& aError) {
@@ -139,7 +165,7 @@ index e046255..646803f 100644
    if (XRE_IsParentProcess()) {
      nsTArray<SpeechSynthesisParent*> ssplist;
      GetAllSpeechSynthActors(ssplist);
-@@ -766,6 +856,503 @@ void nsSynthVoiceRegistry::SetIsSpeaking(bool aIsSpeaking) {
+@@ -766,6 +875,503 @@ void nsSynthVoiceRegistry::SetIsSpeaking(bool aIsSpeaking) {
    }
  }
  
@@ -643,7 +669,7 @@ index e046255..646803f 100644
  void nsSynthVoiceRegistry::SpeakImpl(VoiceData* aVoice, nsSpeechTask* aTask,
                                       const nsAString& aText,
                                       const float& aVolume, const float& aRate,
-@@ -776,6 +1363,35 @@ void nsSynthVoiceRegistry::SpeakImpl(VoiceData* aVoice, nsSpeechTask* aTask,
+@@ -776,6 +1382,35 @@ void nsSynthVoiceRegistry::SpeakImpl(VoiceData* aVoice, nsSpeechTask* aTask,
         NS_ConvertUTF16toUTF8(aText).get(),
         NS_ConvertUTF16toUTF8(aVoice->mUri).get(), aRate, aPitch));
  
