@@ -98,7 +98,20 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
  
    if (auto* scaledFont = mAzureScaledFont.exchange(nullptr)) {
      scaledFont->Release();
-@@ -1097,6 +1100,7 @@ void gfxFont::InitMetrics() {
+@@ -1066,6 +1069,12 @@ void gfxFont::InitMetrics() {
+     return;
+   }
+ 
++  // AliasMode: a font of fontconfig gets here twice, and the room for simulated
++  // bold, which fontconfig's own fonts never need, would be added twice.
++  if (mIsValid && HasClaimedMetrics()) {
++    return;
++  }
++
+   // Apply any size-adjust from the font enty to the given size; this may be
+   // re-adjusted below if font-size-adjust is in effect.
+   mAdjustedSize = GetAdjustedSize();
+@@ -1097,6 +1106,7 @@ void gfxFont::InitMetrics() {
  #endif
  
    if (!mIsValid && InitMetricsFromPlatform()) {
@@ -106,7 +119,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
      mIsValid = true;
    }
  
-@@ -1147,6 +1151,7 @@ void gfxFont::InitMetrics() {
+@@ -1147,6 +1157,7 @@ void gfxFont::InitMetrics() {
        }
  #endif
        if (!mIsValid && InitMetricsFromPlatform()) {
@@ -114,7 +127,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
          mIsValid = true;
        }
        if (!mIsValid) {
-@@ -1166,7 +1171,7 @@ void gfxFont::InitMetrics() {
+@@ -1166,7 +1177,7 @@ void gfxFont::InitMetrics() {
    CalculateDerivedMetrics();
    SanitizeMetrics(mFontEntry->mIsBadUnderlineFont);
  
@@ -123,7 +136,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
      auto delta = GetSyntheticBoldOffset();
      mMetrics.spaceWidth += delta;
      mMetrics.aveCharWidth += delta;
-@@ -3518,6 +3523,15 @@ gfxFont::RunMetrics gfxFont::Measure(const gfxTextRun* aTextRun,
+@@ -3518,6 +3529,15 @@ gfxFont::RunMetrics gfxFont::Measure(const gfxTextRun* aTextRun,
      metrics.mBoundingBox.MoveByX(-extendLeftEdge);
    }
  
@@ -139,7 +152,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
    if (baselineOffset != 0) {
      metrics.mAscent -= baselineOffset;
      metrics.mDescent += baselineOffset;
-@@ -3791,7 +3805,7 @@ bool gfxFont::ShapeText(const void* aText,
+@@ -3791,7 +3811,7 @@ bool gfxFont::ShapeText(const void* aText,
  
  void gfxFont::PostShapingFixup(uint32_t aOffset, uint32_t aLength,
                                 bool aVertical, gfxShapedText* aShapedText) {
@@ -148,7 +161,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
      const Metrics& metrics = GetMetrics(aVertical ? nsFontMetrics::eVertical
                                                    : nsFontMetrics::eHorizontal);
      if (metrics.maxAdvance > metrics.aveCharWidth) {
-@@ -4723,6 +4737,207 @@ void gfxFont::CalculateDerivedMetrics() {
+@@ -4723,6 +4743,207 @@ void gfxFont::CalculateDerivedMetrics() {
    }
  }
  
