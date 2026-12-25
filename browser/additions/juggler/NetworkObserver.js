@@ -651,6 +651,9 @@ class NetworkRequest {
     let remotePort = undefined;
     try {
       remoteIPAddress = this.httpChannel.remoteAddress;
+      // In brackets, as Playwright's other browsers give an IPv6 address.
+      if (remoteIPAddress.includes(':'))
+        remoteIPAddress = `[${remoteIPAddress}]`;
       remotePort = this.httpChannel.remotePort;
     } catch (e) {
       // remoteAddress is not defined for cached requests.
