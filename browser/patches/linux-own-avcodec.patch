@@ -1,0 +1,66 @@
+AliasMode: Linux decodes AAC, H.264 and HEVC without the system's FFmpeg.
+
+Windows and macOS have these decoders, and Firefox asks the system for them. On
+Linux it looks for the system's libavcodec, which a server or a fresh desktop
+does not have. There a page of a Windows or macOS identity saw "" for
+canPlayType("audio/aac") and 16 other types that every Firefox of these systems
+plays, and videos had no sound. The Linux package now has a library with these
+three decoders (scripts/build-avcodec.sh). A libavcodec of the system still
+comes first: it also uses the decoders of the graphics card.
+
+diff --git a/dom/media/platforms/ffmpeg/FFmpegRuntimeLinker.cpp b/dom/media/platforms/ffmpeg/FFmpegRuntimeLinker.cpp
+--- a/dom/media/platforms/ffmpeg/FFmpegRuntimeLinker.cpp
++++ b/dom/media/platforms/ffmpeg/FFmpegRuntimeLinker.cpp
+@@ -6,7 +6,11 @@
+ 
+ #include "FFmpegLibWrapper.h"
+ #include "FFmpegLog.h"
++#include "mozilla/FileUtils.h"
+ #include "mozilla/StaticPrefs_media.h"
++#include "nsLocalFile.h"
++#include "nsReadableUtils.h"
++#include "nsXPCOMPrivate.h"
+ #include "prlink.h"
+ 
+ namespace mozilla {
+@@ -67,9 +71,28 @@
+   "libavcodec.so.54",
+   "libavcodec.so.53",
+ #endif
++#if defined(XP_LINUX) && !defined(MOZ_WIDGET_ANDROID)
++  "",  // AliasMode: OwnLibrary()
++#endif
+     // clang-format on
+ };
+ 
++#if defined(XP_LINUX) && !defined(MOZ_WIDGET_ANDROID)
++// AliasMode: the library beside libxul (scripts/build-avcodec.sh).
++static const char* OwnLibrary() {
++  nsCOMPtr<nsIFile> file;
++  if (NS_FAILED(NS_NewPathStringLocalFile(
++          GetLibraryFilePathname(XUL_DLL,
++                                 (PRFuncPtr)&FFmpegRuntimeLinker::Init),
++          getter_AddRefs(file))) ||
++      NS_FAILED(file->SetNativeLeafName("libaliasmode-avcodec.so"_ns))) {
++    return nullptr;
++  }
++  // It is the name of the library in use from now on, so it is never freed.
++  return ToNewCString(file->NativePath());
++}
++#endif
++
+ /* static */
+ void FFmpegRuntimeLinker::PrefCallbackLogLevel(const char* aPref, void* aData) {
+   sLibAV.UpdateLogLevel();
+@@ -87,6 +110,11 @@
+   sLinkStatus = LinkStatus_NOT_FOUND;
+ 
+   for (auto lib : sLibs) {
++#if defined(XP_LINUX) && !defined(MOZ_WIDGET_ANDROID)
++    if (!*lib && !(lib = OwnLibrary())) {
++      break;
++    }
++#endif
+     PRLibSpec lspec;
+     lspec.type = PR_LibSpec_Pathname;
+     lspec.value.pathname = lib;

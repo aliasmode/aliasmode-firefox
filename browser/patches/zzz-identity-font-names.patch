@@ -400,18 +400,26 @@ diff --git a/gfx/thebes/gfxDWriteFontList.cpp b/gfx/thebes/gfxDWriteFontList.cpp
        RefPtr<IDWriteFont> dwFont;
        if (FAILED(family->GetFont(face->mIndex, getter_AddRefs(dwFont)))) {
          continue;
-@@ -1620,6 +1684,25 @@ void gfxDWriteFontList::ReadFaceNamesForFamily(
+@@ -1620,6 +1684,33 @@ void gfxDWriteFontList::ReadFaceNamesForFamily(
          aliasData->mFaces.AppendElement(facePtrs[i]);
        }
  
 +      // AliasMode: and names of its own for local(). Those of a variable font
-+      // are for its default style.
-+      nsAutoCString ownName;
++      // are for its default style. Skia has no name that is read on Windows.
++      const MacFace* mac = nullptr;
 +      if (aFamily->IsBundled() && !MacFaces().IsEmpty()) {
++        nsAutoCString ownName;
 +        gfxFontUtils::ReadCanonicalName(
 +            data, size, gfxFontUtils::NAME_ID_POSTSCRIPT, ownName);
++        mac = FindMacFace(ownName);
++        for (const MacFace& entry : MacFaces()) {
++          if (ownName.IsEmpty() && !entry.mHasStyle &&
++              entry.mFamilies[0] == familyName) {
++            mac = &entry;
++          }
++        }
 +      }
-+      if (const MacFace* mac = FindMacFace(ownName)) {
++      if (mac) {
 +        if (mac->mHasStyle || (face->mWeight.Min() == FontWeight::NORMAL &&
 +                               face->mWidth.Min() == FontWidth::NORMAL)) {
 +          for (const nsCString& name : mac->mNames) {
@@ -426,7 +434,7 @@ diff --git a/gfx/thebes/gfxDWriteFontList.cpp b/gfx/thebes/gfxDWriteFontList.cpp
        nsAutoCString psname, fullname;
        // Bug 1854090: don't load PSname if the family name ends with ".tmp",
        // as some PDF-related software appears to pollute the font collection
-@@ -2164,6 +2247,13 @@ bool gfxDWriteFontList::FindAndAddFamiliesLocked(
+@@ -2164,6 +2255,13 @@ bool gfxDWriteFontList::FindAndAddFamiliesLocked(
      StyleGenericFontFamily aGeneric, const nsACString& aFamily,
      nsTArray<FamilyAndGeneric>* aOutput, FindFamiliesFlags aFlags,
      gfxFontStyle* aStyle, nsAtom* aLanguage, gfxFloat aDevToCssSize) {
@@ -440,7 +448,7 @@ diff --git a/gfx/thebes/gfxDWriteFontList.cpp b/gfx/thebes/gfxDWriteFontList.cpp
    nsAutoCString keyName(aFamily);
    BuildKeyNameFromFontName(keyName);
  
-@@ -2596,7 +2686,9 @@ already_AddRefed<FontInfoData> gfxDWriteFontList::CreateFontInfoData() {
+@@ -2596,7 +2694,9 @@ already_AddRefed<FontInfoData> gfxDWriteFontList::CreateFontInfoData() {
        false, NeedFullnamePostscriptNames(), loadCmaps, mSystemFonts
  #ifdef MOZ_BUNDLED_FONTS
        ,
@@ -451,7 +459,7 @@ diff --git a/gfx/thebes/gfxDWriteFontList.cpp b/gfx/thebes/gfxDWriteFontList.cpp
  #endif
    );
  
-@@ -2671,6 +2763,14 @@ static bool IsStockBundledFontFile(nsISupports* aEntry) {
+@@ -2671,6 +2771,14 @@ static bool IsStockBundledFontFile(nsISupports* aEntry) {
           leaf.LowerCaseEqualsLiteral("twemojimozilla.ttf");
  }
  
@@ -466,7 +474,7 @@ diff --git a/gfx/thebes/gfxDWriteFontList.cpp b/gfx/thebes/gfxDWriteFontList.cpp
  BundledFontFileEnumerator::BundledFontFileEnumerator(IDWriteFactory* aFactory,
                                                       nsIFile* aFontDir)
      : mFactory(aFactory),
-@@ -2703,7 +2803,8 @@ BundledFontFileEnumerator::MoveNext(BOOL* aHasCurrentFile) {
+@@ -2703,7 +2811,8 @@ BundledFontFileEnumerator::MoveNext(BOOL* aHasCurrentFile) {
        hasMore = false;
        break;
      }
@@ -476,7 +484,7 @@ diff --git a/gfx/thebes/gfxDWriteFontList.cpp b/gfx/thebes/gfxDWriteFontList.cpp
        break;
      }
    }
-@@ -2756,6 +2857,105 @@ BundledFontLoader::CreateEnumeratorFromKey(
+@@ -2756,6 +2865,105 @@ BundledFontLoader::CreateEnumeratorFromKey(
    return S_OK;
  }
  
@@ -582,7 +590,7 @@ diff --git a/gfx/thebes/gfxDWriteFontList.cpp b/gfx/thebes/gfxDWriteFontList.cpp
  already_AddRefed<IDWriteFontCollection>
  gfxDWriteFontList::CreateBundledFontsCollection(IDWriteFactory* aFactory) {
    nsCOMPtr<nsIFile> localDir;
-@@ -2771,6 +2971,13 @@ gfxDWriteFontList::CreateBundledFontsCollection(IDWriteFactory* aFactory) {
+@@ -2771,6 +2979,13 @@ gfxDWriteFontList::CreateBundledFontsCollection(IDWriteFactory* aFactory) {
      return nullptr;
    }
  

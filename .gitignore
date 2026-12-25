@@ -21,6 +21,7 @@ python/test*
 /browser/bundle/fonts-bundle-*.tar.xz
 /browser/bundle/*.tar.xz.part
 /browser/bundle/langpacks/
+/browser/bundle/avcodec/
 python/*.png
 browser/scripts/*.png
 browser/scripts/test*

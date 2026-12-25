@@ -86,6 +86,7 @@ upstream patches because their context is the fully patched tree.
 | `zz-audio-fingerprint-manager.patch` | `audio:seed` (AliasMode's copy of the Camoufox patch upstream dropped in 159) |
 | `zz-audio-noise-on-copy.patch` | `audio:seed` (needs `zz-audio-fingerprint-manager.patch`) |
 | `zz-gzip-identity-os.patch` | `navigator.platform` (the launch's OS is the one in the header of what `CompressionStream` writes as gzip) |
+| `linux-own-avcodec.patch` | (no key; on Linux without the system's FFmpeg, AAC, H.264 and HEVC come from `libaliasmode-avcodec.so` beside libxul, which `scripts/build-avcodec.sh` builds for the package) |
 | `zz-native-line-endings.patch` | `navigator.platform` (the line break a page reads as native is its context's OS's, CRLF for Windows and LF for macOS and Linux, where stock writes the build's `NS_LINEBREAK`: Blob and File with endings `native`, in windows and workers, `Selection.toString()`, `XMLSerializer` and `XMLHttpRequest.send(document)`, and a dragged selection's or node's text. A copy to the clipboard keeps the host's, because a paste reaches a page with LF on every OS (Windows converts it back on read); needs `navigator-spoofing.patch`'s `NavigatorManager::GetSpoofedOS`) |
 | `zz-window-menu-bar.patch` | `navigator.platform` (a macOS identity off a Mac reads its windows below the menu bar; needs `zz-stock-cost-parity.patch`'s `nsScreen::CamouSpoofed`) |
 | `zzz-webrtc-port-sequence.patch` | `navigator.platform` (a Windows identity binds WebRTC ports in sequence; needs `MaskConfig::NextEphemeralPort`) |

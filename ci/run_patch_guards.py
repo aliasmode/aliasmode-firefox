@@ -149,6 +149,7 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
         "juggler-input-gate",
         "linux-identity-host-generics",
         "linux-identity-system-font",
+        "linux-own-avcodec",
         "nimbus-without-normandy",
         "no-background-traffic",
         "playwright-window-size",

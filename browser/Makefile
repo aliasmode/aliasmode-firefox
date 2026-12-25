@@ -176,10 +176,12 @@ preflight:
 # itself ships in fonts/. A profile of another OS reads that OS's font pack,
 # which the app downloads on demand (font-packs below, font-pack-dir.patch).
 package-linux:
+	bash scripts/build-avcodec.sh $(arch) bundle/avcodec
 	python3 scripts/package.py linux \
 		--includes \
 			settings/properties.json \
 			bundle/fontconfig \
+			bundle/avcodec/libaliasmode-avcodec.so \
 		--version $(version) \
 		--release $(release) \
 		--arch $(arch)
