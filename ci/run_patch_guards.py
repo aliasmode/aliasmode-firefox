@@ -137,6 +137,7 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
         "driven-global-order",
         "driven-input-timestamp-grid",
         "driven-key-repeat",
+        "driven-microtasks-between-events",
         "driven-move-coalescing",
         "driven-move-device-pixels",
         "driven-right-click-order",
