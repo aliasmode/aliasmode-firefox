@@ -16,7 +16,7 @@ them too, which a page can ask without a user.
 diff --git a/dom/events/KeyboardEvent.cpp b/dom/events/KeyboardEvent.cpp
 --- a/dom/events/KeyboardEvent.cpp
 +++ b/dom/events/KeyboardEvent.cpp
-@@ -16,6 +16,22 @@
+@@ -17,6 +17,22 @@
  
  namespace mozilla::dom {
  
@@ -39,7 +39,7 @@ diff --git a/dom/events/KeyboardEvent.cpp b/dom/events/KeyboardEvent.cpp
  KeyboardEvent::KeyboardEvent(EventTarget* aOwner, nsPresContext* aPresContext,
                               WidgetKeyboardEvent* aEvent)
      : UIEvent(aOwner, aPresContext,
-@@ -65,7 +81,7 @@ bool KeyboardEvent::CtrlKey(CallerType aCallerType) {
+@@ -66,7 +82,7 @@ bool KeyboardEvent::CtrlKey(CallerType aCallerType) {
    // We don't spoof this key when privacy.resistFingerprinting
    // is enabled, because it is often used for command key
    // combinations in web apps.
@@ -48,7 +48,7 @@ diff --git a/dom/events/KeyboardEvent.cpp b/dom/events/KeyboardEvent.cpp
  }
  
  bool KeyboardEvent::ShiftKey(CallerType aCallerType) {
-@@ -78,11 +94,11 @@ bool KeyboardEvent::ShiftKey(CallerType aCallerType) {
+@@ -79,11 +95,11 @@ bool KeyboardEvent::ShiftKey(CallerType aCallerType) {
    return GetSpoofedModifierStates(Modifier::MODIFIER_SHIFT, shiftState);
  }
  
@@ -62,7 +62,7 @@ diff --git a/dom/events/KeyboardEvent.cpp b/dom/events/KeyboardEvent.cpp
  }
  
  bool KeyboardEvent::Repeat() { return mEvent->AsKeyboardEvent()->mIsRepeat; }
-@@ -91,11 +107,34 @@ bool KeyboardEvent::IsComposing() {
+@@ -92,11 +108,34 @@ bool KeyboardEvent::IsComposing() {
    return mEvent->AsKeyboardEvent()->mIsComposing;
  }
  
@@ -99,7 +99,7 @@ diff --git a/dom/events/KeyboardEvent.cpp b/dom/events/KeyboardEvent.cpp
    if (!ShouldResistFingerprinting(aCallerType)) {
      mEvent->AsKeyboardEvent()->GetDOMCodeName(aCodeName);
      return;
-@@ -216,6 +255,13 @@ uint32_t KeyboardEvent::KeyCode(CallerType aCallerType) {
+@@ -286,6 +325,13 @@ uint32_t KeyboardEvent::KeyCode(CallerType aCallerType) {
                 : 0;
    }
  
@@ -253,7 +253,7 @@ diff --git a/dom/events/UIEvent.cpp b/dom/events/UIEvent.cpp
  #include "nsIInterfaceRequestorUtils.h"
  #include "nsLayoutUtils.h"
  #include "prtime.h"
-@@ -258,10 +262,58 @@ Modifiers UIEvent::ComputeModifierState(const nsAString& aModifiersList) {
+@@ -257,10 +261,58 @@ Modifiers UIEvent::ComputeModifierState(const nsAString& aModifiersList) {
    return modifiers;
  }
  
@@ -409,7 +409,7 @@ diff --git a/dom/webidl/TouchEvent.webidl b/dom/webidl/TouchEvent.webidl
 diff --git a/layout/base/PresShell.cpp b/layout/base/PresShell.cpp
 --- a/layout/base/PresShell.cpp
 +++ b/layout/base/PresShell.cpp
-@@ -124,6 +124,7 @@
+@@ -126,6 +126,7 @@
  #include "mozilla/dom/ShadowIncludingTreeIterator.h"
  #include "mozilla/dom/Touch.h"
  #include "mozilla/dom/TouchEvent.h"
@@ -417,7 +417,7 @@ diff --git a/layout/base/PresShell.cpp b/layout/base/PresShell.cpp
  #include "mozilla/dom/UserActivation.h"
  #include "mozilla/gfx/2D.h"
  #include "mozilla/gfx/Types.h"
-@@ -9907,6 +9908,29 @@ nsresult PresShell::EventHandler::DispatchEventToDOM(
+@@ -9977,6 +9978,29 @@ nsresult PresShell::EventHandler::DispatchEventToDOM(
        }
      }
  
@@ -450,7 +450,7 @@ diff --git a/layout/base/PresShell.cpp b/layout/base/PresShell.cpp
 diff --git a/widget/cocoa/TextInputHandler.mm b/widget/cocoa/TextInputHandler.mm
 --- a/widget/cocoa/TextInputHandler.mm
 +++ b/widget/cocoa/TextInputHandler.mm
-@@ -17,6 +17,7 @@
+@@ -19,6 +19,7 @@
  #include "mozilla/TextEventDispatcher.h"
  #include "mozilla/TextEvents.h"
  #include "mozilla/ToString.h"
@@ -458,7 +458,7 @@ diff --git a/widget/cocoa/TextInputHandler.mm b/widget/cocoa/TextInputHandler.mm
  #include "mozilla/Utf16.h"
  #include "mozilla/glean/WidgetCocoaMetrics.h"
  
-@@ -1168,6 +1169,13 @@ void TISInputSourceWrapper::InitKeyEvent(NSEvent* aNativeKeyEvent,
+@@ -1205,6 +1206,13 @@ void TISInputSourceWrapper::InitKeyEvent(NSEvent* aNativeKeyEvent,
      else if (aKeyEvent.IsMeta()) {
        CopyNSStringToXPCOMString([aNativeKeyEvent characters],
                                  aKeyEvent.mKeyValue);
@@ -483,10 +483,10 @@ diff --git a/widget/cocoa/nsAppShell.mm b/widget/cocoa/nsAppShell.mm
  #include "mozilla/widget/ScreenManager.h"
  #include "nsAppShell.h"
  #include "nsCOMPtr.h"
-@@ -258,6 +259,15 @@ static bool PiPPlayerHandlesAccessibilityFrontmost() {
- 
- - (void)sendEvent:(NSEvent*)anEvent {
-   mozilla::BackgroundHangMonitor().NotifyActivity();
+@@ -266,6 +267,15 @@ static bool PiPPlayerHandlesAccessibilityFrontmost() {
+     }
+     return;
+   }
 +  // AliasMode: AppKit gives no window the key-up event of a key that is released
 +  // while Command is held. For a page that is told another OS, Command is
 +  // Control, which has one there.

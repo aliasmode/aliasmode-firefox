@@ -1,8 +1,8 @@
 diff --git a/browser/moz.configure b/browser/moz.configure
-index e8b401a7df..7b63573c17 100644
+index 3d3706e661..0dad5bcbe3 100644
 --- a/browser/moz.configure
 +++ b/browser/moz.configure
-@@ -5,15 +5,16 @@
+@@ -3,14 +3,15 @@
  # file, You can obtain one at http://mozilla.org/MPL/2.0/.
  
  imply_option("MOZ_PLACES", True)
@@ -11,8 +11,6 @@ index e8b401a7df..7b63573c17 100644
  imply_option("MOZ_SERVICES_SYNC", True)
  imply_option("MOZ_DEDICATED_PROFILES", True)
  imply_option("MOZ_BLOCK_PROFILE_DOWNGRADE", True)
--imply_option("MOZ_NORMANDY", True)
-+imply_option("MOZ_NORMANDY", False)
  imply_option("MOZ_PROFILE_MIGRATOR", True)
  
  
@@ -23,10 +21,10 @@ index e8b401a7df..7b63573c17 100644
  # Include the DevTools client, not just the server (which is the default)
  imply_option("MOZ_DEVTOOLS", "all")
 diff --git a/python/mach/mach/telemetry.py b/python/mach/mach/telemetry.py
-index bdc3b958b3..1d42c0b927 100644
+index a867365e94..e5c51d9573 100644
 --- a/python/mach/mach/telemetry.py
 +++ b/python/mach/mach/telemetry.py
-@@ -92,10 +92,7 @@ def is_applicable_telemetry_environment():
+@@ -88,10 +88,7 @@ def is_applicable_telemetry_environment():
  
  
  def is_telemetry_enabled(settings):

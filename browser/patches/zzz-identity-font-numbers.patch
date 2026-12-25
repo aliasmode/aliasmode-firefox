@@ -5,23 +5,14 @@ a text field and the box of a glyph differ between Windows, macOS and Linux for
 the same font file: each platform picks other numbers of the font and rounds
 them in its own way. For an identity of Windows or macOS on another OS these
 numbers now come from the tables of the font by the rules of the claimed OS
-(gfxDWriteFont::ComputeMetrics with DirectWrite's numbers,
-gfxMacFont::InitMetrics with Core Graphics'), checked against stock Firefox for
-98 families on Windows 11 and 22 on macOS. How the glyphs are drawn does not
-change.
+(gfxFont::InitClaimedMetrics: DirectWrite's numbers for Windows, HarfBuzz's for
+macOS), checked against stock Firefox for 98 families on Windows 11 and 22 on
+macOS. How the glyphs are drawn does not change.
 
 diff --git a/gfx/thebes/gfxDWriteFonts.cpp b/gfx/thebes/gfxDWriteFonts.cpp
 --- a/gfx/thebes/gfxDWriteFonts.cpp
 +++ b/gfx/thebes/gfxDWriteFonts.cpp
-@@ -484,6 +484,7 @@ void gfxDWriteFont::ComputeMetrics(AntialiasOption anAAOption) {
-       mMetrics.ideographicWidth += delta;
-     }
-   }
-+  InitClaimedMetrics();
- 
- #if 0
-     printf("Font: %p (%s) size: %f\n", this,
-@@ -673,6 +674,9 @@ gfxFont::RunMetrics gfxDWriteFont::Measure(const gfxTextRun* aTextRun,
+@@ -639,6 +639,9 @@ gfxFont::RunMetrics gfxDWriteFont::Measure(const gfxTextRun* aTextRun,
  }
  
  bool gfxDWriteFont::ProvidesGlyphWidths() const {
@@ -31,10 +22,10 @@ diff --git a/gfx/thebes/gfxDWriteFonts.cpp b/gfx/thebes/gfxDWriteFonts.cpp
    return !mUseSubpixelPositions ||
           (mFontFace->GetSimulations() & DWRITE_FONT_SIMULATIONS_BOLD) ||
           ((gfxDWriteFontEntry*)(GetFontEntry()))->HasVariations();
-@@ -754,6 +758,10 @@ gfxFloat gfxDWriteFont::MeasureGlyphWidth(uint16_t aGlyph) {
- 
- bool gfxDWriteFont::GetGlyphBounds(uint16_t aGID, gfxRect* aBounds,
-                                    bool aTight) {
+@@ -729,6 +732,10 @@ bool gfxDWriteFont::GetGlyphBounds(uint16_t aGID, gfxRect* aBounds,
+   if (GetFontEntry()->IsUnusable()) {
+     return false;
+   }
 +  if (HasClaimedMetrics() && GetClaimedGlyphBounds(aGID, aBounds)) {
 +    return true;
 +  }
@@ -45,15 +36,7 @@ diff --git a/gfx/thebes/gfxDWriteFonts.cpp b/gfx/thebes/gfxDWriteFonts.cpp
 diff --git a/gfx/thebes/gfxFT2FontBase.cpp b/gfx/thebes/gfxFT2FontBase.cpp
 --- a/gfx/thebes/gfxFT2FontBase.cpp
 +++ b/gfx/thebes/gfxFT2FontBase.cpp
-@@ -590,6 +590,7 @@ void gfxFT2FontBase::InitExtraMetrics(gfxFloat aEmHeight,
-   mMetrics.emDescent = mMetrics.emHeight - mMetrics.emAscent;
- 
-   SanitizeMetrics(false);
-+  InitClaimedMetrics();
- 
- #if 0
-     //    printf("font name: %s %f\n", NS_ConvertUTF16toUTF8(GetName()).get(), GetStyle()->size);
-@@ -624,6 +625,11 @@ uint32_t gfxFT2FontBase::GetGlyph(uint32_t unicode,
+@@ -584,6 +584,11 @@ uint32_t gfxFT2FontBase::GetGlyph(uint32_t unicode,
  }
  
  bool gfxFT2FontBase::ShouldRoundXOffset(cairo_t* aCairo) const {
@@ -65,7 +48,7 @@ diff --git a/gfx/thebes/gfxFT2FontBase.cpp b/gfx/thebes/gfxFT2FontBase.cpp
    // Force rounding if outputting to a Cairo context or if requested by pref to
    // disable subpixel positioning. Otherwise, allow subpixel positioning (no
    // rounding) if rendering a scalable outline font with anti-aliasing.
-@@ -824,6 +830,10 @@ gfxFT2FontBase::GlyphMetrics gfxFT2FontBase::GetCachedGlyphMetrics(
+@@ -784,6 +789,10 @@ gfxFT2FontBase::GlyphMetrics gfxFT2FontBase::GetCachedGlyphMetrics(
  
  bool gfxFT2FontBase::GetGlyphBounds(uint16_t aGID, gfxRect* aBounds,
                                      bool aTight) {
@@ -99,7 +82,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
  #include "gfxFont.h"
  
  #include "COLRFonts.h"
-@@ -47,6 +48,7 @@
+@@ -48,6 +49,7 @@
  #include "nsTextRunTransformations.h"
  #include "nsUGenCategory.h"
  #include "nsUnicodeProperties.h"
@@ -107,7 +90,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
  #ifdef XP_WIN
  #  include "cairo-win32.h"
  #  include "gfxWindowsPlatform.h"
-@@ -1047,6 +1049,7 @@ gfxFont::~gfxFont() {
+@@ -1049,6 +1051,7 @@ gfxFont::~gfxFont() {
    delete mGraphiteShaper.exchange(nullptr);
    delete mMathTable.exchange(nullptr);
    delete mNonAAFont.exchange(nullptr);
@@ -115,7 +98,32 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
  
    if (auto* scaledFont = mAzureScaledFont.exchange(nullptr)) {
      scaledFont->Release();
-@@ -3271,6 +3274,15 @@ gfxFont::RunMetrics gfxFont::Measure(const gfxTextRun* aTextRun,
+@@ -1097,6 +1100,7 @@ void gfxFont::InitMetrics() {
+ #endif
+ 
+   if (!mIsValid && InitMetricsFromPlatform()) {
++    InitClaimedMetrics();
+     mIsValid = true;
+   }
+ 
+@@ -1147,6 +1151,7 @@ void gfxFont::InitMetrics() {
+       }
+ #endif
+       if (!mIsValid && InitMetricsFromPlatform()) {
++        InitClaimedMetrics();
+         mIsValid = true;
+       }
+       if (!mIsValid) {
+@@ -1166,7 +1171,7 @@ void gfxFont::InitMetrics() {
+   CalculateDerivedMetrics();
+   SanitizeMetrics(mFontEntry->mIsBadUnderlineFont);
+ 
+-  if (ApplySyntheticBold()) {
++  if (SyntheticBoldAddsWidth()) {
+     auto delta = GetSyntheticBoldOffset();
+     mMetrics.spaceWidth += delta;
+     mMetrics.aveCharWidth += delta;
+@@ -3518,6 +3523,15 @@ gfxFont::RunMetrics gfxFont::Measure(const gfxTextRun* aTextRun,
      metrics.mBoundingBox.MoveByX(-extendLeftEdge);
    }
  
@@ -131,16 +139,16 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
    if (baselineOffset != 0) {
      metrics.mAscent -= baselineOffset;
      metrics.mDescent += baselineOffset;
-@@ -3552,7 +3564,7 @@ bool gfxFont::ShapeText(const char16_t* aText, uint32_t aOffset,
- void gfxFont::PostShapingFixup(const char16_t* aText, uint32_t aOffset,
-                                uint32_t aLength, bool aVertical,
-                                gfxShapedText* aShapedText) {
+@@ -3791,7 +3805,7 @@ bool gfxFont::ShapeText(const void* aText,
+ 
+ void gfxFont::PostShapingFixup(uint32_t aOffset, uint32_t aLength,
+                                bool aVertical, gfxShapedText* aShapedText) {
 -  if (ApplySyntheticBold()) {
-+  if (HasClaimedMetrics() ? mClaimedBoldTracking : ApplySyntheticBold()) {
++  if (SyntheticBoldAddsWidth()) {
      const Metrics& metrics = GetMetrics(aVertical ? nsFontMetrics::eVertical
                                                    : nsFontMetrics::eHorizontal);
      if (metrics.maxAdvance > metrics.aveCharWidth) {
-@@ -4448,6 +4460,278 @@ void gfxFont::CalculateDerivedMetrics() {
+@@ -4723,6 +4737,207 @@ void gfxFont::CalculateDerivedMetrics() {
    }
  }
  
@@ -169,7 +177,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 +
 +void gfxFont::InitClaimedMetrics() {
 +  const ClaimedOS os = GetClaimedOS();
-+  if (os == ClaimedOS::Host || !mIsValid || mStyle.AdjustedSizeMustBeZero()) {
++  if (os == ClaimedOS::Host || mStyle.AdjustedSizeMustBeZero()) {
 +    return;
 +  }
 +
@@ -215,7 +223,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 +
 +  // DirectWrite simulates bold for fonts of the computer
 +  // (gfx.font_rendering.directwrite.bold_simulation); all others are drawn more
-+  // than once, which PostShapingFixup makes room for.
++  // than once, which InitMetrics and PostShapingFixup make room for.
 +  mClaimedBoldTracking = mStyle.NeedsSyntheticBold(mFontEntry);
 +  if (mClaimedBoldTracking && os == ClaimedOS::Windows &&
 +      !mFontEntry->mIsDataUserFont && !has(TRUETYPE_TAG('C', 'O', 'L', 'R'))) {
@@ -224,158 +232,87 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 +  }
 +  mClaimedFontWidths = mClaimedBoldUnits || mFontEntry->HasVariations();
 +
++  mMetrics = Metrics();
++  if (os == ClaimedOS::MacOS) {
++    // gfxMacFont::InitMetricsFromPlatform.
++    InitMetricsFromSfntTables();
++    return;
++  }
++
++  // gfxDWriteFont::InitMetricsFromPlatform. DirectWrite has whole font units,
++  // and the factor is a float there.
++  const auto px = [factor = mFUnitsConvFactor](int32_t aUnits) -> gfxFloat {
++    return float(aUnits) * factor;
++  };
 +  const auto number = [this](hb_ot_metrics_tag_t aTag) {
 +    hb_position_t value = 0;
 +    return hb_ot_metrics_get_position(mDesignFont, aTag, &value)
 +               ? int32_t(value)
 +               : 0;
 +  };
-+  const auto glyphOf = [&](uint32_t aCh) -> uint32_t {
-+    uint32_t len = 0;
-+    const char* cmap = cmapTable ? hb_blob_get_data(cmapTable, &len) : nullptr;
-+    return cmap ? gfxFontUtils::MapCharToGlyph(
-+                      reinterpret_cast<const uint8_t*>(cmap), len, aCh)
-+                : 0;
-+  };
-+  const auto topOf = [this](uint32_t aGID) -> int32_t {
++
++  int32_t ascent = number(HB_OT_METRICS_TAG_HORIZONTAL_ASCENDER);
++  int32_t descent = -number(HB_OT_METRICS_TAG_HORIZONTAL_DESCENDER);
++  int32_t gap = number(HB_OT_METRICS_TAG_HORIZONTAL_LINE_GAP);
++  constexpr uint16_t kUseTypoMetricsMask = 1 << 7;
++  if (os2 && !(uint16_t(os2->fsSelection) & kUseTypoMetricsMask)) {
++    const int32_t line = ascent + descent + gap;
++    ascent = number(HB_OT_METRICS_TAG_HORIZONTAL_CLIPPING_ASCENT);
++    descent = number(HB_OT_METRICS_TAG_HORIZONTAL_CLIPPING_DESCENT);
++    gap = std::max(0, line - ascent - descent);
++  }
++  mMetrics.maxAscent = round(px(ascent));
++  mMetrics.maxDescent = round(px(descent));
++  mMetrics.externalLeading = ceil(px(gap));
++
++  // Without these numbers DirectWrite measures a letter, but it looks for none
++  // in the symbol fonts of old.
++  uint32_t cmapLength = 0;
++  const auto* cmap = reinterpret_cast<const uint8_t*>(
++      cmapTable ? hb_blob_get_data(cmapTable, &cmapLength) : nullptr);
++  bool isSymbolFont = false;
++  if (cmap) {
++    uint32_t offset, uvsOffset;
++    gfxFontUtils::FindPreferredSubtable(cmap, cmapLength, &offset, &uvsOffset,
++                                        &isSymbolFont);
++  }
++  const auto height = [&](hb_ot_metrics_tag_t aTag, uint32_t aCh,
++                          int32_t aDefault) {
++    if (const int32_t value = number(aTag); value > 0) {
++      return value;
++    }
++    const uint32_t gid =
++        cmap && !isSymbolFont
++            ? gfxFontUtils::MapCharToGlyph(cmap, cmapLength, aCh)
++            : 0;
 +    hb_glyph_extents_t box;
-+    return hb_font_get_glyph_extents(mDesignFont, aGID, &box) ? box.y_bearing
-+                                                              : 0;
++    return gid && hb_font_get_glyph_extents(mDesignFont, gid, &box) &&
++                   box.y_bearing > 0
++               ? int32_t(box.y_bearing)
++               : aDefault;
 +  };
++  mMetrics.xHeight = px(height(HB_OT_METRICS_TAG_X_HEIGHT, 'x', upem / 2));
++  mMetrics.capHeight =
++      px(height(HB_OT_METRICS_TAG_CAP_HEIGHT, 'H', upem * 7 / 10));
 +
-+  mMetrics = Metrics();
-+  if (os == ClaimedOS::Windows) {
-+    // gfxDWriteFont::ComputeMetrics. DirectWrite has whole font units, and the
-+    // factor is a float there.
-+    const auto px = [factor = mFUnitsConvFactor](int32_t aUnits) -> gfxFloat {
-+      return float(aUnits) * factor;
-+    };
-+
-+    int32_t ascent = number(HB_OT_METRICS_TAG_HORIZONTAL_ASCENDER);
-+    int32_t descent = -number(HB_OT_METRICS_TAG_HORIZONTAL_DESCENDER);
-+    int32_t gap = number(HB_OT_METRICS_TAG_HORIZONTAL_LINE_GAP);
-+    constexpr uint16_t kUseTypoMetricsMask = 1 << 7;
-+    if (os2 && !(uint16_t(os2->fsSelection) & kUseTypoMetricsMask)) {
-+      const int32_t line = ascent + descent + gap;
-+      ascent = number(HB_OT_METRICS_TAG_HORIZONTAL_CLIPPING_ASCENT);
-+      descent = number(HB_OT_METRICS_TAG_HORIZONTAL_CLIPPING_DESCENT);
-+      gap = std::max(0, line - ascent - descent);
-+    }
-+    // DirectWrite looks for no letters in the symbol fonts of old.
-+    bool isSymbolFont = false;
-+    if (cmapTable) {
-+      uint32_t len, offset, uvsOffset;
-+      const char* cmap = hb_blob_get_data(cmapTable, &len);
-+      gfxFontUtils::FindPreferredSubtable(
-+          reinterpret_cast<const uint8_t*>(cmap), len, &offset, &uvsOffset,
-+          &isSymbolFont);
-+    }
-+    const auto height = [&](hb_ot_metrics_tag_t aTag, uint32_t aCh,
-+                            int32_t aDefault) {
-+      if (const int32_t value = number(aTag); value > 0) {
-+        return value;
-+      }
-+      const uint32_t gid = isSymbolFont ? 0 : glyphOf(aCh);
-+      const int32_t top = gid ? topOf(gid) : 0;
-+      return top > 0 ? top : aDefault;
-+    };
-+    mMetrics.xHeight = px(height(HB_OT_METRICS_TAG_X_HEIGHT, 'x', upem / 2));
-+    mMetrics.capHeight =
-+        px(height(HB_OT_METRICS_TAG_CAP_HEIGHT, 'H', upem * 7 / 10));
-+
-+    mMetrics.maxAscent = round(px(ascent));
-+    mMetrics.maxDescent = round(px(descent));
-+    mMetrics.maxHeight = mMetrics.maxAscent + mMetrics.maxDescent;
-+    mMetrics.emHeight = mAdjustedSize;
-+    mMetrics.emAscent =
-+        mMetrics.emHeight * mMetrics.maxAscent / mMetrics.maxHeight;
-+    mMetrics.emDescent = mMetrics.emHeight - mMetrics.emAscent;
-+    mMetrics.maxAdvance = px(uint16_t(hhea->advanceWidthMax));
-+    mMetrics.internalLeading =
-+        std::max(mMetrics.maxHeight - mMetrics.emHeight, 0.0);
-+    mMetrics.externalLeading = ceil(px(gap));
-+
-+    mMetrics.spaceWidth =
-+        mSpaceGlyph
-+            ? px(hb_font_get_glyph_h_advance(mDesignFont, mSpaceGlyph))
-+            : 0.0;
-+    mMetrics.aveCharWidth = os2 ? px(int16_t(os2->xAvgCharWidth)) : 0.0;
++  mMetrics.maxAdvance = px(uint16_t(hhea->advanceWidthMax));
++  mMetrics.spaceWidth =
++      mSpaceGlyph ? px(hb_font_get_glyph_h_advance(mDesignFont, mSpaceGlyph))
++                  : 0.0;
++  mMetrics.aveCharWidth = os2 ? px(int16_t(os2->xAvgCharWidth)) : 0.0;
++  if (mMetrics.aveCharWidth < 1) {
++    mMetrics.aveCharWidth = GetCharAdvance('x');
 +    if (mMetrics.aveCharWidth < 1) {
-+      mMetrics.aveCharWidth = GetCharAdvance('x');
-+      if (mMetrics.aveCharWidth < 1) {
-+        mMetrics.aveCharWidth = mMetrics.xHeight;
-+      }
-+    }
-+    mMetrics.zeroWidth = GetCharAdvance('0');
-+    mMetrics.ideographicWidth = GetCharAdvance(kWaterIdeograph);
-+
-+    mMetrics.underlineOffset =
-+        px(number(HB_OT_METRICS_TAG_UNDERLINE_OFFSET));
-+    mMetrics.underlineSize = px(number(HB_OT_METRICS_TAG_UNDERLINE_SIZE));
-+    mMetrics.strikeoutOffset =
-+        px(number(HB_OT_METRICS_TAG_STRIKEOUT_OFFSET));
-+    mMetrics.strikeoutSize = px(number(HB_OT_METRICS_TAG_STRIKEOUT_SIZE));
-+  } else {
-+    // gfxMacFont::InitMetrics. For a CFF font its factor is not a float.
-+    InitMetricsFromSfntTables();
-+    mIsValid = true;
-+    const gfxFloat factor = has(TRUETYPE_TAG('C', 'F', 'F', ' '))
-+                                ? mAdjustedSize / upem
-+                                : gfxFloat(mFUnitsConvFactor);
-+
-+    // What Core Graphics says of a font without these numbers: the middle
-+    // between the tops of two glyphs, where a missing one counts as .notdef;
-+    // without both a part of the ascent. It also looks for the characters where
-+    // the symbol fonts of old have them.
-+    const auto middle = [&](uint32_t aFirst, uint32_t aSecond, int32_t aPart,
-+                            int32_t aOf) -> gfxFloat {
-+      const auto glyph = [&](uint32_t aCh) {
-+        const uint32_t gid = glyphOf(aCh);
-+        return gid ? gid : glyphOf(0xf000 + aCh);
-+      };
-+      const uint32_t first = glyph(aFirst), second = glyph(aSecond);
-+      const int32_t units =
-+          first || second ? (topOf(first) + topOf(second)) >> 1
-+                          : int16_t(hhea->ascender) * aPart / aOf;
-+      return units * factor;
-+    };
-+    if (mMetrics.xHeight == 0.0) {
-+      mMetrics.xHeight = middle('x', 'o', 2, 3);
-+    }
-+    if (mMetrics.capHeight == 0.0) {
-+      mMetrics.capHeight = middle('H', 'O', 8, 9);
-+    }
-+
-+    const auto widthOf = [&](uint32_t aCh, gfxFloat aMissing) -> gfxFloat {
-+      const uint32_t gid = glyphOf(aCh);
-+      return gid ? hb_font_get_glyph_h_advance(mDesignFont, gid) * factor
-+                 : aMissing;
-+    };
-+    mMetrics.emHeight = mAdjustedSize;
-+    if (mMetrics.aveCharWidth <= 0) {
-+      mMetrics.aveCharWidth = widthOf('x', mMetrics.maxAdvance);
-+    }
-+    mMetrics.zeroWidth = widthOf('0', -1.0);
-+    mMetrics.spaceWidth = widthOf(' ', mMetrics.aveCharWidth);
-+    mMetrics.ideographicWidth = widthOf(kWaterIdeograph, -1.0);
-+
-+    CalculateDerivedMetrics();
-+  }
-+
-+  SanitizeMetrics(mFontEntry->mIsBadUnderlineFont);
-+
-+  if (mClaimedBoldTracking) {
-+    const gfxFloat delta = GetSyntheticBoldOffset();
-+    mMetrics.spaceWidth += delta;
-+    mMetrics.aveCharWidth += delta;
-+    mMetrics.maxAdvance += delta;
-+    if (mMetrics.zeroWidth > 0) {
-+      mMetrics.zeroWidth += delta;
-+    }
-+    if (mMetrics.ideographicWidth > 0) {
-+      mMetrics.ideographicWidth += delta;
++      mMetrics.aveCharWidth = mMetrics.xHeight;
 +    }
 +  }
++  mMetrics.zeroWidth = GetCharAdvance('0');
++  mMetrics.ideographicWidth = GetCharAdvance(kWaterIdeograph);
++
++  mMetrics.underlineOffset = px(number(HB_OT_METRICS_TAG_UNDERLINE_OFFSET));
++  mMetrics.underlineSize = px(number(HB_OT_METRICS_TAG_UNDERLINE_SIZE));
++  mMetrics.strikeoutOffset = px(number(HB_OT_METRICS_TAG_STRIKEOUT_OFFSET));
++  mMetrics.strikeoutSize = px(number(HB_OT_METRICS_TAG_STRIKEOUT_SIZE));
 +}
 +
 +int32_t gfxFont::GetClaimedGlyphAdvance(uint32_t aGID) const {
@@ -422,7 +359,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 diff --git a/gfx/thebes/gfxFont.h b/gfx/thebes/gfxFont.h
 --- a/gfx/thebes/gfxFont.h
 +++ b/gfx/thebes/gfxFont.h
-@@ -2142,6 +2142,18 @@ class gfxFont {
+@@ -2182,6 +2182,21 @@ class gfxFont {
    // point format.
    virtual int32_t GetGlyphWidth(uint16_t aGID) { return -1; }
  
@@ -434,6 +371,9 @@ diff --git a/gfx/thebes/gfxFont.h b/gfx/thebes/gfxFont.h
 +  enum class ClaimedOS : uint8_t { Host, Windows, MacOS };
 +  static ClaimedOS GetClaimedOS();
 +  bool HasClaimedMetrics() const { return !!mDesignFont; }
++  bool SyntheticBoldAddsWidth() const {
++    return HasClaimedMetrics() ? mClaimedBoldTracking : ApplySyntheticBold();
++  }
 +
 +  // The advance of a glyph on the claimed OS, in 16.16 pixels.
 +  int32_t GetClaimedGlyphAdvance(uint32_t aGID) const;
@@ -441,12 +381,12 @@ diff --git a/gfx/thebes/gfxFont.h b/gfx/thebes/gfxFont.h
    virtual bool GetGlyphBounds(uint16_t aGID, gfxRect* aBounds,
                                bool aTight = false) {
      return false;
-@@ -2417,6 +2429,23 @@ class gfxFont {
+@@ -2453,6 +2468,23 @@ class gfxFont {
    // InitMetricsFromSfntTables or equivalent platform code
    void CalculateDerivedMetrics();
  
-+  // AliasMode: replaces the metrics by those of the claimed OS. Subclasses call
-+  // it when theirs are complete.
++  // AliasMode: replaces what InitMetricsFromPlatform found by the numbers that
++  // it finds on the claimed OS.
 +  void InitClaimedMetrics();
 +  // The box of a glyph on the claimed OS; false if the font has none.
 +  bool GetClaimedGlyphBounds(uint16_t aGID, gfxRect* aBounds) const;
@@ -468,7 +408,7 @@ diff --git a/gfx/thebes/gfxFont.h b/gfx/thebes/gfxFont.h
 diff --git a/gfx/thebes/gfxHarfBuzzShaper.cpp b/gfx/thebes/gfxHarfBuzzShaper.cpp
 --- a/gfx/thebes/gfxHarfBuzzShaper.cpp
 +++ b/gfx/thebes/gfxHarfBuzzShaper.cpp
-@@ -358,6 +358,11 @@ hb_position_t gfxHarfBuzzShaper::GetGlyphHAdvanceUncached(
+@@ -359,6 +359,11 @@ hb_position_t gfxHarfBuzzShaper::GetGlyphHAdvanceUncached(
      return GetFont()->GetGlyphWidth(glyph);
    }
  
@@ -483,7 +423,7 @@ diff --git a/gfx/thebes/gfxHarfBuzzShaper.cpp b/gfx/thebes/gfxHarfBuzzShaper.cpp
 diff --git a/gfx/thebes/gfxMacFont.cpp b/gfx/thebes/gfxMacFont.cpp
 --- a/gfx/thebes/gfxMacFont.cpp
 +++ b/gfx/thebes/gfxMacFont.cpp
-@@ -208,6 +208,13 @@ gfxFont::RunMetrics gfxMacFont::Measure(const gfxTextRun* aTextRun,
+@@ -179,6 +179,13 @@ gfxFont::RunMetrics gfxMacFont::Measure(const gfxTextRun* aTextRun,
        gfxFont::Measure(aTextRun, aStart, aEnd, aBoundingBoxType, aRefDrawTarget,
                         aSpacing, aLetterSpacing, aOrientation);
  
@@ -497,15 +437,7 @@ diff --git a/gfx/thebes/gfxMacFont.cpp b/gfx/thebes/gfxMacFont.cpp
    // if aBoundingBoxType is not TIGHT_HINTED_OUTLINE_EXTENTS then we need to add
    // a pixel column each side of the bounding box in case of antialiasing
    // "bleed"
-@@ -436,6 +443,7 @@ void gfxMacFont::InitMetrics() {
-       mMetrics.ideographicWidth += delta;
-     }
-   }
-+  InitClaimedMetrics();
- 
- #if 0
-     fprintf (stderr, "Font: %p (%s) size: %f\n", this,
-@@ -501,6 +509,10 @@ int32_t gfxMacFont::GetGlyphWidth(uint16_t aGID) {
+@@ -243,6 +250,10 @@ int32_t gfxMacFont::GetGlyphWidth(uint16_t aGID) {
  }
  
  bool gfxMacFont::GetGlyphBounds(uint16_t aGID, gfxRect* aBounds, bool aTight) {

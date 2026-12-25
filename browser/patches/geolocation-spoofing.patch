@@ -14,7 +14,7 @@ diff --git a/dom/geolocation/Geolocation.cpp b/dom/geolocation/Geolocation.cpp
  
  class nsIPrincipal;
  
-@@ -1198,6 +1199,12 @@ void Geolocation::NotifyAllowedRequest(nsGeolocationRequest* aRequest) {
+@@ -1183,6 +1184,12 @@ void Geolocation::NotifyAllowedRequest(nsGeolocationRequest* aRequest) {
  
  /* static */ geolocation::SystemGeolocationPermissionBehavior
  Geolocation::GetLocationOSPermission() {
@@ -75,17 +75,17 @@ diff --git a/dom/geolocation/GeolocationPosition.cpp b/dom/geolocation/Geolocati
 diff --git a/dom/geolocation/moz.build b/dom/geolocation/moz.build
 --- a/dom/geolocation/moz.build
 +++ b/dom/geolocation/moz.build
-@@ -73,3 +73,6 @@ BROWSER_CHROME_MANIFESTS += ["test/browser/browser.toml"]
- MOCHITEST_CHROME_MANIFESTS += ["test/chrome/chrome.toml"]
- MOCHITEST_MANIFESTS += ["test/mochitest/mochitest.toml"]
- XPCSHELL_TESTS_MANIFESTS += ["test/unit/xpcshell.toml"]
+@@ -77,3 +77,6 @@ XPCSHELL_TESTS_MANIFESTS += ["test/unit/xpcshell.toml"]
+ SOURCE_HEADERS += [
+     "MLSFallback.h",
+ ]
 +
 +# Camoufox: include path for MaskConfig.hpp
 +LOCAL_INCLUDES += ["/camoucfg"]
 diff --git a/dom/system/NetworkGeolocationProvider.sys.mjs b/dom/system/NetworkGeolocationProvider.sys.mjs
 --- a/dom/system/NetworkGeolocationProvider.sys.mjs
 +++ b/dom/system/NetworkGeolocationProvider.sys.mjs
-@@ -281,7 +281,15 @@ NetworkGeolocationProvider.prototype = {
+@@ -123,7 +123,15 @@ NetworkGeolocationProvider.prototype = {
    listener: null,
  
    get isWifiScanningEnabled() {
@@ -102,7 +102,7 @@ diff --git a/dom/system/NetworkGeolocationProvider.sys.mjs b/dom/system/NetworkG
    },
  
    resetTimer() {
-@@ -483,28 +491,63 @@ NetworkGeolocationProvider.prototype = {
+@@ -322,28 +330,63 @@ NetworkGeolocationProvider.prototype = {
      // From here on, do a network geolocation request //
      let url = Services.urlFormatter.formatURLPref("geo.provider.network.url");
  
@@ -195,7 +195,7 @@ diff --git a/toolkit/components/geolocation/GeolocationService.cpp b/toolkit/com
  
  #ifdef MOZ_WIDGET_ANDROID
  #  include "AndroidLocationProvider.h"
-@@ -74,6 +75,15 @@ nsresult GeolocationService::Init(bool isOverride) {
+@@ -76,6 +77,15 @@ nsresult GeolocationService::Init(bool aIsOverride) {
  
    obs->AddObserver(this, "xpcom-shutdown", false);
  
@@ -214,7 +214,7 @@ diff --git a/toolkit/components/geolocation/GeolocationService.cpp b/toolkit/com
 diff --git a/toolkit/components/geolocation/moz.build b/toolkit/components/geolocation/moz.build
 --- a/toolkit/components/geolocation/moz.build
 +++ b/toolkit/components/geolocation/moz.build
-@@ -39,3 +39,6 @@
+@@ -39,3 +39,6 @@ elif CONFIG["MOZ_WIDGET_TOOLKIT"] == "gtk":
      if CONFIG["MOZ_ENABLE_DBUS"]:
          LOCAL_INCLUDES += ["/dom/system/linux"]
          CXXFLAGS += CONFIG["MOZ_GTK3_CFLAGS"]

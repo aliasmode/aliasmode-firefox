@@ -31,7 +31,7 @@ diff --git a/dom/canvas/WebGLContextDraw.cpp b/dom/canvas/WebGLContextDraw.cpp
  void WebGLContext::DrawArraysInstanced(const GLenum mode, const GLint first,
                                         const GLsizei iVertCount,
                                         const GLsizei instanceCount) {
-@@ -830,6 +853,9 @@ void WebGLContext::DrawArraysInstanced(const GLenum mode, const GLint first,
+@@ -843,6 +866,9 @@ void WebGLContext::DrawArraysInstanced(const GLenum mode, const GLint first,
        if (!DoFakeVertexAttrib0(fakeVertCount, whatDoesAttrib0Need)) return;
      }
  
@@ -41,7 +41,7 @@ diff --git a/dom/canvas/WebGLContextDraw.cpp b/dom/canvas/WebGLContextDraw.cpp
      ScopedDrawCallWrapper wrapper(*this);
  
      if (vertCount && instanceCount) {
-@@ -1049,6 +1075,9 @@ void WebGLContext::DrawElementsInstanced(const GLenum mode,
+@@ -1075,6 +1101,9 @@ void WebGLContext::DrawElementsInstanced(const GLenum mode,
    if (error) return;
  
    {
@@ -63,7 +63,7 @@ diff --git a/dom/canvas/WebGLProgram.cpp b/dom/canvas/WebGLProgram.cpp
  #include "GLContext.h"
  #include "WebGLBuffer.h"
  #include "WebGLContext.h"
-@@ -449,6 +451,16 @@ RefPtr<const webgl::LinkedProgramInfo> QueryProgramInfo(WebGLProgram* prog,
+@@ -450,6 +452,16 @@ RefPtr<const webgl::LinkedProgramInfo> QueryProgramInfo(WebGLProgram* prog,
    info->webgl_gl_VertexID_Offset =
        gl->fGetUniformLocation(prog->mGLName, "webgl_gl_VertexID_Offset");
  
@@ -91,7 +91,7 @@ diff --git a/dom/canvas/WebGLProgram.h b/dom/canvas/WebGLProgram.h
  #include <bitset>
  #include <map>
  #include <memory>
-@@ -119,6 +120,10 @@ struct LinkedProgramInfo final : public RefCounted<LinkedProgramInfo>,
+@@ -125,6 +126,10 @@ struct LinkedProgramInfo final : public RefCounted<LinkedProgramInfo>,
  
    bool attrib0Active = false;
    GLint webgl_gl_VertexID_Offset = -1;  // Location
@@ -105,14 +105,15 @@ diff --git a/dom/canvas/WebGLProgram.h b/dom/canvas/WebGLProgram.h
 diff --git a/dom/canvas/WebGLShader.cpp b/dom/canvas/WebGLShader.cpp
 --- a/dom/canvas/WebGLShader.cpp
 +++ b/dom/canvas/WebGLShader.cpp
-@@ -6,12 +6,14 @@
+@@ -6,6 +6,7 @@
  
  #include "GLContext.h"
  #include "GLSLANG/ShaderLang.h"
 +#include "HostWebGLContext.h"
  #include "WebGLContext.h"
  #include "WebGLObjectModel.h"
- #include "WebGLShaderValidator.h"
+ #include "WebGLProgram.h"
+@@ -13,6 +14,7 @@
  #include "WebGLValidateStrings.h"
  #include "mozilla/MemoryReporting.h"
  #include "mozilla/dom/WebGLRenderingContextBinding.h"
@@ -120,7 +121,7 @@ diff --git a/dom/canvas/WebGLShader.cpp b/dom/canvas/WebGLShader.cpp
  #include "nsPrintfCString.h"
  #include "nsString.h"
  #include "prenv.h"
-@@ -55,6 +57,88 @@ static void GetCompilationStatusAndLog(gl::GLContext* gl, GLuint shader,
+@@ -56,6 +58,88 @@ static void GetCompilationStatusAndLog(gl::GLContext* gl, GLuint shader,
    *out_success = (compileStatus == LOCAL_GL_TRUE);
  }
  
@@ -209,7 +210,7 @@ diff --git a/dom/canvas/WebGLShader.cpp b/dom/canvas/WebGLShader.cpp
  ////////////////////////////////////////////////////////////////////////////////
  
  WebGLShader::WebGLShader(WebGLContext* webgl, GLenum type)
-@@ -108,8 +192,13 @@ void WebGLShader::CompileShader() {
+@@ -109,8 +193,13 @@ void WebGLShader::CompileShader() {
  
    if (!success) return;
  

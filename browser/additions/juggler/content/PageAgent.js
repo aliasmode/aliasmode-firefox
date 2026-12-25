@@ -603,6 +603,21 @@ export class PageAgent {
     });
   }
 
+  // The driver's message runs this script inside a microtask level of its own,
+  // which holds back the page's microtasks until every event is out. At level 0
+  // they run between the events, as with a person's input: what a page queued in
+  // keydown runs before keypress.
+  _asNativeInput(dispatch) {
+    const {windowUtils} = this._frameTree.mainFrame().domWindow();
+    const level = windowUtils.microTaskLevel;
+    windowUtils.microTaskLevel = 0;
+    try {
+      return dispatch();
+    } finally {
+      windowUtils.microTaskLevel = level;
+    }
+  }
+
   async _dispatchKeyEvent({type, keyCode, code, key, repeat, location, text}) {
     const frame = this._frameTree.mainFrame();
     const tip = frame.textInputProcessor();
@@ -611,7 +626,7 @@ export class PageAgent {
       this._realShiftDown = type === 'keydown';
     const autoShift = type === 'keydown' && !this._realShiftDown && !this._autoShiftKey && this._needsShift(text);
     if (autoShift) {
-      tip.keydown(new KeyboardEvent("", { key: 'Shift', code: 'ShiftLeft', location: 1, keyCode: 16, shiftKey: true }), 0);
+      this._asNativeInput(() => tip.keydown(new KeyboardEvent("", { key: 'Shift', code: 'ShiftLeft', location: 1, keyCode: 16, shiftKey: true }), 0));
       this._autoShiftKey = key;
       // A person presses Shift tens of ms before the key it modifies; 0 ms
       // between the two keydowns is a scripted-typing tell.
@@ -629,15 +644,15 @@ export class PageAgent {
     if (type === 'keydown') {
       try {
         if (text && text !== key) {
-          tip.commitCompositionWith(text, keyEvent);
+          this._asNativeInput(() => tip.commitCompositionWith(text, keyEvent));
         } else {
           const flags = 0;
-          tip.keydown(keyEvent, flags);
+          this._asNativeInput(() => tip.keydown(keyEvent, flags));
         }
       } catch (e) {
         // Do not leave Shift latched in the input processor.
         if (autoShift) {
-          tip.keyup(new KeyboardEvent("", { key: 'Shift', code: 'ShiftLeft', location: 1, keyCode: 16 }), 0);
+          this._asNativeInput(() => tip.keyup(new KeyboardEvent("", { key: 'Shift', code: 'ShiftLeft', location: 1, keyCode: 16 }), 0));
           this._autoShiftKey = null;
         }
         throw e;
@@ -646,11 +661,11 @@ export class PageAgent {
       if (text)
         throw new Error(`keyup does not support text option`);
       const flags = 0;
-      tip.keyup(keyEvent, flags);
+      this._asNativeInput(() => tip.keyup(keyEvent, flags));
       if (this._autoShiftKey === key) {
         this._autoShiftKey = null;
         await pause(modifierTrail());
-        tip.keyup(new KeyboardEvent("", { key: 'Shift', code: 'ShiftLeft', location: 1, keyCode: 16 }), 0);
+        this._asNativeInput(() => tip.keyup(new KeyboardEvent("", { key: 'Shift', code: 'ShiftLeft', location: 1, keyCode: 16 }), 0));
       }
     } else {
       throw new Error(`Unknown type ${type}`);
@@ -662,7 +677,7 @@ export class PageAgent {
     // Synthetic touch now goes through Window.synthesizeTouchEvent, which takes a
     // sequence of SynthesizeTouchEventData objects. Mirrors upstream Playwright.
     const frame = this._frameTree.mainFrame();
-    const defaultPrevented = frame.domWindow().synthesizeTouchEvent(
+    const defaultPrevented = this._asNativeInput(() => frame.domWindow().synthesizeTouchEvent(
       type.toLowerCase(),
       touchPoints.map((point, id) => ({
         identifier: id,
@@ -677,7 +692,7 @@ export class PageAgent {
         twist: 0,
       })),
       modifiers
-    );
+    ));
     return {defaultPrevented};
   }
 
@@ -720,14 +735,14 @@ export class PageAgent {
 
     if (type === 'drag') {
       const win = this._frameTree.mainFrame().domWindow();
-      win.windowUtils.jugglerSendMouseEvent(
+      this._asNativeInput(() => win.windowUtils.jugglerSendMouseEvent(
         'drag', x, y, 0, 0, modifiers, false, 0.0, win.MouseEvent.MOZ_SOURCE_MOUSE,
-        true, false, 0, win.windowUtils.DEFAULT_MOUSE_POINTER_ID, false);
+        true, false, 0, win.windowUtils.DEFAULT_MOUSE_POINTER_ID, false));
       return true;
     }
     if ((type === 'drop' && dropEffect !== 'none') || type ===  'dragover') {
       const win = this._frameTree.mainFrame().domWindow();
-      win.windowUtils.jugglerSendMouseEvent(
+      this._asNativeInput(() => win.windowUtils.jugglerSendMouseEvent(
         type,
         x,
         y,
@@ -742,7 +757,7 @@ export class PageAgent {
         type === 'dragover' ? 1 : 0 /*buttons: the held button; released for drop*/,
         win.windowUtils.DEFAULT_MOUSE_POINTER_ID /* pointerIdentifier */,
         false /*disablePointerEvent*/,
-      );
+      ));
       return true;
     }
     if (type === 'dragend') {

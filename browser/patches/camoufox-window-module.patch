@@ -1,16 +1,16 @@
 diff --git a/browser/components/BrowserComponents.manifest b/browser/components/BrowserComponents.manifest
-index d3b32a07ec..1433defff8 100644
+index 2aeecd49f6..e9586449bf 100644
 --- a/browser/components/BrowserComponents.manifest
 +++ b/browser/components/BrowserComponents.manifest
-@@ -14,6 +14,7 @@ category first-startup-new-profile resource:///modules/AboutNewTabResourceMappin
+@@ -19,6 +19,7 @@ category browser-idle-startup moz-src:///browser/components/widgets/GeneratedWid
  # Browser global components initializing before UI startup
  category browser-before-ui-startup moz-src:///browser/components/sessionstore/SessionStore.sys.mjs SessionStore.init
  category browser-before-ui-startup resource:///modules/BuiltInThemes.sys.mjs BuiltInThemes.maybeInstallActiveBuiltInTheme
 +category browser-before-ui-startup resource:///modules/CamoufoxWindow.sys.mjs CamoufoxWindow.onStartup
- #ifdef MOZ_NORMANDY
- category browser-before-ui-startup resource://normandy/Normandy.sys.mjs Normandy.init
- #endif
-@@ -52,6 +53,7 @@ category browser-window-domcontentloaded chrome://browser/content/browser.js Fir
+ category browser-before-ui-startup resource://nimbus/ExperimentAPI.sys.mjs ExperimentAPI.initAfterUIStartup
+ category browser-before-ui-startup moz-src:///browser/components/privatebrowsing/ResetPBMPanel.sys.mjs ResetPBMPanel.init
+ #ifdef NIGHTLY_BUILD
+@@ -58,6 +59,7 @@ category browser-window-domcontentloaded chrome://browser/content/browser.js Fir
  
  category browser-window-load-before-sessionstore-init chrome://browser/content/browser-captivePortal.js CaptivePortalWatcher.init
  category browser-window-load-before-sessionstore-init resource:///modules/ZoomUI.sys.mjs ZoomUI.init
@@ -19,7 +19,7 @@ index d3b32a07ec..1433defff8 100644
  category browser-window-load-before-sessionstore-init chrome://browser/content/downloads/indicator.js DownloadsButton.init
  
 diff --git a/browser/modules/moz.build b/browser/modules/moz.build
-index 0259249ed2..1834172641 100644
+index c1dbb94bfb..e5279c7c71 100644
 --- a/browser/modules/moz.build
 +++ b/browser/modules/moz.build
 @@ -122,6 +122,7 @@ EXTRA_JS_MODULES += [

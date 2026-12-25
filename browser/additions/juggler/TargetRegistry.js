@@ -124,111 +124,30 @@ function withProxyAuth(proxy, auth) {
 // network.proxy.*. WebRTCIPManager::IsProxied reads this in the content process.
 function recordProxied(owner) {
   Services.prefs.getDefaultBranch('roverfox.s.').setCharPref(`webrtc_proxied_${owner}`, '1');
-  // AliasMode: no UDP relay until recordProxyUdp has one.
-  Services.prefs.getDefaultBranch('roverfox.s.').setCharPref(`webrtc_proxy_udp_${owner}`, '0');
   // Firefox turns prefetch off at its first proxied load. A document with no
   // load yet (about:blank, a fulfilled route) would resolve its dns-prefetch
   // links on this machine's resolver until then.
   Services.prefs.getDefaultBranch('network.dns.').setBoolPref('disablePrefetch', true);
 }
 
-// AliasMode: whether the proxy relays UDP: a SOCKS5 proxy that grants UDP
-// ASSOCIATE (RFC 1928, with RFC 1929 credentials). Many refuse it, and WebRTC
-// behind one that does, as behind an HTTP proxy, gets the network of the
-// proxy's exit (zzzz-webrtc-exit-network.patch) instead of a machine whose UDP
-// is blocked. The protocol call that set the proxy waits for the answer, so every
-// connection of the context sees the same one. The latest call for an owner
-// wins: credentials can follow the proxy (setInitScripts).
-const kSocksProbeMs = 5000;
-const proxyUdpProbes = new Map();
+// Camoufox: every juggler browser context is a Firefox container. A container
+// renders its name ("JUGGLER <id>") and colour in the URL bar and the tab strip
+// -- a visible automation cue a real Firefox never shows. The userContextId is
+// what isolates cookies and storage, so the container stays, and the lookups
+// Firefox's interface makes do not find it. Since Firefox 163 its records are
+// in a Rust store without a flag to flip; remove() asks that store itself.
+const hiddenContainers = new Set();
 
-async function recordProxyUdp(owner, proxy) {
-  const probe = socksRelaysUdp(proxy);
-  proxyUdpProbes.set(owner, probe);
-  const udp = await probe;
-  if (proxyUdpProbes.get(owner) !== probe)
-    return;
-  proxyUdpProbes.delete(owner);
-  Services.prefs.getDefaultBranch('roverfox.s.').setCharPref(`webrtc_proxy_udp_${owner}`, udp ? '1' : '0');
+function hideContainers() {
+  const service = ContextualIdentityService;
+  const isHidden = userContextId => hiddenContainers.has(Number(userContextId));
+  const {getPublicIdentities, getPublicUserContextIds, getPublicIdentityFromId, getUserContextLabel} = service;
+  service.getPublicIdentities = () => getPublicIdentities.call(service).filter(identity => !isHidden(identity.userContextId));
+  service.getPublicUserContextIds = () => getPublicUserContextIds.call(service).filter(id => !isHidden(id));
+  service.getPublicIdentityFromId = id => isHidden(id) ? undefined : getPublicIdentityFromId.call(service, id);
+  service.getUserContextLabel = id => isHidden(id) ? '' : getUserContextLabel.call(service, id);
 }
 
-async function socksRelaysUdp(proxy) {
-  if (proxy?.type !== 'socks')
-    return false;
-  const sts = Cc['@mozilla.org/network/socket-transport-service;1'].getService(Ci.nsISocketTransportService);
-  const transport = sts.createTransport([], bareHost(proxy.host), proxy.port, null, null);
-  const input = transport.openInputStream(0, 0, 0).QueryInterface(Ci.nsIAsyncInputStream);
-  const output = transport.openOutputStream(0, 0, 0).QueryInterface(Ci.nsIAsyncOutputStream);
-  const reader = Cc['@mozilla.org/binaryinputstream;1'].createInstance(Ci.nsIBinaryInputStream);
-  reader.setInputStream(input);
-  const writer = Cc['@mozilla.org/binaryoutputstream;1'].createInstance(Ci.nsIBinaryOutputStream);
-  writer.setOutputStream(output);
-  const send = bytes => new Promise((resolve, reject) => output.asyncWait({
-    onOutputStreamReady() {
-      try {
-        writer.writeByteArray(bytes);
-        resolve();
-      } catch (e) {
-        reject(e);
-      }
-    },
-  }, 0, 0, Services.tm.mainThread));
-  const received = [];
-  const read = async count => {
-    while (received.length < count) {
-      await new Promise(resolve => input.asyncWait({onInputStreamReady: resolve}, 0, 0, Services.tm.mainThread));
-      // Throws once the proxy has closed the connection.
-      received.push(...reader.readByteArray(input.available()));
-    }
-    return received.splice(0, count);
-  };
-  const utf8 = text => Array.from(new TextEncoder().encode(text || ''));
-  const associate = async () => {
-    // Both methods, so a proxy that wants credentials Juggler has not got yet
-    // asks for them and is told nothing, rather than seeing a session without.
-    await send([5, 2, 0, 2]);
-    const [, method] = await read(2);
-    if (method === 2) {
-      if (!proxy.username && !proxy.password)
-        return false;
-      const username = utf8(proxy.username);
-      const password = utf8(proxy.password);
-      await send([1, username.length, ...username, password.length, ...password]);
-      if ((await read(2))[1] !== 0)
-        return false;
-    } else if (method !== 0) {
-      return false;
-    }
-    await send([5, 3, 0, 1, 0, 0, 0, 0, 0, 0]);
-    const [, reply] = await read(2);
-    return reply === 0;
-  };
-  let timer;
-  try {
-    return await Promise.race([
-      associate(),
-      new Promise(resolve => timer = setTimeout(() => resolve(false), kSocksProbeMs)),
-    ]);
-  } catch (e) {
-    return false;
-  } finally {
-    clearTimeout(timer);
-    transport.close(Cr.NS_OK);
-  }
-}
-
-// Camoufox: every juggler browser context is a Firefox container. A PUBLIC
-// container renders its name ("JUGGLER <id>") and colour in the URL bar and the
-// tab strip -- a visible automation cue a real Firefox never shows. The
-// userContextId (not the public flag) is what isolates cookies and storage, so
-// keep the identity but mark it non-public: tabbrowser's indicator and the
-// container menus only render public identities. ContextualIdentityService.remove()
-// only deletes public identities, so flip the flag back before removing.
-function setIdentityPublic(userContextId, isPublic) {
-  const record = (ContextualIdentityService._identities || []).find(i => i.userContextId == userContextId);
-  if (record)
-    record.public = isPublic;
-}
 const HUNDRED_YEARS = 60 * 60 * 24 * 365 * 100;
 
 // Capture rate for the compositor-backed screencast. Playwright muxes at 25fps
@@ -365,15 +284,13 @@ export class TargetRegistry {
       recordProxied('browser');
 
     // Cleanup containers from previous runs (if any)
-    ContextualIdentityService.ensureDataReady();
-    const staleIds = (ContextualIdentityService._identities || [])
-        .filter(identity => identity.name && identity.name.startsWith(IDENTITY_NAME))
-        .map(identity => identity.userContextId);
-    for (const userContextId of staleIds) {
-      setIdentityPublic(userContextId, true);
-      ContextualIdentityService.remove(userContextId);
-      ContextualIdentityService.closeContainerTabs(userContextId);
+    for (const {name, userContextId} of ContextualIdentityService.getPublicIdentities()) {
+      if (name && name.startsWith(IDENTITY_NAME)) {
+        ContextualIdentityService.remove(userContextId);
+        ContextualIdentityService.closeContainerTabs(userContextId);
+      }
     }
+    hideContainers();
 
     this._defaultContext = new BrowserContext(this, undefined, undefined);
 
@@ -595,7 +512,6 @@ export class TargetRegistry {
     this._browserProxy = withProxyAuth(proxy, this._launchProxyAuth);
     recordProxied('browser');
     this._updateProxiesWithSameAuthCacheAndDifferentCredentials();
-    return recordProxyUdp('browser', this._browserProxy);
   }
 
   getProxyInfo(channel) {
@@ -1131,6 +1047,15 @@ export class PageTarget {
     this.updateForcedColorsOverride(browsingContext);
     this.updateForceOffline(browsingContext);
     this.updateCacheDisabled(browsingContext);
+    this.updateLanguageOverride(browsingContext);
+  }
+
+  // What navigator.language(s) reads (dom/base/Navigator.cpp). Firefox takes it
+  // from the parent process only; main.js sets the docShell's, which ICU and
+  // JavaScript's default locale follow.
+  updateLanguageOverride(browsingContext = undefined) {
+    browsingContext ||= this._linkedBrowser.browsingContext;
+    browsingContext.languageOverride = this._browserContext.crossProcessCookie.settings.locale || '';
   }
 
   updateForceOffline(browsingContext = undefined) {
@@ -1746,7 +1671,7 @@ class BrowserContext {
     if (browserContextId !== undefined) {
       const identity = ContextualIdentityService.create(IDENTITY_NAME + browserContextId);
       this.userContextId = identity.userContextId;
-      setIdentityPublic(this.userContextId, false);
+      hiddenContainers.add(this.userContextId);
     }
     this._principals = [];
     // Maps origins to the permission lists.
@@ -1814,7 +1739,6 @@ class BrowserContext {
   async destroy() {
     this.closing = true;
     if (this.userContextId !== 0) {
-      setIdentityPublic(this.userContextId, true);
       ContextualIdentityService.remove(this.userContextId);
       for (const page of this.pages)
         page.close();
@@ -1841,7 +1765,6 @@ class BrowserContext {
     this._proxy = withProxyAuth(proxy, this._proxyAuth);
     recordProxied(this.userContextId);
     this._registry._updateProxiesWithSameAuthCacheAndDifferentCredentials();
-    return recordProxyUdp(this.userContextId, this._proxy);
   }
 
   setIgnoreHTTPSErrors(ignoreHTTPSErrors) {
@@ -1902,8 +1825,6 @@ class BrowserContext {
       this._proxyAuth = auth;
       this._proxy = withProxyAuth(this._proxy, auth);
       this._registry._updateProxiesWithSameAuthCacheAndDifferentCredentials();
-      if (this._proxy)
-        await recordProxyUdp(this.userContextId, this._proxy);
     }
     this.crossProcessCookie.initScripts = rest;
     this._updateCrossProcessCookie();
@@ -1919,6 +1840,10 @@ class BrowserContext {
   async applySetting(name, value) {
     this.crossProcessCookie.settings[name] = value;
     this._updateCrossProcessCookie();
+    if (name === 'locale') {
+      for (const page of this.pages)
+        page.updateLanguageOverride();
+    }
     await Promise.all(Array.from(this.pages).map(page => page.applyContextSetting(name, value)));
   }
 

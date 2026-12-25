@@ -2473,6 +2473,9 @@ def test_everything_a_package_ships_from_the_repo_is_a_browser_input():
             if not path.startswith(("~", "/")):
                 shipped.add(f"browser/{path}")
     assert "browser/bundle/fontconfig" in shipped, "the --includes parse no longer finds the packaged files"
+    # Built from browser/scripts by the same target, right before it is packaged.
+    assert "bash scripts/build-avcodec.sh $(arch) bundle/avcodec\n" in makefile
+    shipped.discard("browser/bundle/avcodec/libaliasmode-avcodec.so")
     uncovered = {
         p for p in shipped
         if p not in BROWSER_FILES and not any(p == d or p.startswith(f"{d}/") for d in BROWSER_DIRS)

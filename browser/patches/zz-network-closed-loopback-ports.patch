@@ -1,5 +1,5 @@
 diff --git a/dom/media/webrtc/transport/ipc/WebrtcTCPSocket.cpp b/dom/media/webrtc/transport/ipc/WebrtcTCPSocket.cpp
-index 06b2e75f6c..bad2d7fb10 100644
+index dd21529222..58a9964e70 100644
 --- a/dom/media/webrtc/transport/ipc/WebrtcTCPSocket.cpp
 +++ b/dom/media/webrtc/transport/ipc/WebrtcTCPSocket.cpp
 @@ -9,6 +9,8 @@
@@ -19,7 +19,7 @@ index 06b2e75f6c..bad2d7fb10 100644
  #include "nsIProtocolProxyService.h"
  #include "nsISocketTransport.h"
  #include "nsISocketTransportService.h"
-@@ -191,6 +194,23 @@ nsresult WebrtcTCPSocket::Open(
+@@ -193,6 +196,23 @@ nsresult WebrtcTCPSocket::Open(
    mLocalPort = aLocalPort;
    mProxyConfig = aProxyConfig;
  
@@ -43,9 +43,9 @@ index 06b2e75f6c..bad2d7fb10 100644
    if (!mProxyConfig.isSome()) {
      OpenWithoutHttpProxy(nullptr);
      return NS_OK;
-@@ -319,6 +339,10 @@ void WebrtcTCPSocket::OpenWithoutHttpProxy(nsIProxyInfo* aSocksProxyInfo) {
-     return;
-   }
+@@ -315,6 +335,10 @@ void WebrtcTCPSocket::OpenWithoutHttpProxy(nsIProxyInfo* aSocksProxyInfo) {
+ 
+   int32_t port = NS_GetRealPort(mURI);
  
 +  if (mClosedPort && (!aSocksProxyInfo || mProxyType == "direct")) {
 +    port = *mClosedPort;
@@ -55,7 +55,7 @@ index 06b2e75f6c..bad2d7fb10 100644
    if (mTls) {
      socketTypes.AppendElement("ssl"_ns);
 diff --git a/dom/media/webrtc/transport/ipc/WebrtcTCPSocket.h b/dom/media/webrtc/transport/ipc/WebrtcTCPSocket.h
-index c6324a4745..1e3202f6a8 100644
+index 5e2e7d7e95..d097b44b0c 100644
 --- a/dom/media/webrtc/transport/ipc/WebrtcTCPSocket.h
 +++ b/dom/media/webrtc/transport/ipc/WebrtcTCPSocket.h
 @@ -74,6 +74,9 @@ class WebrtcTCPSocket : public nsIHttpUpgradeListener,
@@ -342,10 +342,10 @@ index 0000000000..415a9e00d2
 +
 +#endif  // mozilla_net_ClosedLoopbackPorts_h
 diff --git a/netwerk/base/moz.build b/netwerk/base/moz.build
-index dde0f0da60..b1ebbdc5fd 100644
+index 4ad95d800e..215010a93d 100644
 --- a/netwerk/base/moz.build
 +++ b/netwerk/base/moz.build
-@@ -162,6 +162,7 @@ EXPORTS.mozilla += [
+@@ -163,6 +163,7 @@ EXPORTS.mozilla += [
  EXPORTS.mozilla.net += [
      "CacheInfoIPCTypes.h",
      "CaptivePortalService.h",
@@ -353,9 +353,9 @@ index dde0f0da60..b1ebbdc5fd 100644
      "ContentRange.h",
      "Dashboard.h",
      "DashboardTypes.h",
-@@ -258,6 +259,11 @@ UNIFIED_SOURCES += [
-     "TRRLoadInfo.cpp",
- ]
+@@ -263,6 +264,11 @@ if CONFIG["MOZ_ENTERPRISE"]:
+     EXPORTS += ["nsNetworkInterface.h"]
+     UNIFIED_SOURCES += ["nsNetworkInterface.cpp"]
  
 +# AliasMode: not unified, since MaskConfig.hpp brings in windows.h on Windows.
 +SOURCES += [
@@ -365,7 +365,7 @@ index dde0f0da60..b1ebbdc5fd 100644
  if CONFIG["FUZZING"]:
      SOURCES += [
          "FuzzyLayer.cpp",
-@@ -311,6 +317,7 @@ FINAL_LIBRARY = "xul"
+@@ -324,6 +330,7 @@ FINAL_LIBRARY = "xul"
  
  LOCAL_INCLUDES += [
      "!/xpcom/components",
@@ -374,7 +374,7 @@ index dde0f0da60..b1ebbdc5fd 100644
      "/dom/base",
      "/js/xpconnect/src",
 diff --git a/netwerk/protocol/http/nsHttpChannel.cpp b/netwerk/protocol/http/nsHttpChannel.cpp
-index b853659920..bc4a352039 100644
+index e431e74b10..6721b49723 100644
 --- a/netwerk/protocol/http/nsHttpChannel.cpp
 +++ b/netwerk/protocol/http/nsHttpChannel.cpp
 @@ -64,6 +64,7 @@
@@ -385,7 +385,7 @@ index b853659920..bc4a352039 100644
  #include "mozilla/net/CookieJarSettings.h"
  #include "mozilla/net/CookieServiceParent.h"
  #include "mozilla/net/NeckoChannelParams.h"
-@@ -8194,18 +8195,31 @@ nsresult nsHttpChannel::BeginConnect() {
+@@ -8227,18 +8228,31 @@ nsresult nsHttpChannel::BeginConnect() {
    gHttpHandler->MaybeAddAltSvcForTesting(mURI, mUsername, mPrivateBrowsing,
                                           mCallbacks, originAttributes);
  
@@ -423,7 +423,7 @@ index b853659920..bc4a352039 100644
        bool dedicated = true;
        nsresult rv;
        nsCOMPtr<WebTransportConnectionSettings> wtconSettings =
-@@ -8214,13 +8228,15 @@ nsresult nsHttpChannel::BeginConnect() {
+@@ -8247,13 +8261,15 @@ nsresult nsHttpChannel::BeginConnect() {
        nsIWebTransport::HTTPVersion httpVersion;
        (void)wtconSettings->GetHttpVersion(&httpVersion);
        if (httpVersion == nsIWebTransport::HTTPVersion::h2) {
@@ -442,10 +442,10 @@ index b853659920..bc4a352039 100644
 +                                            connectUser, proxyInfo,
 +                                            originAttributes, isHttps, true,
 +                                            true);
-       }
-       wtconSettings->GetDedicated(&dedicated);
-       if (dedicated) {
-@@ -8230,7 +8246,7 @@ nsresult nsHttpChannel::BeginConnect() {
+         // WebTransport over HTTP/2 is not fully implemented, so don't let the
+         // session fall back to a TCP connection.
+         if (!StaticPrefs::network_webtransport_http2_enabled()) {
+@@ -8269,7 +8285,7 @@ nsresult nsHttpChannel::BeginConnect() {
                         .Finalize();
        }
      } else {
@@ -454,7 +454,7 @@ index b853659920..bc4a352039 100644
                                            proxyInfo, originAttributes, isHttps);
      }
  #ifdef FUZZING
-@@ -8246,6 +8262,7 @@ nsresult nsHttpChannel::BeginConnect() {
+@@ -8285,6 +8301,7 @@ nsresult nsHttpChannel::BeginConnect() {
  
    RefPtr<AltSvcMapping> mapping;
    if (!mConnectionInfo && LoadAllowAltSvc() &&  // per channel
@@ -463,18 +463,18 @@ index b853659920..bc4a352039 100644
        !(mLoadFlags & LOAD_FRESH_CONNECTION) &&
        AltSvcMapping::AcceptableProxy(proxyInfo) &&
 diff --git a/netwerk/protocol/http/nsHttpHandler.cpp b/netwerk/protocol/http/nsHttpHandler.cpp
-index 9c8c631197..7c35ae7d39 100644
+index ff550baa33..26fe164d57 100644
 --- a/netwerk/protocol/http/nsHttpHandler.cpp
 +++ b/netwerk/protocol/http/nsHttpHandler.cpp
-@@ -45,6 +45,7 @@
+@@ -44,6 +44,7 @@
  #include "mozilla/glean/NetwerkProtocolHttpMetrics.h"
  #include "mozilla/intl/LocaleService.h"
  #include "mozilla/ipc/URIUtils.h"
 +#include "mozilla/net/ClosedLoopbackPorts.h"
- #include "mozilla/net/HttpConnectionMgrParent.h"
  #include "mozilla/net/NeckoChild.h"
  #include "mozilla/net/NeckoParent.h"
-@@ -2593,8 +2594,14 @@ nsresult nsHttpHandler::SpeculativeConnectInternal(
+ #include "mozilla/net/RequestContextService.h"
+@@ -2551,8 +2552,14 @@ nsresult nsHttpHandler::SpeculativeConnectInternal(
    nsAutoCString username;
    aURI->GetUsername(username);
  
@@ -490,7 +490,7 @@ index 9c8c631197..7c35ae7d39 100644
      mapping = gHttpHandler->GetAltServiceMapping(
          scheme, host, port, originAttributes.IsPrivateBrowsing(),
          originAttributes, true, true);
-@@ -2604,8 +2611,9 @@ nsresult nsHttpHandler::SpeculativeConnectInternal(
+@@ -2562,8 +2569,9 @@ nsresult nsHttpHandler::SpeculativeConnectInternal(
    if (mapping) {
      mapping->GetConnectionInfo(getter_AddRefs(ci), nullptr, originAttributes);
    } else {

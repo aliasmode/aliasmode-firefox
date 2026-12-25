@@ -9,7 +9,7 @@ diff --git a/dom/canvas/DrawTargetWebgl.cpp b/dom/canvas/DrawTargetWebgl.cpp
  #include "mozilla/gfx/Scale.h"
  #include "mozilla/gfx/Swizzle.h"
  #include "mozilla/gfx/gfxVars.h"
-@@ -1685,6 +1686,20 @@ void SharedContextWebgl::ResetPathVertexBuffer() {
+@@ -1721,6 +1722,20 @@ void SharedContextWebgl::ResetPathVertexBuffer() {
  // How much to downscale blur inputs.
  #define BLUR_ACCEL_DOWNSCALE_ITERS 2
  
@@ -30,73 +30,47 @@ diff --git a/dom/canvas/DrawTargetWebgl.cpp b/dom/canvas/DrawTargetWebgl.cpp
  // Attempts to create all shaders and resources to be used for drawing commands.
  // Returns whether or not this succeeded.
  bool SharedContextWebgl::CreateShaders() {
-@@ -1749,11 +1764,13 @@ bool SharedContextWebgl::CreateShaders() {
+@@ -1788,6 +1803,7 @@ bool SharedContextWebgl::CreateShaders() {
          "varying vec4 v_clipdist;\n"
          "varying vec4 v_dist;\n"
          "varying float v_alpha;\n"
 +        PROFILE_COVER_GLSL
          "void main() {\n"
-         "   float clip = texture2D(u_clipmask, v_cliptc).r;\n"
+         "   vec4 color = u_color;\n"
+         "   if (u_texmode) {\n"
+@@ -1800,6 +1816,7 @@ bool SharedContextWebgl::CreateShaders() {
          "   vec4 dist = min(v_dist, v_clipdist);\n"
          "   dist.xy = min(dist.xy, dist.zw);\n"
          "   float aa = clamp(min(dist.x, dist.y), 0.0, v_alpha);\n"
 +        "   aa = profile_cover(aa);\n"
-         "   gl_FragColor = clip * aa * u_color;\n"
+         "   gl_FragColor = clip * aa * color;\n"
          "}\n";
      RefPtr<WebGLShader> vsId = mWebgl->CreateShader(LOCAL_GL_VERTEX_SHADER);
-@@ -1782,9 +1799,10 @@ bool SharedContextWebgl::CreateShaders() {
-     mSolidProgramColor = GetUniformLocation(mSolidProgram, "u_color");
-     mSolidProgramClipMask = GetUniformLocation(mSolidProgram, "u_clipmask");
-     mSolidProgramClipBounds = GetUniformLocation(mSolidProgram, "u_clipbounds");
-+    mSolidProgramWave = GetUniformLocation(mSolidProgram, "u_wave");
-     if (!mSolidProgramViewport || !mSolidProgramAA || !mSolidProgramTransform ||
-         !mSolidProgramColor || !mSolidProgramClipMask ||
--        !mSolidProgramClipBounds) {
-+        !mSolidProgramClipBounds || !mSolidProgramWave) {
-       return false;
-     }
-     mWebgl->UseProgram(mSolidProgram);
-@@ -1838,6 +1856,7 @@ bool SharedContextWebgl::CreateShaders() {
-         "varying vec4 v_clipdist;\n"
-         "varying vec4 v_dist;\n"
-         "varying float v_alpha;\n"
-+        PROFILE_COVER_GLSL
-         "void main() {\n"
-         "   highp vec2 tc = clamp(v_texcoord, u_texbounds.xy,\n"
-         "                         u_texbounds.zw);\n"
-@@ -1846,6 +1865,7 @@ bool SharedContextWebgl::CreateShaders() {
-         "   vec4 dist = min(v_dist, v_clipdist);\n"
-         "   dist.xy = min(dist.xy, dist.zw);\n"
-         "   float aa = clamp(min(dist.x, dist.y), 0.0, v_alpha);\n"
-+        "   aa = profile_cover(aa);\n"
-         "   gl_FragColor = clip * aa * u_color *\n"
-         "                  mix(image, image.rrrr, u_swizzle);\n"
-         "}\n";
-@@ -1879,10 +1899,12 @@ bool SharedContextWebgl::CreateShaders() {
-     mImageProgramSampler = GetUniformLocation(mImageProgram, "u_sampler");
+@@ -1833,11 +1850,12 @@ bool SharedContextWebgl::CreateShaders() {
      mImageProgramClipMask = GetUniformLocation(mImageProgram, "u_clipmask");
      mImageProgramClipBounds = GetUniformLocation(mImageProgram, "u_clipbounds");
+     mImageProgramTexMode = GetUniformLocation(mImageProgram, "u_texmode");
 +    mImageProgramWave = GetUniformLocation(mImageProgram, "u_wave");
      if (!mImageProgramViewport || !mImageProgramAA || !mImageProgramTransform ||
          !mImageProgramTexMatrix || !mImageProgramTexBounds ||
          !mImageProgramSwizzle || !mImageProgramColor || !mImageProgramSampler ||
--        !mImageProgramClipMask || !mImageProgramClipBounds) {
-+        !mImageProgramClipMask || !mImageProgramClipBounds ||
-+        !mImageProgramWave) {
+         !mImageProgramClipMask || !mImageProgramClipBounds ||
+-        !mImageProgramTexMode) {
++        !mImageProgramTexMode || !mImageProgramWave) {
        return false;
      }
      mWebgl->UseProgram(mImageProgram);
-@@ -3225,6 +3247,9 @@ bool SharedContextWebgl::DrawRectAccel(
+@@ -3229,6 +3247,9 @@ bool SharedContextWebgl::DrawRectAccel(
        Array<float, 1> aaData = {aVertexRange ? 0.0f : 1.0f};
-       MaybeUniformData(LOCAL_GL_FLOAT, mSolidProgramAA, aaData,
-                        mSolidProgramUniformState.mAA);
-+      MaybeUniformData(LOCAL_GL_FLOAT_VEC4, mSolidProgramWave,
+       MaybeUniformData(LOCAL_GL_FLOAT, mImageProgramAA, aaData,
+                        mImageProgramUniformState.mAA);
++      MaybeUniformData(LOCAL_GL_FLOAT_VEC4, mImageProgramWave,
 +                       profile_raster::CoverWave(aVertexRange),
-+                       mSolidProgramUniformState.mWave);
++                       mImageProgramUniformState.mWave);
  
        // Offset the clip AA bounds by 0.5 to ensure AA falls to 0 at pixel
        // boundary.
-@@ -3422,6 +3447,9 @@ bool SharedContextWebgl::DrawRectAccel(
+@@ -3430,6 +3451,9 @@ bool SharedContextWebgl::DrawRectAccel(
                : 1.0f};
        MaybeUniformData(LOCAL_GL_FLOAT, mImageProgramAA, aaData,
                         mImageProgramUniformState.mAA);
@@ -106,47 +80,31 @@ diff --git a/dom/canvas/DrawTargetWebgl.cpp b/dom/canvas/DrawTargetWebgl.cpp
  
        // Offset the clip AA bounds by 0.5 to ensure AA falls to 0 at pixel
        // boundary.
-@@ -5061,6 +5089,9 @@ already_AddRefed<TextureHandle> SharedContextWebgl::DrawStrokeMask(
+@@ -5073,6 +5097,9 @@ already_AddRefed<TextureHandle> SharedContextWebgl::DrawStrokeMask(
    Array<float, 1> aaData = {0.0f};
-   MaybeUniformData(LOCAL_GL_FLOAT, mSolidProgramAA, aaData,
-                    mSolidProgramUniformState.mAA);
-+  MaybeUniformData(LOCAL_GL_FLOAT_VEC4, mSolidProgramWave,
+   MaybeUniformData(LOCAL_GL_FLOAT, mImageProgramAA, aaData,
+                    mImageProgramUniformState.mAA);
++  MaybeUniformData(LOCAL_GL_FLOAT_VEC4, mImageProgramWave,
 +                   profile_raster::CoverWave(true),
-+                   mSolidProgramUniformState.mWave);
++                   mImageProgramUniformState.mWave);
    Array<float, 4> clipData = {-0.5f, -0.5f, float(texBounds.width) + 0.5f,
                                float(texBounds.height) + 0.5f};
-   MaybeUniformData(LOCAL_GL_FLOAT_VEC4, mSolidProgramClipBounds, clipData,
+   MaybeUniformData(LOCAL_GL_FLOAT_VEC4, mImageProgramClipBounds, clipData,
 diff --git a/dom/canvas/DrawTargetWebgl.h b/dom/canvas/DrawTargetWebgl.h
 --- a/dom/canvas/DrawTargetWebgl.h
 +++ b/dom/canvas/DrawTargetWebgl.h
-@@ -151,6 +151,7 @@ class SharedContextWebgl : public mozilla::RefCounted<SharedContextWebgl>,
-   Maybe<uint32_t> mSolidProgramColor;
-   Maybe<uint32_t> mSolidProgramClipMask;
-   Maybe<uint32_t> mSolidProgramClipBounds;
-+  Maybe<uint32_t> mSolidProgramWave;
-   RefPtr<WebGLProgram> mImageProgram;
-   Maybe<uint32_t> mImageProgramViewport;
-   Maybe<uint32_t> mImageProgramAA;
-@@ -162,6 +163,7 @@ class SharedContextWebgl : public mozilla::RefCounted<SharedContextWebgl>,
-   Maybe<uint32_t> mImageProgramSampler;
+@@ -156,6 +156,7 @@ class SharedContextWebgl : public mozilla::RefCounted<SharedContextWebgl>,
    Maybe<uint32_t> mImageProgramClipMask;
    Maybe<uint32_t> mImageProgramClipBounds;
+   Maybe<uint32_t> mImageProgramTexMode;
 +  Maybe<uint32_t> mImageProgramWave;
    RefPtr<WebGLProgram> mBlurProgram;
    Maybe<uint32_t> mBlurProgramViewport;
    Maybe<uint32_t> mBlurProgramTransform;
-@@ -191,6 +193,7 @@ class SharedContextWebgl : public mozilla::RefCounted<SharedContextWebgl>,
-     Maybe<Array<float, 6>> mTransform;
-     Maybe<Array<float, 4>> mColor;
-     Maybe<Array<float, 4>> mClipBounds;
-+    Maybe<Array<float, 8>> mWave;
-   } mSolidProgramUniformState;
- 
-   struct ImageProgramUniformState {
-@@ -202,6 +205,7 @@ class SharedContextWebgl : public mozilla::RefCounted<SharedContextWebgl>,
-     Maybe<Array<float, 4>> mColor;
+@@ -189,6 +190,7 @@ class SharedContextWebgl : public mozilla::RefCounted<SharedContextWebgl>,
      Maybe<Array<float, 1>> mSwizzle;
      Maybe<Array<float, 4>> mClipBounds;
+     Maybe<Array<int32_t, 1>> mTexMode;
 +    Maybe<Array<float, 8>> mWave;
    } mImageProgramUniformState;
  
@@ -342,7 +300,7 @@ diff --git a/gfx/2d/moz.build b/gfx/2d/moz.build
      "Quaternion.h",
      "RecordedEvent.h",
      "RecordingTypes.h",
-@@ -173,6 +174,7 @@ UNIFIED_SOURCES += [
+@@ -199,6 +200,7 @@ UNIFIED_SOURCES += [
  
  SOURCES += [
      "InlineTranslator.cpp",
@@ -350,7 +308,7 @@ diff --git a/gfx/2d/moz.build b/gfx/2d/moz.build
  ]
  
  if CONFIG["TARGET_CPU"] == "aarch64" or CONFIG["BUILD_ARM_NEON"]:
-@@ -203,6 +205,7 @@ if CONFIG["MOZ_WIDGET_TOOLKIT"] in ("android", "gtk"):
+@@ -234,6 +236,7 @@ if CONFIG["MOZ_WIDGET_TOOLKIT"] in ("android", "gtk"):
  
  LOCAL_INCLUDES += CONFIG["SKIA_INCLUDES"]
  LOCAL_INCLUDES += [
@@ -675,7 +633,7 @@ diff --git a/gfx/skia/skia/src/ports/SkScalerContext_win_dw.cpp b/gfx/skia/skia/
 diff --git a/toolkit/components/resistfingerprinting/nsRFPService.cpp b/toolkit/components/resistfingerprinting/nsRFPService.cpp
 --- a/toolkit/components/resistfingerprinting/nsRFPService.cpp
 +++ b/toolkit/components/resistfingerprinting/nsRFPService.cpp
-@@ -343,6 +343,18 @@ bool nsRFPService::IsRFPEnabledFor(
+@@ -337,6 +337,18 @@ bool nsRFPService::IsRFPEnabledFor(
      return false;
    }
  

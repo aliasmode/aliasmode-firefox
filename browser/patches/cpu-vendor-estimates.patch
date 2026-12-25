@@ -1,18 +1,18 @@
 diff --git a/config/external/gkcodecs/gkcodecs.symbols b/config/external/gkcodecs/gkcodecs.symbols
-index df93d763dd..780c9ef7e3 100644
+index 04a084ef6e..7973243c79 100644
 --- a/config/external/gkcodecs/gkcodecs.symbols
 +++ b/config/external/gkcodecs/gkcodecs.symbols
-@@ -106,6 +106,9 @@ opus_packet_parse
+@@ -107,6 +107,9 @@ opus_packet_parse
  opus_strerror
  opus_multistream_encode_float
  opus_multistream_surround_encoder_create
 +opus_mozilla_set_cpu_estimates
 +opus_mozilla_set_emulate_arm64
 +opus_mozilla_set_emulate_x86
+ #endif
  vorbis_block_clear
  vorbis_block_init
- vorbis_comment_clear
-@@ -146,6 +149,7 @@ vpx_codec_enc_config_set
+@@ -148,6 +151,7 @@ vpx_codec_enc_config_set
  vpx_codec_enc_init_multi_ver
  vpx_codec_enc_init_ver
  vpx_codec_encode
@@ -21,7 +21,7 @@ index df93d763dd..780c9ef7e3 100644
  vpx_codec_error
  vpx_codec_error_detail
 diff --git a/dom/media/encoder/OpusTrackEncoder.cpp b/dom/media/encoder/OpusTrackEncoder.cpp
-index d23e27a0ab..b90cca3b71 100644
+index 7ee125710b..0854edf55e 100644
 --- a/dom/media/encoder/OpusTrackEncoder.cpp
 +++ b/dom/media/encoder/OpusTrackEncoder.cpp
 @@ -4,6 +4,7 @@
@@ -41,7 +41,7 @@ index d23e27a0ab..b90cca3b71 100644
                                   OPUS_APPLICATION_AUDIO, &error);
  
 diff --git a/dom/media/platforms/ffmpeg/FFmpegAudioDecoder.cpp b/dom/media/platforms/ffmpeg/FFmpegAudioDecoder.cpp
-index c80630f200..fa20cf4f05 100644
+index 7eaefcbbea..acd3b0dfd8 100644
 --- a/dom/media/platforms/ffmpeg/FFmpegAudioDecoder.cpp
 +++ b/dom/media/platforms/ffmpeg/FFmpegAudioDecoder.cpp
 @@ -12,6 +12,7 @@
@@ -62,7 +62,7 @@ index c80630f200..fa20cf4f05 100644
      // stereo channels by 180-degree out of phase. This improves quality, but
      // needs to be disabled when the output is downmixed to mono.
 diff --git a/dom/media/platforms/ffmpeg/FFmpegAudioEncoder.cpp b/dom/media/platforms/ffmpeg/FFmpegAudioEncoder.cpp
-index 723c75580e..4d3deadfbe 100644
+index 81b8b0b41f..da92f02617 100644
 --- a/dom/media/platforms/ffmpeg/FFmpegAudioEncoder.cpp
 +++ b/dom/media/platforms/ffmpeg/FFmpegAudioEncoder.cpp
 @@ -9,6 +9,7 @@
@@ -84,12 +84,12 @@ index 723c75580e..4d3deadfbe 100644
    auto r = AllocateCodecContext(/* aHardware */ false);
    if (r.isErr()) {
 diff --git a/dom/media/platforms/ffmpeg/FFmpegVideoEncoder.cpp b/dom/media/platforms/ffmpeg/FFmpegVideoEncoder.cpp
-index 274a5afc5a..73a5341684 100644
+index 0cac33a4ec..8d13711bf6 100644
 --- a/dom/media/platforms/ffmpeg/FFmpegVideoEncoder.cpp
 +++ b/dom/media/platforms/ffmpeg/FFmpegVideoEncoder.cpp
-@@ -30,6 +30,17 @@
- #endif
+@@ -29,6 +29,17 @@
  #include "nsStringFwd.h"
+ #include "nsXULAppAPI.h"
  
 +#if defined(FFVPX_VERSION) && !defined(MOZ_SYSTEM_LIBVPX)
 +// Defined in gkcodecs by media/libvpx (vpx/vpx_encoder.h).
@@ -102,10 +102,10 @@ index 274a5afc5a..73a5341684 100644
 +#  endif
 +#endif
 +
- // The ffmpeg namespace is introduced to avoid the PixelFormat's name conflicts
- // with MediaDataEncoder::PixelFormat in MediaDataEncoder class scope.
+ // The ffmpeg namespace keeps libav's global enum PixelFormat apart from
+ // Gecko's ImagePixelFormat.
  namespace ffmpeg {
-@@ -684,6 +695,11 @@ MediaResult FFmpegVideoEncoder<LIBAV_VER>::InitEncoderInternal(bool aHardware) {
+@@ -701,6 +712,11 @@ MediaResult FFmpegVideoEncoder<LIBAV_VER>::InitEncoderInternal(bool aHardware) {
    SetContextBitrate();
  
    AVDictionary* options = nullptr;
@@ -118,7 +118,7 @@ index 274a5afc5a..73a5341684 100644
      return MediaResult(
          NS_ERROR_DOM_MEDIA_FATAL_ERR,
 diff --git a/dom/media/platforms/ffmpeg/ffvpx/FFVPXRuntimeLinker.cpp b/dom/media/platforms/ffmpeg/ffvpx/FFVPXRuntimeLinker.cpp
-index 99a6bd76a2..3db8111363 100644
+index 4d3eaf7529..e0382c7f63 100644
 --- a/dom/media/platforms/ffmpeg/ffvpx/FFVPXRuntimeLinker.cpp
 +++ b/dom/media/platforms/ffmpeg/ffvpx/FFVPXRuntimeLinker.cpp
 @@ -7,6 +7,7 @@
@@ -129,8 +129,8 @@ index 99a6bd76a2..3db8111363 100644
  #include "mozilla/ToString.h"
  #include "nsLocalFile.h"
  #include "nsXPCOMPrivate.h"
-@@ -180,6 +181,29 @@ void FFVPXRuntimeLinker::GetFFTFuncs(FFmpegFFTFuncs* aOutFuncs) {
-                      "ffvpx loaded without av_tx_init/av_tx_uninit");
+@@ -175,6 +176,29 @@ void FFVPXRuntimeLinker::GetFFTFuncs(FFmpegFFTFuncs* aOutFuncs) {
+   MOZ_ASSERT(sFFVPXLib.av_tx_init && sFFVPXLib.av_tx_uninit);
    aOutFuncs->init = sFFVPXLib.av_tx_init;
    aOutFuncs->uninit = sFFVPXLib.av_tx_uninit;
 +#if defined(__x86_64__) || defined(_M_X64)
@@ -821,10 +821,10 @@ index 0000000000..64dc7b48f8
 +template struct Engine<X86EmuArch>;
 +}  // namespace mozilla
 diff --git a/dom/media/webaudio/moz.build b/dom/media/webaudio/moz.build
-index 3bd802d715..826259a617 100644
+index a0c59ff0b0..9baef15371 100644
 --- a/dom/media/webaudio/moz.build
 +++ b/dom/media/webaudio/moz.build
-@@ -130,11 +130,14 @@ if CONFIG["TARGET_CPU"] == "aarch64" or CONFIG["BUILD_ARM_NEON"]:
+@@ -131,11 +131,14 @@ if CONFIG["TARGET_CPU"] == "aarch64" or CONFIG["BUILD_ARM_NEON"]:
      LOCAL_INCLUDES += ["/third_party/xsimd/include"]
      SOURCES += ["AudioNodeEngineNEON.cpp"]
      SOURCES["AudioNodeEngineNEON.cpp"].flags += CONFIG["NEON_FLAGS"]
@@ -841,7 +841,7 @@ index 3bd802d715..826259a617 100644
      SOURCES["AudioNodeEngineSSE2.cpp"].flags += CONFIG["SSE2_FLAGS"]
      if CONFIG["SSE4_2_FLAGS"]:
 diff --git a/gfx/skia/moz.build b/gfx/skia/moz.build
-index 7c81493630..449db70aa9 100644
+index 5dacf12c57..aec66514dc 100644
 --- a/gfx/skia/moz.build
 +++ b/gfx/skia/moz.build
 @@ -508,6 +508,7 @@ SOURCES += [
@@ -1591,7 +1591,7 @@ index 7ae979a931..0f45ce3d08 100644
          steps.fFlags.encode) {
          return false;
 diff --git a/gfx/skia/skia/src/core/SkOpts.cpp b/gfx/skia/skia/src/core/SkOpts.cpp
-index adfbdc30f0..6245760d93 100644
+index adfbdc30f0..b62468b668 100644
 --- a/gfx/skia/skia/src/core/SkOpts.cpp
 +++ b/gfx/skia/skia/src/core/SkOpts.cpp
 @@ -4,6 +4,7 @@
@@ -1884,7 +1884,7 @@ index 0000000000..747ae8cd9f
 +
 +#include "src/opts/SkOpts_ml3.cpp"
 diff --git a/gfx/skia/skia/src/opts/SkRasterPipeline_opts.h b/gfx/skia/skia/src/opts/SkRasterPipeline_opts.h
-index 9a0edd9594..711a5501b6 100644
+index 9a0edd9594..8a85848f74 100644
 --- a/gfx/skia/skia/src/opts/SkRasterPipeline_opts.h
 +++ b/gfx/skia/skia/src/opts/SkRasterPipeline_opts.h
 @@ -108,7 +108,11 @@ using NoCtx = const void*;
@@ -2000,7 +2000,7 @@ index 26578b6efd..2e87dec987 100644
      (defined(JS_CODEGEN_X64) || defined(JS_CODEGEN_X86))
  namespace JS {
 diff --git a/js/src/builtin/DataViewObject.cpp b/js/src/builtin/DataViewObject.cpp
-index 4a779d656b..afecad1a4c 100644
+index b18692b4e0..b8c837401a 100644
 --- a/js/src/builtin/DataViewObject.cpp
 +++ b/js/src/builtin/DataViewObject.cpp
 @@ -14,6 +14,7 @@
@@ -2011,7 +2011,7 @@ index 4a779d656b..afecad1a4c 100644
  #include "jit/InlinableNatives.h"
  #include "js/Conversions.h"
  #include "js/experimental/TypedData.h"  // JS_NewDataView
-@@ -578,6 +579,9 @@ bool DataViewObject::write(JSContext* cx, Handle<DataViewObject*> obj,
+@@ -581,6 +582,9 @@ bool DataViewObject::write(JSContext* cx, Handle<DataViewObject*> obj,
      if (js::SupportDifferentialTesting()) {
        value = JS::CanonicalizeNaN(static_cast<double>(value));
      }
@@ -2203,10 +2203,10 @@ index 8d1b3bf5df..17cc64a164 100644
  
    if (kind == ParseNodeKind::ModExpr) {
 diff --git a/js/src/jit/CacheIRCompiler.cpp b/js/src/jit/CacheIRCompiler.cpp
-index 1cf65a9bc4..9a3e787441 100644
+index 43d29836a2..e998a52793 100644
 --- a/js/src/jit/CacheIRCompiler.cpp
 +++ b/js/src/jit/CacheIRCompiler.cpp
-@@ -8252,6 +8252,9 @@ bool CacheIRCompiler::emitStoreDataViewValueResult(
+@@ -8255,6 +8255,9 @@ bool CacheIRCompiler::emitStoreDataViewValueResult(
    if (Scalar::isFloatingType(elementType) && js::SupportDifferentialTesting()) {
      masm.canonicalizeDoubleNaN(floatScratch0);
    }
@@ -2217,10 +2217,10 @@ index 1cf65a9bc4..9a3e787441 100644
    // Load the value into a gpr register.
    switch (elementType) {
 diff --git a/js/src/jit/CodeGenerator.cpp b/js/src/jit/CodeGenerator.cpp
-index ed329aea64..6a743cf124 100644
+index 69d81a3172..7f13392796 100644
 --- a/js/src/jit/CodeGenerator.cpp
 +++ b/js/src/jit/CodeGenerator.cpp
-@@ -19892,16 +19892,19 @@ void CodeGenerator::visitStoreDataViewElement(LStoreDataViewElement* lir) {
+@@ -20186,16 +20186,19 @@ void CodeGenerator::visitStoreDataViewElement(LStoreDataViewElement* lir) {
        break;
      case Scalar::Float16: {
        FloatRegister fvalue = ToFloatRegister(value);
@@ -2241,7 +2241,7 @@ index ed329aea64..6a743cf124 100644
        break;
      }
 diff --git a/js/src/jit/JitOptions.cpp b/js/src/jit/JitOptions.cpp
-index 64a142b361..0e85da2441 100644
+index 8ac65abb33..27560fa435 100644
 --- a/js/src/jit/JitOptions.cpp
 +++ b/js/src/jit/JitOptions.cpp
 @@ -58,6 +58,9 @@ T overrideDefault(const char* param, T dflt) {
@@ -2255,7 +2255,7 @@ index 64a142b361..0e85da2441 100644
    // Whether to perform expensive graph-consistency DEBUG-only assertions.
    // It can be useful to disable this to reduce DEBUG-compile time of large
 diff --git a/js/src/jit/JitOptions.h b/js/src/jit/JitOptions.h
-index 62a4a22b4d..2eae90be5c 100644
+index db7cc84f57..c397124a0a 100644
 --- a/js/src/jit/JitOptions.h
 +++ b/js/src/jit/JitOptions.h
 @@ -5,6 +5,7 @@
@@ -2319,7 +2319,7 @@ index 62a4a22b4d..2eae90be5c 100644
  #if defined(JS_CODEGEN_NONE)
    return false;
 diff --git a/js/src/jit/MIR.cpp b/js/src/jit/MIR.cpp
-index 2ae8a015fb..822c8b30da 100644
+index a2267c0841..96dadb3782 100644
 --- a/js/src/jit/MIR.cpp
 +++ b/js/src/jit/MIR.cpp
 @@ -369,13 +369,13 @@ static MConstant* EvaluateConstantOperands(TempAllocator& alloc,
@@ -2340,7 +2340,7 @@ index 2ae8a015fb..822c8b30da 100644
      case MDefinition::Opcode::Div:
        ret = NumberDiv(lhs, rhs);
 diff --git a/js/src/jit/MacroAssembler.cpp b/js/src/jit/MacroAssembler.cpp
-index 7c7c55fff1..e85aa3d56e 100644
+index 541d630700..303817fdb7 100644
 --- a/js/src/jit/MacroAssembler.cpp
 +++ b/js/src/jit/MacroAssembler.cpp
 @@ -75,11 +75,29 @@ TrampolinePtr MacroAssembler::preBarrierTrampoline(MIRType type) {
@@ -2374,10 +2374,10 @@ index 7c7c55fff1..e85aa3d56e 100644
      case Scalar::Float16:
        storeFloat16(value, dest, temp, volatileLiveRegs);
 diff --git a/js/src/jit/MacroAssembler.h b/js/src/jit/MacroAssembler.h
-index 5be27d414b..a0ebd97651 100644
+index 73ea19b942..2f219668af 100644
 --- a/js/src/jit/MacroAssembler.h
 +++ b/js/src/jit/MacroAssembler.h
-@@ -5521,6 +5521,9 @@ class MacroAssembler : public MacroAssemblerSpecific {
+@@ -5574,6 +5574,9 @@ class MacroAssembler : public MacroAssemblerSpecific {
      }
    }
  
@@ -2388,10 +2388,10 @@ index 5be27d414b..a0ebd97651 100644
    void storeToTypedFloatArray(Scalar::Type arrayType, FloatRegister value,
                                const T& dest, Register temp,
 diff --git a/js/src/jit/arm64/CodeGenerator-arm64.cpp b/js/src/jit/arm64/CodeGenerator-arm64.cpp
-index 3bc935b7de..4d976e6f71 100644
+index 83ef042c3f..37e0df85d0 100644
 --- a/js/src/jit/arm64/CodeGenerator-arm64.cpp
 +++ b/js/src/jit/arm64/CodeGenerator-arm64.cpp
-@@ -1484,18 +1484,19 @@ void CodeGenerator::visitMathD(LMathD* math) {
+@@ -1487,18 +1487,19 @@ void CodeGenerator::visitMathD(LMathD* math) {
    ARMFPRegister rhs(ToFloatRegister(math->rhs()), 64);
    ARMFPRegister output(ToFloatRegister(math->output()), 64);
  
@@ -2415,7 +2415,7 @@ index 3bc935b7de..4d976e6f71 100644
        break;
      default:
        MOZ_CRASH("unexpected opcode");
-@@ -1507,18 +1508,19 @@ void CodeGenerator::visitMathF(LMathF* math) {
+@@ -1510,18 +1511,19 @@ void CodeGenerator::visitMathF(LMathF* math) {
    ARMFPRegister rhs(ToFloatRegister(math->rhs()), 32);
    ARMFPRegister output(ToFloatRegister(math->output()), 32);
  
@@ -2440,7 +2440,7 @@ index 3bc935b7de..4d976e6f71 100644
      default:
        MOZ_CRASH("unexpected opcode");
 diff --git a/js/src/jit/arm64/MacroAssembler-arm64-inl.h b/js/src/jit/arm64/MacroAssembler-arm64-inl.h
-index 5833d445f3..dc7cb16a98 100644
+index 9cdb0e6dad..77cb344262 100644
 --- a/js/src/jit/arm64/MacroAssembler-arm64-inl.h
 +++ b/js/src/jit/arm64/MacroAssembler-arm64-inl.h
 @@ -9,9 +9,19 @@
@@ -2463,7 +2463,7 @@ index 5833d445f3..dc7cb16a98 100644
  //{{{ check_macroassembler_style
  
  void MacroAssembler::move64(Register64 src, Register64 dest) {
-@@ -434,13 +444,13 @@ void MacroAssembler::patchSub32FromStackPtr(CodeOffset offset, Imm32 imm) {
+@@ -443,13 +453,13 @@ void MacroAssembler::patchSub32FromStackPtr(CodeOffset offset, Imm32 imm) {
  }
  
  void MacroAssembler::addDouble(FloatRegister src, FloatRegister dest) {
@@ -2481,7 +2481,7 @@ index 5833d445f3..dc7cb16a98 100644
  }
  
  void MacroAssembler::sub32(Imm32 imm, Register dest) {
-@@ -500,13 +510,13 @@ void MacroAssembler::sub64(Imm64 imm, Register64 dest) {
+@@ -509,13 +519,13 @@ void MacroAssembler::sub64(Imm64 imm, Register64 dest) {
  }
  
  void MacroAssembler::subDouble(FloatRegister src, FloatRegister dest) {
@@ -2499,7 +2499,7 @@ index 5833d445f3..dc7cb16a98 100644
  }
  
  void MacroAssembler::mul32(Register rhs, Register srcDest) {
-@@ -599,13 +609,13 @@ void MacroAssembler::mulBy3(Register src, Register dest) {
+@@ -608,13 +618,13 @@ void MacroAssembler::mulBy3(Register src, Register dest) {
  }
  
  void MacroAssembler::mulFloat32(FloatRegister src, FloatRegister dest) {
@@ -2517,7 +2517,7 @@ index 5833d445f3..dc7cb16a98 100644
  }
  
  void MacroAssembler::mulDoublePtr(ImmPtr imm, Register temp,
-@@ -671,13 +681,13 @@ void MacroAssembler::remainder64(Register lhs, Register rhs, Register dest,
+@@ -680,13 +690,13 @@ void MacroAssembler::remainder64(Register lhs, Register rhs, Register dest,
  }
  
  void MacroAssembler::divFloat32(FloatRegister src, FloatRegister dest) {
@@ -2535,7 +2535,7 @@ index 5833d445f3..dc7cb16a98 100644
  }
  
  void MacroAssembler::inc64(AbsoluteAddress dest) {
-@@ -727,11 +737,13 @@ void MacroAssembler::absDouble(FloatRegister src, FloatRegister dest) {
+@@ -736,11 +746,13 @@ void MacroAssembler::absDouble(FloatRegister src, FloatRegister dest) {
  }
  
  void MacroAssembler::sqrtFloat32(FloatRegister src, FloatRegister dest) {
@@ -2551,7 +2551,7 @@ index 5833d445f3..dc7cb16a98 100644
  }
  
  void MacroAssembler::min32(Register lhs, Register rhs, Register dest) {
-@@ -3042,6 +3054,7 @@ void MacroAssembler::blendInt16x8(const uint16_t lanes[8], FloatRegister lhs,
+@@ -3079,6 +3091,7 @@ void MacroAssembler::blendInt16x8(const uint16_t lanes[8], FloatRegister lhs,
  void MacroAssembler::laneSelectSimd128(FloatRegister mask, FloatRegister lhs,
                                         FloatRegister rhs, FloatRegister dest) {
    MOZ_ASSERT(mask == dest);
@@ -2559,7 +2559,7 @@ index 5833d445f3..dc7cb16a98 100644
    Bsl(Simd16B(mask), Simd16B(lhs), Simd16B(rhs));
  }
  
-@@ -3216,6 +3229,7 @@ void MacroAssembler::swizzleInt8x16(FloatRegister lhs, FloatRegister rhs,
+@@ -3289,6 +3302,7 @@ void MacroAssembler::swizzleInt8x16(FloatRegister lhs, FloatRegister rhs,
  
  void MacroAssembler::swizzleInt8x16Relaxed(FloatRegister lhs, FloatRegister rhs,
                                             FloatRegister dest) {
@@ -2567,7 +2567,7 @@ index 5833d445f3..dc7cb16a98 100644
    Tbl(Simd16B(dest), Simd16B(lhs), Simd16B(rhs));
  }
  
-@@ -3366,6 +3380,7 @@ void MacroAssembler::q15MulrSatInt16x8(FloatRegister lhs, FloatRegister rhs,
+@@ -3439,6 +3453,7 @@ void MacroAssembler::q15MulrSatInt16x8(FloatRegister lhs, FloatRegister rhs,
  
  void MacroAssembler::q15MulrInt16x8Relaxed(FloatRegister lhs, FloatRegister rhs,
                                             FloatRegister dest) {
@@ -2575,7 +2575,7 @@ index 5833d445f3..dc7cb16a98 100644
    Sqrdmulh(Simd8H(dest), Simd8H(lhs), Simd8H(rhs));
  }
  
-@@ -4223,22 +4238,26 @@ void MacroAssembler::unsignedTruncSatFloat64x2ToInt32x4(FloatRegister src,
+@@ -4296,22 +4311,26 @@ void MacroAssembler::unsignedTruncSatFloat64x2ToInt32x4(FloatRegister src,
  
  void MacroAssembler::truncFloat32x4ToInt32x4Relaxed(FloatRegister src,
                                                      FloatRegister dest) {
@@ -2602,7 +2602,7 @@ index 5833d445f3..dc7cb16a98 100644
    Fcvtzu(Simd2D(dest), Simd2D(src));
    Uqxtn(Simd2S(dest), Simd2D(dest));
  }
-@@ -4449,6 +4468,7 @@ void MacroAssembler::widenDotInt16x8(FloatRegister lhs, FloatRegister rhs,
+@@ -4522,6 +4541,7 @@ void MacroAssembler::widenDotInt16x8(FloatRegister lhs, FloatRegister rhs,
  
  void MacroAssembler::dotInt8x16Int7x16(FloatRegister lhs, FloatRegister rhs,
                                         FloatRegister dest) {
@@ -2610,7 +2610,7 @@ index 5833d445f3..dc7cb16a98 100644
    ScratchSimd128Scope scratch(*this);
    Smull(Simd8H(scratch), Simd8B(lhs), Simd8B(rhs));
    Smull2(Simd8H(dest), Simd16B(lhs), Simd16B(rhs));
-@@ -4459,6 +4479,7 @@ void MacroAssembler::dotInt8x16Int7x16ThenAdd(FloatRegister lhs,
+@@ -4532,6 +4552,7 @@ void MacroAssembler::dotInt8x16Int7x16ThenAdd(FloatRegister lhs,
                                                FloatRegister rhs,
                                                FloatRegister dest,
                                                FloatRegister temp) {
@@ -2618,7 +2618,7 @@ index 5833d445f3..dc7cb16a98 100644
    ScratchSimd128Scope scratch(*this);
    Smull(Simd8H(scratch), Simd8B(lhs), Simd8B(rhs));
    Smull2(Simd8H(temp), Simd16B(lhs), Simd16B(rhs));
-@@ -4505,67 +4526,81 @@ void MacroAssembler::nearestFloat64x2(FloatRegister src, FloatRegister dest) {
+@@ -4578,67 +4599,81 @@ void MacroAssembler::nearestFloat64x2(FloatRegister src, FloatRegister dest) {
  
  void MacroAssembler::fmaFloat32x4(FloatRegister src1, FloatRegister src2,
                                    FloatRegister srcDest) {
@@ -2701,10 +2701,10 @@ index 5833d445f3..dc7cb16a98 100644
    Add(GetStackPointer64(), GetStackPointer64(), ARMRegister(src, 64));
    // Given that required invariant SP <= PSP, this is probably pointless,
 diff --git a/js/src/jit/arm64/MacroAssembler-arm64.cpp b/js/src/jit/arm64/MacroAssembler-arm64.cpp
-index ea14f0b663..3a5dc64cf6 100644
+index 781542629a..11b2da42cc 100644
 --- a/js/src/jit/arm64/MacroAssembler-arm64.cpp
 +++ b/js/src/jit/arm64/MacroAssembler-arm64.cpp
-@@ -3891,5 +3891,288 @@ CodeOffset MacroAssembler::wasmMarkedSlowCall(const wasm::CallSiteDesc& desc,
+@@ -3957,5 +3957,288 @@ CodeOffset MacroAssembler::wasmMarkedSlowCall(const wasm::CallSiteDesc& desc,
  
  //}}} check_macroassembler_style
  
@@ -2994,10 +2994,10 @@ index ea14f0b663..3a5dc64cf6 100644
  }  // namespace jit
  }  // namespace js
 diff --git a/js/src/jit/arm64/MacroAssembler-arm64.h b/js/src/jit/arm64/MacroAssembler-arm64.h
-index 98dbb26e35..e96ab383bb 100644
+index 27c948c7c9..d0c6903da8 100644
 --- a/js/src/jit/arm64/MacroAssembler-arm64.h
 +++ b/js/src/jit/arm64/MacroAssembler-arm64.h
-@@ -2281,6 +2281,27 @@ class MacroAssemblerCompat : public vixl::MacroAssembler {
+@@ -2324,6 +2324,27 @@ class MacroAssemblerCompat : public vixl::MacroAssembler {
  #endif
    }
  
@@ -3026,7 +3026,7 @@ index 98dbb26e35..e96ab383bb 100644
    bool buildOOLFakeExitFrame(void* fakeReturnAddr);
  };
 diff --git a/js/src/jit/x86-shared/MacroAssembler-x86-shared-inl.h b/js/src/jit/x86-shared/MacroAssembler-x86-shared-inl.h
-index d5610eea38..b6e24d9f90 100644
+index ec1f41f5f3..0de27de565 100644
 --- a/js/src/jit/x86-shared/MacroAssembler-x86-shared-inl.h
 +++ b/js/src/jit/x86-shared/MacroAssembler-x86-shared-inl.h
 @@ -9,11 +9,25 @@
@@ -3055,7 +3055,7 @@ index d5610eea38..b6e24d9f90 100644
  //{{{ check_macroassembler_style
  // ===============================================================
  // Move instructions
-@@ -1555,6 +1569,7 @@ void MacroAssembler::blendInt16x8(const uint16_t lanes[8], FloatRegister lhs,
+@@ -1579,6 +1593,7 @@ void MacroAssembler::blendInt16x8(const uint16_t lanes[8], FloatRegister lhs,
  
  void MacroAssembler::laneSelectSimd128(FloatRegister mask, FloatRegister lhs,
                                         FloatRegister rhs, FloatRegister dest) {
@@ -3063,7 +3063,7 @@ index d5610eea38..b6e24d9f90 100644
    MacroAssemblerX86Shared::laneSelectSimd128(mask, lhs, rhs, dest);
  }
  
-@@ -1827,6 +1842,7 @@ void MacroAssembler::swizzleInt8x16(FloatRegister lhs, FloatRegister rhs,
+@@ -1851,6 +1866,7 @@ void MacroAssembler::swizzleInt8x16(FloatRegister lhs, FloatRegister rhs,
  
  void MacroAssembler::swizzleInt8x16Relaxed(FloatRegister lhs, FloatRegister rhs,
                                             FloatRegister dest) {
@@ -3071,7 +3071,7 @@ index d5610eea38..b6e24d9f90 100644
    ScratchSimd128Scope scratch(*this);
    lhs = moveSimd128IntIfNotAVX(lhs, &rhs, dest, scratch);
    vpshufb(rhs, lhs, dest);
-@@ -2186,6 +2202,7 @@ void MacroAssembler::q15MulrSatInt16x8(FloatRegister lhs, FloatRegister rhs,
+@@ -2210,6 +2226,7 @@ void MacroAssembler::q15MulrSatInt16x8(FloatRegister lhs, FloatRegister rhs,
  
  void MacroAssembler::q15MulrInt16x8Relaxed(FloatRegister lhs, FloatRegister rhs,
                                             FloatRegister dest) {
@@ -3079,7 +3079,7 @@ index d5610eea38..b6e24d9f90 100644
    lhs = moveSimd128IntIfNotAVXCommutative(lhs, &rhs, dest);
    vpmulhrsw(Operand(rhs), lhs, dest);
  }
-@@ -3095,6 +3112,7 @@ void MacroAssembler::widenDotInt16x8(FloatRegister lhs, const SimdConstant& rhs,
+@@ -3119,6 +3136,7 @@ void MacroAssembler::widenDotInt16x8(FloatRegister lhs, const SimdConstant& rhs,
  
  void MacroAssembler::dotInt8x16Int7x16(FloatRegister lhs, FloatRegister rhs,
                                         FloatRegister dest) {
@@ -3087,7 +3087,7 @@ index d5610eea38..b6e24d9f90 100644
    ScratchSimd128Scope scratch(*this);
    if (lhs == dest && !HasAVX()) {
      moveSimd128Int(lhs, scratch);
-@@ -3107,6 +3125,7 @@ void MacroAssembler::dotInt8x16Int7x16(FloatRegister lhs, FloatRegister rhs,
+@@ -3131,6 +3149,7 @@ void MacroAssembler::dotInt8x16Int7x16(FloatRegister lhs, FloatRegister rhs,
  void MacroAssembler::dotInt8x16Int7x16ThenAdd(FloatRegister lhs,
                                                FloatRegister rhs,
                                                FloatRegister dest) {
@@ -3095,7 +3095,7 @@ index d5610eea38..b6e24d9f90 100644
    ScratchSimd128Scope scratch(*this);
    rhs = moveSimd128IntIfNotAVX(rhs, scratch);
    vpmaddubsw(lhs, rhs, scratch);
-@@ -3348,21 +3367,25 @@ void MacroAssembler::unsignedTruncSatFloat64x2ToInt32x4(FloatRegister src,
+@@ -3372,21 +3391,25 @@ void MacroAssembler::unsignedTruncSatFloat64x2ToInt32x4(FloatRegister src,
  
  void MacroAssembler::truncFloat32x4ToInt32x4Relaxed(FloatRegister src,
                                                      FloatRegister dest) {
@@ -3121,7 +3121,7 @@ index d5610eea38..b6e24d9f90 100644
    MacroAssemblerX86Shared::unsignedTruncFloat64x2ToInt32x4Relaxed(src, dest);
  }
  
-@@ -3507,6 +3530,7 @@ void MacroAssembler::unsignedWidenHighInt32x4(FloatRegister src,
+@@ -3531,6 +3554,7 @@ void MacroAssembler::unsignedWidenHighInt32x4(FloatRegister src,
  
  void MacroAssembler::fmaFloat32x4(FloatRegister src1, FloatRegister src2,
                                    FloatRegister srcDest) {
@@ -3129,7 +3129,7 @@ index d5610eea38..b6e24d9f90 100644
    if (HasFMA()) {
      vfmadd231ps(src2, src1, srcDest);
      return;
-@@ -3519,6 +3543,7 @@ void MacroAssembler::fmaFloat32x4(FloatRegister src1, FloatRegister src2,
+@@ -3543,6 +3567,7 @@ void MacroAssembler::fmaFloat32x4(FloatRegister src1, FloatRegister src2,
  
  void MacroAssembler::fnmaFloat32x4(FloatRegister src1, FloatRegister src2,
                                     FloatRegister srcDest) {
@@ -3137,7 +3137,7 @@ index d5610eea38..b6e24d9f90 100644
    if (HasFMA()) {
      vfnmadd231ps(src2, src1, srcDest);
      return;
-@@ -3531,6 +3556,7 @@ void MacroAssembler::fnmaFloat32x4(FloatRegister src1, FloatRegister src2,
+@@ -3555,6 +3580,7 @@ void MacroAssembler::fnmaFloat32x4(FloatRegister src1, FloatRegister src2,
  
  void MacroAssembler::fmaFloat64x2(FloatRegister src1, FloatRegister src2,
                                    FloatRegister srcDest) {
@@ -3145,7 +3145,7 @@ index d5610eea38..b6e24d9f90 100644
    if (HasFMA()) {
      vfmadd231pd(src2, src1, srcDest);
      return;
-@@ -3543,6 +3569,7 @@ void MacroAssembler::fmaFloat64x2(FloatRegister src1, FloatRegister src2,
+@@ -3567,6 +3593,7 @@ void MacroAssembler::fmaFloat64x2(FloatRegister src1, FloatRegister src2,
  
  void MacroAssembler::fnmaFloat64x2(FloatRegister src1, FloatRegister src2,
                                     FloatRegister srcDest) {
@@ -3153,7 +3153,7 @@ index d5610eea38..b6e24d9f90 100644
    if (HasFMA()) {
      vfnmadd231pd(src2, src1, srcDest);
      return;
-@@ -3555,11 +3582,13 @@ void MacroAssembler::fnmaFloat64x2(FloatRegister src1, FloatRegister src2,
+@@ -3579,11 +3606,13 @@ void MacroAssembler::fnmaFloat64x2(FloatRegister src1, FloatRegister src2,
  
  void MacroAssembler::minFloat32x4Relaxed(FloatRegister src,
                                           FloatRegister srcDest) {
@@ -3167,7 +3167,7 @@ index d5610eea38..b6e24d9f90 100644
    ScratchSimd128Scope scratch(*this);
    lhs = moveSimd128FloatIfNotAVX(lhs, &rhs, dest, scratch);
    vminps(Operand(rhs), lhs, dest);
-@@ -3567,11 +3596,13 @@ void MacroAssembler::minFloat32x4Relaxed(FloatRegister lhs, FloatRegister rhs,
+@@ -3591,11 +3620,13 @@ void MacroAssembler::minFloat32x4Relaxed(FloatRegister lhs, FloatRegister rhs,
  
  void MacroAssembler::maxFloat32x4Relaxed(FloatRegister src,
                                           FloatRegister srcDest) {
@@ -3181,7 +3181,7 @@ index d5610eea38..b6e24d9f90 100644
    ScratchSimd128Scope scratch(*this);
    lhs = moveSimd128FloatIfNotAVX(lhs, &rhs, dest, scratch);
    vmaxps(Operand(rhs), lhs, dest);
-@@ -3579,11 +3610,13 @@ void MacroAssembler::maxFloat32x4Relaxed(FloatRegister lhs, FloatRegister rhs,
+@@ -3603,11 +3634,13 @@ void MacroAssembler::maxFloat32x4Relaxed(FloatRegister lhs, FloatRegister rhs,
  
  void MacroAssembler::minFloat64x2Relaxed(FloatRegister src,
                                           FloatRegister srcDest) {
@@ -3195,7 +3195,7 @@ index d5610eea38..b6e24d9f90 100644
    ScratchSimd128Scope scratch(*this);
    lhs = moveSimd128FloatIfNotAVX(lhs, &rhs, dest, scratch);
    vminpd(Operand(rhs), lhs, dest);
-@@ -3591,11 +3624,13 @@ void MacroAssembler::minFloat64x2Relaxed(FloatRegister lhs, FloatRegister rhs,
+@@ -3615,11 +3648,13 @@ void MacroAssembler::minFloat64x2Relaxed(FloatRegister lhs, FloatRegister rhs,
  
  void MacroAssembler::maxFloat64x2Relaxed(FloatRegister src,
                                           FloatRegister srcDest) {
@@ -3210,10 +3210,10 @@ index d5610eea38..b6e24d9f90 100644
    lhs = moveSimd128FloatIfNotAVX(lhs, &rhs, dest, scratch);
    vmaxpd(Operand(rhs), lhs, dest);
 diff --git a/js/src/jit/x86-shared/MacroAssembler-x86-shared.cpp b/js/src/jit/x86-shared/MacroAssembler-x86-shared.cpp
-index 96016496c5..ec704e9024 100644
+index 4ac5cb1de6..da149a2f97 100644
 --- a/js/src/jit/x86-shared/MacroAssembler-x86-shared.cpp
 +++ b/js/src/jit/x86-shared/MacroAssembler-x86-shared.cpp
-@@ -2258,3 +2258,341 @@ CodeOffset MacroAssembler::wasmMarkedSlowCall(const wasm::CallSiteDesc& desc,
+@@ -2275,3 +2275,341 @@ CodeOffset MacroAssembler::wasmMarkedSlowCall(const wasm::CallSiteDesc& desc,
  }
  
  //}}} check_macroassembler_style
@@ -3556,10 +3556,10 @@ index 96016496c5..ec704e9024 100644
 +}
 +#endif  // JS_CODEGEN_X64
 diff --git a/js/src/jit/x86-shared/MacroAssembler-x86-shared.h b/js/src/jit/x86-shared/MacroAssembler-x86-shared.h
-index 7f413eba4e..29b60bef1d 100644
+index 86355210a1..ff2d03f43d 100644
 --- a/js/src/jit/x86-shared/MacroAssembler-x86-shared.h
 +++ b/js/src/jit/x86-shared/MacroAssembler-x86-shared.h
-@@ -515,6 +515,20 @@ class MacroAssemblerX86Shared : public Assembler {
+@@ -518,6 +518,20 @@ class MacroAssemblerX86Shared : public Assembler {
    void unsignedTruncFloat64x2ToInt32x4Relaxed(FloatRegister src,
                                                FloatRegister dest);
  
@@ -3611,10 +3611,10 @@ index b2454cb609..6ac0b6443e 100644
  
  template <typename T>
 diff --git a/js/src/vm/Initialization.cpp b/js/src/vm/Initialization.cpp
-index 1c715512d3..1b17899d24 100644
+index 8db35690b7..9d2da66b39 100644
 --- a/js/src/vm/Initialization.cpp
 +++ b/js/src/vm/Initialization.cpp
-@@ -320,6 +320,18 @@ JS_PUBLIC_API bool JS_SetICUMemoryFunctions(JS_ICUAllocFn allocFn,
+@@ -321,6 +321,18 @@ JS_PUBLIC_API bool JS_SetICUMemoryFunctions(JS_ICUAllocFn allocFn,
  #endif
  }
  
@@ -3634,10 +3634,10 @@ index 1c715512d3..1b17899d24 100644
      (defined(JS_CODEGEN_X64) || defined(JS_CODEGEN_X86))
  void JS::SetAVXEnabled(bool enabled) {
 diff --git a/js/src/vm/Interpreter-inl.h b/js/src/vm/Interpreter-inl.h
-index 07d2247b77..3243f5cf7c 100644
+index 0532fb6ad0..7e3e5d5bc0 100644
 --- a/js/src/vm/Interpreter-inl.h
 +++ b/js/src/vm/Interpreter-inl.h
-@@ -681,7 +681,8 @@ static MOZ_ALWAYS_INLINE bool AddOperation(JSContext* cx,
+@@ -699,7 +699,8 @@ static MOZ_ALWAYS_INLINE bool AddOperation(JSContext* cx,
      return BigInt::addValue(cx, lhs, rhs, res);
    }
  
@@ -3647,7 +3647,7 @@ index 07d2247b77..3243f5cf7c 100644
    return true;
  }
  
-@@ -697,7 +698,8 @@ static MOZ_ALWAYS_INLINE bool SubOperation(JSContext* cx,
+@@ -715,7 +716,8 @@ static MOZ_ALWAYS_INLINE bool SubOperation(JSContext* cx,
      return BigInt::subValue(cx, lhs, rhs, res);
    }
  
@@ -3657,7 +3657,7 @@ index 07d2247b77..3243f5cf7c 100644
    return true;
  }
  
-@@ -713,7 +715,8 @@ static MOZ_ALWAYS_INLINE bool MulOperation(JSContext* cx,
+@@ -731,7 +733,8 @@ static MOZ_ALWAYS_INLINE bool MulOperation(JSContext* cx,
      return BigInt::mulValue(cx, lhs, rhs, res);
    }
  
@@ -3688,10 +3688,10 @@ index 2702836452..0781b26392 100644
      return ConvertNumber<T>(d);
    }
 diff --git a/js/src/vm/TypedArrayObject.cpp b/js/src/vm/TypedArrayObject.cpp
-index 3cf414d3cd..516eb1cf53 100644
+index bf683fa53d..7ad4c6b4cc 100644
 --- a/js/src/vm/TypedArrayObject.cpp
 +++ b/js/src/vm/TypedArrayObject.cpp
-@@ -37,6 +37,7 @@
+@@ -44,6 +44,7 @@
  #include "gc/Barrier.h"
  #include "gc/MaybeRooted.h"
  #include "jit/InlinableNatives.h"
@@ -3699,7 +3699,7 @@ index 3cf414d3cd..516eb1cf53 100644
  #include "jit/TrampolineNatives.h"
  #include "js/Conversions.h"
  #include "js/experimental/TypedData.h"  // JS_GetArrayBufferViewType, JS_GetTypedArray{Length,ByteOffset,ByteLength}, JS_IsTypedArrayObject
-@@ -1276,6 +1277,7 @@ bool TypedArrayObjectTemplate<NativeType>::convertValue(JSContext* cx,
+@@ -1292,6 +1293,7 @@ bool TypedArrayObjectTemplate<NativeType>::convertValue(JSContext* cx,
        // See the comment in ElementSpecific::doubleToNative.
        d = JS::CanonicalizeNaN(d);
      }
@@ -3707,7 +3707,7 @@ index 3cf414d3cd..516eb1cf53 100644
    }
  
    // Assign based on characteristics of the destination type
-@@ -3117,6 +3119,7 @@ static NativeType ConvertToNativeType(const Value& value) {
+@@ -3133,6 +3135,7 @@ static NativeType ConvertToNativeType(const Value& value) {
        // See the comment in ElementSpecific::doubleToNative.
        d = JS::CanonicalizeNaN(d);
      }
@@ -3715,7 +3715,7 @@ index 3cf414d3cd..516eb1cf53 100644
  
      return ConvertNumber<NativeType>(d);
    } else if constexpr (std::is_same_v<NativeType, int64_t>) {
-@@ -3953,6 +3956,7 @@ static void TypedArraySliceCopySlowSet(TypedArrayObject* tarray, size_t index,
+@@ -3969,6 +3972,7 @@ static void TypedArraySliceCopySlowSet(TypedArrayObject* tarray, size_t index,
        // See the comment in ElementSpecific::doubleToNative.
        value = JS::CanonicalizeNaN(value);
      }
@@ -3724,7 +3724,7 @@ index 3cf414d3cd..516eb1cf53 100644
    TypedArrayObjectTemplate<NativeType>::setIndex(
        *tarray, index, ConvertNumber<NativeType>(value));
 diff --git a/js/xpconnect/src/nsXPConnect.cpp b/js/xpconnect/src/nsXPConnect.cpp
-index e9b93e5e8d..bd323ebf5a 100644
+index fd650a5266..3a4f887e40 100644
 --- a/js/xpconnect/src/nsXPConnect.cpp
 +++ b/js/xpconnect/src/nsXPConnect.cpp
 @@ -16,6 +16,7 @@
@@ -3749,7 +3749,7 @@ index e9b93e5e8d..bd323ebf5a 100644
      (defined(JS_CODEGEN_X64) || defined(JS_CODEGEN_X86))
    // Update static engine preferences, such as AVX, before
 diff --git a/media/ffvpx/libavutil/aarch64/moz.build b/media/ffvpx/libavutil/aarch64/moz.build
-index 5094c525ca..da952cf385 100644
+index fe486a27f2..a4572d9a15 100644
 --- a/media/ffvpx/libavutil/aarch64/moz.build
 +++ b/media/ffvpx/libavutil/aarch64/moz.build
 @@ -7,7 +7,8 @@ SOURCES += [
@@ -26999,7 +26999,7 @@ index d3fcdbf563..be8d29c27f 100644
  extern const FFTXCodelet * const ff_tx_codelet_list_double_c      [];
  
 diff --git a/media/ffvpx/libavutil/x86/moz.build b/media/ffvpx/libavutil/x86/moz.build
-index 8a2116cdc4..8de0a5d45d 100644
+index 5422310361..2e7bf50eff 100644
 --- a/media/ffvpx/libavutil/x86/moz.build
 +++ b/media/ffvpx/libavutil/x86/moz.build
 @@ -17,6 +17,7 @@ SOURCES += [
@@ -27114,7 +27114,7 @@ index 9f13d8aecf..baba54480c 100644
  
  #else
 diff --git a/media/libopus/celt/mathops.h b/media/libopus/celt/mathops.h
-index 4b6fa15cc2..c02ed44b95 100644
+index 7f93f40a0e..93cd8d7bcb 100644
 --- a/media/libopus/celt/mathops.h
 +++ b/media/libopus/celt/mathops.h
 @@ -44,6 +44,19 @@
@@ -27462,7 +27462,7 @@ index 2e7c32aeec..7ac5c476a9 100644
      /* Randomly downgrade the architecture. */
      arch = rand()%(arch+1);
 diff --git a/media/libopus/moz.build b/media/libopus/moz.build
-index e140171d13..eaae48b464 100644
+index 0a17373437..f9f756926e 100644
 --- a/media/libopus/moz.build
 +++ b/media/libopus/moz.build
 @@ -7,6 +7,7 @@ with Files("*"):
@@ -27507,7 +27507,7 @@ index e140171d13..eaae48b464 100644
      if not CONFIG["MOZ_SAMPLE_TYPE_FLOAT32"]:
          SOURCES += silk_sources_fixed_sse4_1
      for f in SOURCES:
-@@ -153,6 +167,14 @@ if CONFIG["TARGET_CPU"] == "aarch64" and CONFIG["CC_TYPE"] in ("clang", "gcc"):
+@@ -154,6 +168,14 @@ if CONFIG["TARGET_CPU"] == "aarch64" and CONFIG["CC_TYPE"] in ("clang", "gcc"):
      if CONFIG["MOZ_SAMPLE_TYPE_FLOAT32"]:
          DEFINES["OPUS_ARM_MAY_HAVE_NEON"] = True
          DEFINES["OPUS_ARM_MAY_HAVE_NEON_INTR"] = True
@@ -27597,7 +27597,7 @@ index 39ad75276c..121a3de75b 100644
  
  #endif
 diff --git a/media/libspeex_resampler/src/moz.build b/media/libspeex_resampler/src/moz.build
-index ebf13f631f..fab61a2e9e 100644
+index a9e65c36db..19d96c0893 100644
 --- a/media/libspeex_resampler/src/moz.build
 +++ b/media/libspeex_resampler/src/moz.build
 @@ -33,6 +33,19 @@ if CONFIG['INTEL_ARCHITECTURE']:
@@ -27872,7 +27872,7 @@ index b0ef200aff..c876ab4f32 100644
  #define CONFIG_ERROR_CONCEALMENT 0
  #define CONFIG_SHARED 0
 diff --git a/media/libvpx/generate_sources_mozbuild.sh b/media/libvpx/generate_sources_mozbuild.sh
-index 2ced47ef55..d51b699feb 100755
+index 2ced47ef55..d51b699feb 100644
 --- a/media/libvpx/generate_sources_mozbuild.sh
 +++ b/media/libvpx/generate_sources_mozbuild.sh
 @@ -227,9 +227,9 @@ gen_config_files win/x64 "--target=x86_64-win64-vs15 ${all_platforms} ${x86_plat
@@ -27888,7 +27888,7 @@ index 2ced47ef55..d51b699feb 100755
  gen_config_files linux/loongarch64 "--target=loongarch64-linux-gcc ${all_platforms} ${runtime_cpu_detect} ${realtime_only}"
  
 diff --git a/media/libvpx/libvpx/vp8/vp8_cx_iface.c b/media/libvpx/libvpx/vp8/vp8_cx_iface.c
-index 524b1bbf76..8103efa19a 100644
+index 9957c47e44..a39bdf1b92 100644
 --- a/media/libvpx/libvpx/vp8/vp8_cx_iface.c
 +++ b/media/libvpx/libvpx/vp8/vp8_cx_iface.c
 @@ -84,6 +84,7 @@ struct vpx_codec_alg_priv {
@@ -27922,7 +27922,7 @@ index 524b1bbf76..8103efa19a 100644
  #if CONFIG_REALTIME_ONLY
    RANGE_CHECK(cfg, g_pass, VPX_RC_ONE_PASS, VPX_RC_ONE_PASS);
  #elif CONFIG_MULTI_RES_ENCODING
-@@ -733,6 +743,8 @@ static vpx_codec_err_t vp8e_init(vpx_codec_ctx_t *ctx,
+@@ -739,6 +749,8 @@ static vpx_codec_err_t vp8e_init(vpx_codec_ctx_t *ctx,
      }
  
      priv->vp8_cfg = default_extracfg;
@@ -27931,7 +27931,7 @@ index 524b1bbf76..8103efa19a 100644
      priv->vp8_cfg.pkt_list = &priv->pkt_list.head;
  
      priv->cx_data_sz = priv->cfg.g_w * priv->cfg.g_h * 3 / 2 * 2;
-@@ -838,7 +850,10 @@ static vpx_codec_err_t pick_quickcompress_mode(vpx_codec_alg_priv_t *ctx,
+@@ -844,7 +856,10 @@ static vpx_codec_err_t pick_quickcompress_mode(vpx_codec_alg_priv_t *ctx,
    /* Use best quality mode if no deadline is given. */
    new_qc = MODE_BESTQUALITY;
  
@@ -27944,7 +27944,7 @@ index 524b1bbf76..8103efa19a 100644
      VPX_STATIC_ASSERT(TICKS_PER_SEC > 1000000 &&
                        (TICKS_PER_SEC % 1000000) == 0);
 diff --git a/media/libvpx/libvpx/vp9/encoder/vp9_svc_layercontext.c b/media/libvpx/libvpx/vp9/encoder/vp9_svc_layercontext.c
-index 2d03bcaa86..1159d90d4c 100644
+index 7d307deb16..21156401ea 100644
 --- a/media/libvpx/libvpx/vp9/encoder/vp9_svc_layercontext.c
 +++ b/media/libvpx/libvpx/vp9/encoder/vp9_svc_layercontext.c
 @@ -13,6 +13,7 @@
@@ -27955,7 +27955,7 @@ index 2d03bcaa86..1159d90d4c 100644
  #include "vp9/encoder/vp9_extend.h"
  #include "vpx_dsp/vpx_dsp_common.h"
  
-@@ -352,11 +353,8 @@ void vp9_restore_layer_context(VP9_COMP *const cpi) {
+@@ -351,11 +352,8 @@ void vp9_restore_layer_context(VP9_COMP *const cpi) {
    // Check if it is one_pass_cbr_svc mode and lc->speed > 0 (real-time mode
    // does not use speed = 0).
    if (is_one_pass_svc(cpi) && lc->speed > 0) {
@@ -27970,7 +27970,7 @@ index 2d03bcaa86..1159d90d4c 100644
    cpi->loopfilter_ctrl = lc->loopfilter_ctrl;
    // Reset the frames_since_key and frames_to_key counters to their values
 diff --git a/media/libvpx/libvpx/vp9/vp9_cx_iface.c b/media/libvpx/libvpx/vp9/vp9_cx_iface.c
-index f80a6e5b81..31a4f34758 100644
+index bbd3ef3456..9d8d5f666e 100644
 --- a/media/libvpx/libvpx/vp9/vp9_cx_iface.c
 +++ b/media/libvpx/libvpx/vp9/vp9_cx_iface.c
 @@ -123,6 +123,7 @@ struct vpx_codec_alg_priv {
@@ -27993,7 +27993,7 @@ index f80a6e5b81..31a4f34758 100644
  #endif
    RANGE_CHECK(extra_cfg, min_gf_interval, 0, (MAX_LAG_BUFFERS - 1));
    RANGE_CHECK(extra_cfg, max_gf_interval, 0, (MAX_LAG_BUFFERS - 1));
-@@ -980,10 +984,9 @@ static vpx_codec_err_t ctrl_set_cpuused(vpx_codec_alg_priv_t *ctx,
+@@ -958,10 +962,9 @@ static vpx_codec_err_t ctrl_set_cpuused(vpx_codec_alg_priv_t *ctx,
    // Use fastest speed setting (speed 9 or -9) if it's set beyond the range.
    extra_cfg.cpu_used = CAST(VP8E_SET_CPUUSED, args);
    extra_cfg.cpu_used = clamp(extra_cfg.cpu_used, -9, 9);
@@ -28006,7 +28006,7 @@ index f80a6e5b81..31a4f34758 100644
    return update_extra_cfg(ctx, &extra_cfg);
  }
  
-@@ -1223,6 +1226,8 @@ static vpx_codec_err_t encoder_init(vpx_codec_ctx_t *ctx,
+@@ -1201,6 +1204,8 @@ static vpx_codec_err_t encoder_init(vpx_codec_ctx_t *ctx,
      }
  
      priv->extra_cfg = default_extra_cfg;
@@ -28015,7 +28015,7 @@ index f80a6e5b81..31a4f34758 100644
      vp9_initialize_enc();
  
      res = validate_config(priv, &priv->cfg, &priv->extra_cfg);
-@@ -1262,6 +1267,10 @@ static vpx_codec_err_t pick_quickcompress_mode(vpx_codec_alg_priv_t *ctx,
+@@ -1240,6 +1245,10 @@ static vpx_codec_err_t pick_quickcompress_mode(vpx_codec_alg_priv_t *ctx,
    (void)duration;
    deadline = VPX_DL_REALTIME;
  #else
@@ -28070,10 +28070,10 @@ index 2671fb3b76..1b652db003 100644
  }
  #endif
 diff --git a/media/libvpx/sources.mozbuild b/media/libvpx/sources.mozbuild
-index a1006fa938..561edacd6f 100644
+index acb6ee4cb0..42eed4aaac 100644
 --- a/media/libvpx/sources.mozbuild
 +++ b/media/libvpx/sources.mozbuild
-@@ -1991,6 +1991,7 @@ files = {
+@@ -1997,6 +1997,7 @@ files = {
      'libvpx/vp8/encoder/encodemb.c',
      'libvpx/vp8/encoder/encodemv.c',
      'libvpx/vp8/encoder/ethreading.c',
@@ -28081,7 +28081,7 @@ index a1006fa938..561edacd6f 100644
      'libvpx/vp8/encoder/lookahead.c',
      'libvpx/vp8/encoder/mcomp.c',
      'libvpx/vp8/encoder/modecosts.c',
-@@ -2001,6 +2002,7 @@ files = {
+@@ -2007,6 +2008,7 @@ files = {
      'libvpx/vp8/encoder/ratectrl.c',
      'libvpx/vp8/encoder/rdopt.c',
      'libvpx/vp8/encoder/segmentation.c',
@@ -28089,7 +28089,7 @@ index a1006fa938..561edacd6f 100644
      'libvpx/vp8/encoder/tokenize.c',
      'libvpx/vp8/encoder/treewriter.c',
      'libvpx/vp8/encoder/vp8_quantize.c',
-@@ -2041,7 +2043,14 @@ files = {
+@@ -2047,7 +2049,14 @@ files = {
      'libvpx/vp9/encoder/arm/neon/vp9_error_neon.c',
      'libvpx/vp9/encoder/arm/neon/vp9_frame_scale_neon.c',
      'libvpx/vp9/encoder/arm/neon/vp9_quantize_neon.c',
@@ -28104,7 +28104,7 @@ index a1006fa938..561edacd6f 100644
      'libvpx/vp9/encoder/vp9_bitstream.c',
      'libvpx/vp9/encoder/vp9_context_tree.c',
      'libvpx/vp9/encoder/vp9_cost.c',
-@@ -2053,8 +2062,10 @@ files = {
+@@ -2059,8 +2068,10 @@ files = {
      'libvpx/vp9/encoder/vp9_ethread.c',
      'libvpx/vp9/encoder/vp9_ext_ratectrl.c',
      'libvpx/vp9/encoder/vp9_extend.c',
@@ -28115,7 +28115,7 @@ index a1006fa938..561edacd6f 100644
      'libvpx/vp9/encoder/vp9_mcomp.c',
      'libvpx/vp9/encoder/vp9_multi_thread.c',
      'libvpx/vp9/encoder/vp9_noise_estimate.c',
-@@ -2070,6 +2081,7 @@ files = {
+@@ -2076,6 +2087,7 @@ files = {
      'libvpx/vp9/encoder/vp9_speed_features.c',
      'libvpx/vp9/encoder/vp9_subexp.c',
      'libvpx/vp9/encoder/vp9_svc_layercontext.c',
@@ -28123,7 +28123,7 @@ index a1006fa938..561edacd6f 100644
      'libvpx/vp9/encoder/vp9_tokenize.c',
      'libvpx/vp9/encoder/vp9_tpl_model.c',
      'libvpx/vp9/encoder/vp9_treewriter.c',
-@@ -2495,6 +2507,7 @@ files = {
+@@ -2501,6 +2513,7 @@ files = {
      'libvpx/vp8/encoder/encodemb.c',
      'libvpx/vp8/encoder/encodemv.c',
      'libvpx/vp8/encoder/ethreading.c',
@@ -28131,7 +28131,7 @@ index a1006fa938..561edacd6f 100644
      'libvpx/vp8/encoder/lookahead.c',
      'libvpx/vp8/encoder/mcomp.c',
      'libvpx/vp8/encoder/modecosts.c',
-@@ -2505,6 +2518,7 @@ files = {
+@@ -2511,6 +2524,7 @@ files = {
      'libvpx/vp8/encoder/ratectrl.c',
      'libvpx/vp8/encoder/rdopt.c',
      'libvpx/vp8/encoder/segmentation.c',
@@ -28139,7 +28139,7 @@ index a1006fa938..561edacd6f 100644
      'libvpx/vp8/encoder/tokenize.c',
      'libvpx/vp8/encoder/treewriter.c',
      'libvpx/vp8/encoder/vp8_quantize.c',
-@@ -2545,7 +2559,14 @@ files = {
+@@ -2551,7 +2565,14 @@ files = {
      'libvpx/vp9/encoder/arm/neon/vp9_error_neon.c',
      'libvpx/vp9/encoder/arm/neon/vp9_frame_scale_neon.c',
      'libvpx/vp9/encoder/arm/neon/vp9_quantize_neon.c',
@@ -28154,7 +28154,7 @@ index a1006fa938..561edacd6f 100644
      'libvpx/vp9/encoder/vp9_bitstream.c',
      'libvpx/vp9/encoder/vp9_context_tree.c',
      'libvpx/vp9/encoder/vp9_cost.c',
-@@ -2557,8 +2578,10 @@ files = {
+@@ -2563,8 +2584,10 @@ files = {
      'libvpx/vp9/encoder/vp9_ethread.c',
      'libvpx/vp9/encoder/vp9_ext_ratectrl.c',
      'libvpx/vp9/encoder/vp9_extend.c',
@@ -28165,7 +28165,7 @@ index a1006fa938..561edacd6f 100644
      'libvpx/vp9/encoder/vp9_mcomp.c',
      'libvpx/vp9/encoder/vp9_multi_thread.c',
      'libvpx/vp9/encoder/vp9_noise_estimate.c',
-@@ -2574,6 +2597,7 @@ files = {
+@@ -2580,6 +2603,7 @@ files = {
      'libvpx/vp9/encoder/vp9_speed_features.c',
      'libvpx/vp9/encoder/vp9_subexp.c',
      'libvpx/vp9/encoder/vp9_svc_layercontext.c',
@@ -28174,10 +28174,10 @@ index a1006fa938..561edacd6f 100644
      'libvpx/vp9/encoder/vp9_tpl_model.c',
      'libvpx/vp9/encoder/vp9_treewriter.c',
 diff --git a/modules/libpref/init/StaticPrefList.yaml b/modules/libpref/init/StaticPrefList.yaml
-index 80be46d83c..07d8b06f02 100644
+index 980deb41f4..923daa4195 100644
 --- a/modules/libpref/init/StaticPrefList.yaml
 +++ b/modules/libpref/init/StaticPrefList.yaml
-@@ -7101,6 +7101,20 @@
+@@ -7260,6 +7260,20 @@
  # Prefs starting with "general."
  #---------------------------------------------------------------------------
  
@@ -28198,7 +28198,7 @@ index 80be46d83c..07d8b06f02 100644
  - name: general.aboutConfig.enable
    type: bool
    value: true
-@@ -13552,6 +13566,15 @@
+@@ -14003,6 +14017,15 @@
    mirror: always
  
  # WebM

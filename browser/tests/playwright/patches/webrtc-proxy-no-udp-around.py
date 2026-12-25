@@ -3,27 +3,19 @@ Verify that behind a proxy no WebRTC UDP leaves this host except through it.
 
 A proxied identity is a machine sitting at the proxy's exit. Whatever that
 machine sends, a site sees from the exit, and the network this host sits on
-sees nothing: it is not that machine's network. webrtc-socks5-udp.patch used to
-send UDP for the local network (RFC 1918, ULA, link-local) straight from the
-host socket, by design, so a STUN server or peer on this LAN heard from the
-host's own address around the proxy, and Firefox's mDNS service multicast its
-queries for a peer's .local name onto the LAN. Now:
+sees nothing: it is not that machine's network. Firefox itself sends UDP for the
+local network (RFC 1918, ULA, link-local) straight from the host socket, and its
+mDNS service multicasts its queries for a peer's .local name onto the LAN. Here:
 
-    * behind a SOCKS5 proxy that grants UDP ASSOCIATE, every datagram that
-      would leave this host goes through the proxy's relay, the local network
-      included;
-    * behind a proxy that carries no UDP (HTTP CONNECT, SOCKS5 refusing UDP
-      ASSOCIATE, or SOCKS5 dropping the association it just granted), none
-      leaves at all, and no srflx surfaces for this guard's STUN server: a
-      machine at the exit cannot reach an address of this host's network;
+    * no datagram that would leave this host does, whether the proxy is HTTP or
+      SOCKS5, and no srflx surfaces for this guard's STUN server: a machine at
+      the exit cannot reach an address of this host's network;
     * a page in its proxy's bypass list is still behind a proxy: neither its UDP
       nor a TURN connection over TCP leaves, though a direct context's do;
-    * a TURN server given over UDP is never asked over UDP around the proxy:
-      behind a proxy that carries no UDP it is asked over TCP through the
-      proxy (zzzz-webrtc-exit-network.patch), and behind one that
-      relays UDP through the relay;
+    * a TURN server given over UDP is never asked over UDP: it is asked over TCP
+      through the proxy (zzzz-webrtc-exit-network.patch);
     * a system proxy counts, on about:blank too, where no load has shown it;
-    * only datagrams that stay on this host go direct: to loopback, or to the
+    * only datagrams that stay on this host go out: to loopback, or to the
       socket's own address (the other end of a page's loopback connection,
       which still connects, as stock's does, behind every proxy);
     * mDNS names gathered behind a proxy stay in the browser: a page's two
@@ -33,13 +25,10 @@ queries for a peer's .local name onto the LAN. Now:
 How it is measured: the page's STUN server runs on another host on the
 network, a container on the docker bridge (not this host's own address, where
 a datagram never leaves the machine; not loopback, which Firefox ignores for
-STUN), so a datagram sent around the
-proxy reaches it from a host socket, and one relayed by the guard's own SOCKS5
-proxy reaches it from the relay's socket, whose ports the guard knows. A
-socket joined to the mDNS group (224.0.0.251:5353) sees any query or answer
-naming a <uuid>.local host candidate. On a build with the LAN shortcut, STUN
-behind every proxy arrives from host sockets and the loopback test multicasts
-its queries.
+STUN), so a datagram sent around the proxy reaches it. A socket joined to the
+mDNS group (224.0.0.251:5353) sees any query or answer naming a <uuid>.local
+host candidate. On a build with the LAN shortcut, STUN behind every proxy
+arrives and the loopback test multicasts its queries.
 
 Exit 0 PASS, 1 FAIL.
 
@@ -255,78 +244,8 @@ class MdnsWatch:
                 self.seen.append((src[0], m.group().decode()))
 
 
-def parse_datagram(data: bytes):
-    """RFC 1928 §7 header -> ((host, port), payload), or None."""
-    if len(data) < 10 or data[:3] != b"\0\0\0":
-        return None
-    if data[3] == 1:
-        return (socket.inet_ntoa(data[4:8]), struct.unpack("!H", data[8:10])[0]), data[10:]
-    if data[3] == 4:
-        return (socket.inet_ntop(socket.AF_INET6, data[4:20]), struct.unpack("!H", data[20:22])[0]), data[22:]
-    return None
-
-
-class Relay:
-    """One UDP association: `inner` faces the browser, `outer` the network."""
-
-    def __init__(self, proxy: "Socks5Proxy") -> None:
-        self.proxy = proxy
-        self.client = None
-        self.inner = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.inner.bind(("127.0.0.1", 0))
-        self.outer = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.outer.bind(("0.0.0.0", 0))
-        proxy.outer_ports.add(self.outer.getsockname()[1])
-        threading.Thread(target=self.up, daemon=True).start()
-        threading.Thread(target=self.down, daemon=True).start()
-
-    def up(self) -> None:
-        while True:
-            try:
-                data, src = self.inner.recvfrom(65535)
-            except OSError:
-                return
-            self.client = src
-            parsed = parse_datagram(data)
-            if not parsed:
-                continue
-            dst, payload = parsed
-            self.proxy.destinations.append(dst)
-            try:
-                self.outer.sendto(payload, dst)
-            except OSError:
-                pass
-
-    def down(self) -> None:
-        while True:
-            try:
-                data, src = self.outer.recvfrom(65535)
-            except OSError:
-                return
-            if self.client and ":" not in src[0]:
-                head = b"\0\0\0\x01" + socket.inet_aton(src[0]) + struct.pack("!H", src[1])
-                try:
-                    self.inner.sendto(head + data, self.client)
-                except OSError:
-                    return
-
-    def close(self) -> None:
-        self.inner.close()
-        self.outer.close()
-
-
 class Socks5Proxy:
-    """No-auth SOCKS5 that serves the page on CONNECT :80 and, if `udp`, relays
-    UDP ASSOCIATE. `drops` ends each association as soon as it is granted."""
-
-    def __init__(self, udp: bool, drops: bool = False) -> None:
-        self.udp = udp
-        self.drops = drops
-        self.associations = 0
-        self.refused = 0
-        self.outer_ports: set[int] = set()
-        self.destinations: list[tuple] = []
-        self.relays: list[Relay] = []
+    """No-auth SOCKS5 that serves the page on CONNECT :80 and nothing else."""
 
     async def start(self) -> int:
         self.server = await asyncio.start_server(self.serve, "127.0.0.1", 0)
@@ -355,38 +274,17 @@ class Socks5Proxy:
         else:
             await reader.readexactly(16)
         port = struct.unpack("!H", await reader.readexactly(2))[0]
-        if cmd == 1:
-            if port != 80:  # refusing 443 lets HTTPS-First fall back at once
-                writer.write(b"\x05\x05\x00\x01" + bytes(6))
-                return
-            writer.write(b"\x05\x00\x00\x01" + bytes(6))
-            while (await reader.readline()) not in (b"\r\n", b""):
-                pass
-            writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n"
-                         b"Content-Length: %d\r\n\r\n%s" % (len(PAGE), PAGE))
-            await writer.drain()
+        if cmd != 1 or port != 80:  # refusing 443 lets HTTPS-First fall back at once
+            writer.write(b"\x05\x05\x00\x01" + bytes(6))
             return
-        if cmd != 3 or not self.udp:
-            self.refused += 1
-            writer.write(b"\x05\x07\x00\x01" + bytes(6))
-            return
-        self.associations += 1
-        relay = Relay(self)
-        self.relays.append(relay)
-        bound = relay.inner.getsockname()
-        if self.drops:
-            # Closed before the grant: the browser flushes its queued datagrams on
-            # the grant, and a relay still open would forward them.
-            relay.close()
-        writer.write(b"\x05\x00\x00\x01" + socket.inet_aton(bound[0]) + struct.pack("!H", bound[1]))
+        writer.write(b"\x05\x00\x00\x01" + bytes(6))
+        while (await reader.readline()) not in (b"\r\n", b""):
+            pass
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n"
+                     b"Content-Length: %d\r\n\r\n%s" % (len(PAGE), PAGE))
         await writer.drain()
-        if not self.drops:
-            await reader.read()  # the association lives as long as its control connection
-            relay.close()
 
     def close(self) -> None:
-        for r in self.relays:
-            r.close()
         self.server.close()
 
 
@@ -420,14 +318,11 @@ async def judge(lan: str, stun: "StunServer") -> int:
     from camoufox.async_api import AsyncCamoufox
 
     mdns = MdnsWatch(lan)
-    relaying, refusing, dropping = Socks5Proxy(udp=True), Socks5Proxy(udp=False), Socks5Proxy(udp=True, drops=True)
-    bypassed = Socks5Proxy(udp=True)
-    ports = {p: await p.start() for p in (relaying, refusing, dropping, bypassed)}
+    socks = Socks5Proxy()
+    socks_url = f"socks5://127.0.0.1:{await socks.start()}"
     http = await asyncio.start_server(serve_http_proxy, "127.0.0.1", 0)
     servers = {
-        "SOCKS5 with UDP ASSOCIATE": f"socks5://127.0.0.1:{ports[relaying]}",
-        "SOCKS5 refusing UDP": f"socks5://127.0.0.1:{ports[refusing]}",
-        "SOCKS5 dropping the association": f"socks5://127.0.0.1:{ports[dropping]}",
+        "SOCKS5 proxy": socks_url,
         "HTTP proxy": f"http://127.0.0.1:{http.sockets[0].getsockname()[1]}",
     }
     stun_url = f"stun:{stun.host}:{stun.port}"
@@ -452,8 +347,7 @@ async def judge(lan: str, stun: "StunServer") -> int:
         direct_page = await browser.new_page()
         await direct_page.goto(origin_url)
         direct_stun, direct_turn = await around_from(direct_page)
-        bypass_context = await browser.new_context(
-            proxy={"server": f"socks5://127.0.0.1:{ports[bypassed]}", "bypass": lan})
+        bypass_context = await browser.new_context(proxy={"server": socks_url, "bypass": lan})
         bypass_page = await bypass_context.new_page()
         await bypass_page.goto(origin_url)
         bypass_stun, bypass_turn = await around_from(bypass_page)
@@ -490,7 +384,7 @@ async def judge(lan: str, stun: "StunServer") -> int:
         await system_page.goto("http://parity.test/")
         system_title = await system_page.title()
 
-    for p in (relaying, refusing, dropping, bypassed, origin, turn):
+    for p in (socks, origin, turn):
         p.close()
     http.close()
 
@@ -505,30 +399,14 @@ async def judge(lan: str, stun: "StunServer") -> int:
     for label, r in results.items():
         cands = [parse_cand(c) for c in r["gather"]["cands"]]
         srflx = [c for c in cands if c["type"] == "srflx"]
-        around = [s for s in r["sources"] if s[1] not in relaying.outer_ports]
-        turn_around = [s for s in r["turn_sources"] if s[1] not in relaying.outer_ports]
-        if label == "SOCKS5 with UDP ASSOCIATE":
-            checks += [
-                (f"{label}: the proxy granted an association", relaying.associations > 0, relaying.associations),
-                (f"{label}: the LAN STUN server heard from the relay",
-                 len(r["sources"]) > len(around), f"{len(r['sources']) - len(around)} via the relay"),
-                (f"{label}: no datagram reached it from a host socket around the proxy",
-                 not around, around),
-                (f"{label}: a TURN server over UDP: no datagram reached it from a host socket around the proxy",
-                 not turn_around, turn_around),
-                (f"{label}: the srflx carries the relay's mapped port",
-                 len(srflx) == 1 and srflx[0]["port"] in relaying.outer_ports,
-                 f"{[(c['address'], c['port']) for c in srflx]} relay ports {sorted(relaying.outer_ports)}"),
-            ]
-        else:
-            checks += [
-                (f"{label}: no UDP reached the LAN STUN server", not r["sources"], r["sources"]),
-                (f"{label}: no UDP reached it as a TURN server over UDP", not r["turn_sources"], r["turn_sources"]),
-                (f"{label}: gathering ends without it", r["gather"]["elapsed"] is not None, r["gather"]["elapsed"]),
-                (f"{label}: no srflx for a server on this host's network",
-                 not srflx and not r["gather"]["stats"],
-                 f"{[(c['address'], c['port']) for c in srflx]} stats {r['gather']['stats']}"),
-            ]
+        checks += [
+            (f"{label}: no UDP reached the LAN STUN server", not r["sources"], r["sources"]),
+            (f"{label}: no UDP reached it as a TURN server over UDP", not r["turn_sources"], r["turn_sources"]),
+            (f"{label}: gathering ends without it", r["gather"]["elapsed"] is not None, r["gather"]["elapsed"]),
+            (f"{label}: no srflx for a server on this host's network",
+             not srflx and not r["gather"]["stats"],
+             f"{[(c['address'], c['port']) for c in srflx]} stats {r['gather']['stats']}"),
+        ]
         checks.append((f"{label}: the page's two peer connections connect", r["loopback"] == "ping",
                        r["loopback"]))
         checks.append((f"{label}: no mDNS query or answer for a host candidate's name leaves",

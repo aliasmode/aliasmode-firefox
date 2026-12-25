@@ -11,7 +11,17 @@ diff --git a/widget/cocoa/nsMacDockSupport.mm b/widget/cocoa/nsMacDockSupport.mm
  #include "nsString.h"
  
  NS_IMPL_ISUPPORTS(nsMacDockSupport, nsIMacDockSupport, nsITaskbarProgress)
-@@ -174,6 +175,13 @@ nsMacDockSupport::SetBadgeImage(imgIContainer* aImage,
+@@ -30,8 +31,7 @@ NS_IMPL_ISUPPORTS(nsMacDockSupport, nsIMacDockSupport, nsITaskbarProgress)
+   self = [super initWithFrame:aFrame];
+   if (self) {
+     self.imageScaling = NSImageScaleAxesIndependently;
+-    self.image = [NSWorkspace.sharedWorkspace
+-        iconForFile:NSBundle.mainBundle.bundlePath];
++    // AliasMode: BuildDockTile() below gets the image.
+   }
+   return self;
+ }
+@@ -202,6 +202,13 @@ nsMacDockSupport::SetBadgeImage(imgIContainer* aImage,
    mHasBadgeImage = true;
    BuildDockTile();
  
@@ -25,14 +35,14 @@ diff --git a/widget/cocoa/nsMacDockSupport.mm b/widget/cocoa/nsMacDockSupport.mm
    mozilla::SVGImageContext svgContext;
    mozilla::SVGImageContext::MaybeStoreContextPaint(svgContext, aPaintContext,
                                                     aImage);
-@@ -228,7 +236,32 @@ void nsMacDockSupport::BuildDockTile() {
+@@ -253,6 +260,33 @@ void nsMacDockSupport::BuildDockTile() {
+     mDockTileWrapperView.autoresizingMask =
+         NSViewWidthSizable | NSViewHeightSizable;
  
-     NSImageView* imageView =
-         [[NSImageView alloc] initWithFrame:[mDockTileWrapperView bounds]];
--    imageView.image = [NSImage imageNamed:@"NSApplicationIcon"];
 +    // AliasMode: macOS makes this icon in another process, and the main thread
 +    // waited for it: for minutes while Spotlight was busy, and at the start of
 +    // each profile, because of its number. The badge now comes with the icon.
++    NSImageView* tile = (NSImageView*)mDockTileWrapperView;
 +    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
 +      NSRect size = NSMakeRect(0, 0, 256, 256);
 +      NSImage* icon = [[NSWorkspace sharedWorkspace]
@@ -45,9 +55,8 @@ diff --git a/widget/cocoa/nsMacDockSupport.mm b/widget/cocoa/nsMacDockSupport.mm
 +        if (!pixels) {
 +          return;
 +        }
-+        imageView.image = [[[NSImage alloc] initWithCGImage:pixels
-+                                                       size:NSZeroSize]
-+            autorelease];
++        tile.image = [[[NSImage alloc] initWithCGImage:pixels
++                                                  size:NSZeroSize] autorelease];
 +        CGImageRelease(pixels);
 +        nsCOMPtr<nsIMacDockSupport> dock =
 +            do_GetService("@mozilla.org/widget/macdocksupport;1");
@@ -56,15 +65,16 @@ diff --git a/widget/cocoa/nsMacDockSupport.mm b/widget/cocoa/nsMacDockSupport.mm
 +        }
 +      });
 +    });
-     imageView.imageScaling = NSImageScaleAxesIndependently;
-     imageView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-     [mDockTileWrapperView addSubview:imageView];
-@@ -258,6 +291,11 @@ nsresult nsMacDockSupport::UpdateDockTile() {
++
+     mDockBadgeView =
+         [[NSImageView alloc] initWithFrame:NSMakeRect(19.5, 19.5, 12, 12)];
+     mDockBadgeView.imageScaling = NSImageScaleProportionallyUpOrDown;
+@@ -277,6 +311,11 @@ nsresult nsMacDockSupport::UpdateDockTile() {
        mHasBadgeImage) {
      BuildDockTile();
  
 +    // AliasMode: until the icon is there, the Dock shows its own.
-+    if (!((NSImageView*)mDockTileWrapperView.subviews.firstObject).image) {
++    if (!((NSImageView*)mDockTileWrapperView).image) {
 +      return NS_OK;
 +    }
 +

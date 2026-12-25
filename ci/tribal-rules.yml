@@ -344,17 +344,15 @@ rules:
       the Linux line height from the page, since the host's sans-serif sets it.
 
   - id: no-made-up-srflx
-    title: "AliasMode: behind a proxy without UDP, WebRTC's sockets stand for the network of the proxy's exit"
-    check: manual   # browser/tests/playwright/patches/webrtc-socks5-udp.py, webrtc-proxy-no-udp-around.py, webrtc-proxy-local-network.py, webrtc-turn-tcp-gathering.py, webrtc-agent-per-context.py, webrtc-ice-restart-checks.py, webrtc-ice-restart-rollback.py
+    title: "AliasMode: behind a proxy, WebRTC's sockets stand for the network of the proxy's exit"
+    check: manual   # browser/tests/playwright/patches/webrtc-exit-network.py, webrtc-proxy-no-udp-around.py, webrtc-proxy-local-network.py, webrtc-turn-tcp-gathering.py, webrtc-agent-per-context.py, webrtc-ice-restart-checks.py, webrtc-ice-restart-rollback.py
     evidence:
       - "AliasMode decision, 2026-11-26: a machine whose UDP is blocked is rarer on the sites AliasMode profiles visit than a srflx a page's STUN server never answered; the app's HTTP relay carries no UDP, so every proxied profile would read as UDP-blocked"
       - "daijro/camoufox#997 removed Camoufox's fabricated srflx; its guards ran against a STUN server that answers"
     rationale: >-
-      Behind a proxy that relays no UDP (an HTTP proxy, or a SOCKS5 proxy that
-      refuses UDP ASSOCIATE, which Juggler asks once when the proxy or its
-      credentials are set), nICEr works as on the identity's own network and
-      the socket under it (NrUdpRelaySocket, zzzz-webrtc-exit-network.patch)
-      stands for that network. A STUN server that could answer does, one round
+      Behind a proxy, HTTP or SOCKS5, nICEr works as on the identity's own
+      network and the socket under it (NrExitUdpSocket,
+      zzzz-webrtc-exit-network.patch) stands for that network. A STUN server that could answer does, one round
       trip after the request, with the identity's address and the socket's
       port; one that could not (loopback, a special-use name, a private or
       reserved address) never does; a check to a peer elsewhere is lost. A
@@ -368,12 +366,15 @@ rules:
       own STUN or TURN server can tell no Binding Request reached it and the
       allocation came over TCP; a server that takes no TCP gives no relay; and
       a STUN server that is down answers. aliasmode:webrtcFakeIce false gives
-      Camoufox's UDP-blocked machine instead. Behind a SOCKS5 proxy that relays
-      UDP a srflx comes only from a STUN answer.
+      Camoufox's UDP-blocked machine instead. Up to Firefox 159 a SOCKS5 proxy
+      was asked for a UDP relay (UDP ASSOCIATE), and a srflx then came from a
+      real STUN answer. The patch lived in the socket process, which Firefox
+      163 no longer has, and AliasMode gives Firefox its own HTTP relay for
+      every SOCKS5 proxy, so it was not carried over.
 
   - id: juggler-records-the-proxy
     title: Juggler records which contexts are proxied, not the launcher and not the page
-    check: manual   # browser/tests/playwright/patches/webrtc-socks5-udp.py (blob:, about:blank, launch proxy), webrtc-proxy-no-udp-around.py (bypass, system proxy)
+    check: manual   # browser/tests/playwright/patches/webrtc-exit-network.py (blob:, about:blank, launch proxy), webrtc-proxy-no-udp-around.py (bypass, system proxy)
     evidence:
       - "daijro/camoufox#997, CI run 42147151481: a raw browser.new_context(proxy=...) gathered around its SOCKS5 proxy on a blob: page"
     rationale: >-

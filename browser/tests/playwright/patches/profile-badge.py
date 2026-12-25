@@ -10,7 +10,7 @@ the two keys, on the same display:
            navigation toolbar and the content area below it keep their place
            and size; a popup shows no pill
   icon     on Linux each window's icon is the app icon with the number on a
-           dark plate in its bottom right corner (window-icon-attribute.patch)
+           dark plate in its bottom right corner
 
 Windows sets the same icon through nsIWindowsUIUtils and macOS draws the plate
 on the Dock icon (mac-dock-badge-size.patch); this guard does not reach those.

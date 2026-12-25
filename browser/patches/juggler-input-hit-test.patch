@@ -1,16 +1,16 @@
 diff --git a/dom/base/nsContentUtils.cpp b/dom/base/nsContentUtils.cpp
-index e60daffce6..922038e843 100644
+index 6d389d678e..4d48a4e945 100644
 --- a/dom/base/nsContentUtils.cpp
 +++ b/dom/base/nsContentUtils.cpp
-@@ -245,6 +245,7 @@
+@@ -250,6 +250,7 @@
  #include "mozilla/intl/LocaleService.h"
+ #include "mozilla/intl/Localization.h"
  #include "mozilla/ipc/ProtocolUtils.h"
- #include "mozilla/net/ChannelClassifierUtils.h"
 +#include "mozilla/layers/APZThreadUtils.h"  // layers::APZThreadUtils
  #include "mozilla/widget/IMEData.h"
  #include "nsAboutProtocolUtils.h"
  #include "nsArrayUtils.h"
-@@ -10595,6 +10596,19 @@ Result<bool, nsresult> nsContentUtils::SynthesizeMouseEvent(
+@@ -10932,6 +10933,19 @@ Result<bool, nsresult> nsContentUtils::SynthesizeMouseEvent(
      mouseOrPointerEvent.mFlags.mIsAsyncSynthesizedForTests =
          aOptions.mIsDOMEventSynthesized;
      status = aWidget->DispatchInputEvent(&mouseOrPointerEvent).mContentStatus;
@@ -31,10 +31,10 @@ index e60daffce6..922038e843 100644
      status = aWidget->DispatchEvent(&mouseOrPointerEvent);
    }
 diff --git a/dom/base/nsDOMWindowUtils.cpp b/dom/base/nsDOMWindowUtils.cpp
-index beadcea3bb..c2482c20f6 100644
+index e9219d200f..96fdba5da0 100644
 --- a/dom/base/nsDOMWindowUtils.cpp
 +++ b/dom/base/nsDOMWindowUtils.cpp
-@@ -764,6 +764,11 @@ nsDOMWindowUtils::JugglerSendMouseEvent(
+@@ -766,6 +766,11 @@ nsDOMWindowUtils::JugglerSendMouseEvent(
    auto result = nsContentUtils::SynthesizeMouseEvent(
        presShell, widget, aType, refPoint, mouseEventData, options,
        Optional<OwningNonNull<VoidFunction>>{});

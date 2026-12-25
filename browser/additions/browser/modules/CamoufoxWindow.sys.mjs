@@ -630,8 +630,8 @@ function decodedImage(canvas) {
   return ChromeUtils.fetchDecodedImage(uri, channel);
 }
 
-// GTK loads a window icon from a file (window-icon-attribute.patch). It is
-// kept in the profile, one per profile, and rewritten at each launch.
+// GTK loads a window icon from a file. It is kept in the profile, one per
+// profile, and rewritten at each launch.
 async function writeIcon(canvas) {
   const png = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
   const path = PathUtils.join(PathUtils.profileDir, "aliasmode-window-icon.png");

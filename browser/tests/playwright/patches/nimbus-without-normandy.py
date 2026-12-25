@@ -1,14 +1,13 @@
 r"""
-Verify Nimbus is disabled in a build without Normandy, so the new tab's
-Activity Stream starts (nimbus-without-normandy.patch).
+Verify Nimbus is disabled, so the new tab's Activity Stream starts
+(nimbus-without-normandy.patch).
 
-Stock starts Nimbus from Normandy. Camoufox builds Normandy out, so Nimbus
-counted as enabled but never started; Activity Stream waits for it, never ran,
-and every preloaded new tab's messages queued in AboutNewTabParent holding its
-closed window (~7 MB a browser context). With nimbus.rollouts.enabled off
-(camoufox.cfg) and Firefox Labs tied to MOZ_NORMANDY, ExperimentAPI.enabled is
-false, which is what lets Nimbus report ready at once. No policy file is
-involved (enterprise-policies.py).
+Activity Stream waits for Nimbus. While Nimbus counted as enabled but never
+started, Activity Stream never ran, and every preloaded new tab's messages
+queued in AboutNewTabParent holding its closed window (~7 MB a browser context).
+With nimbus.rollouts.enabled off (camoufox.cfg) and Firefox Labs off (the
+patch), ExperimentAPI.enabled is false, which is what lets Nimbus report ready
+at once. No policy file is involved (enterprise-policies.py).
 
 Launches the binary headed on a private Xvfb display and reads ExperimentAPI
 in chrome context.
@@ -27,9 +26,7 @@ from helpers import Marionette, free_port, hidden_display, marionette_args, mari
 
 JS = """
 const { ExperimentAPI } = ChromeUtils.importESModule("resource://nimbus/ExperimentAPI.sys.mjs");
-const { AppConstants } = ChromeUtils.importESModule("resource://gre/modules/AppConstants.sys.mjs");
 return {
-  normandy: AppConstants.MOZ_NORMANDY,
   enabled: ExperimentAPI.enabled,
   labs: ExperimentAPI.labsEnabled,
   rollouts: ExperimentAPI.rolloutsEnabled,
@@ -56,15 +53,11 @@ def main() -> int:
             proc.kill()
             proc.wait()
 
-    for key in ("normandy", "enabled", "labs", "rollouts", "studies"):
-        print(f"  {key:9}: {state[key]}")
     failures = []
-    if state["normandy"]:
-        print("FAIL: this build has Normandy, which Camoufox leaves out (MOZ_NORMANDY)")
-        return 1
     for key in ("enabled", "labs", "rollouts", "studies"):
+        print(f"  {key:9}: {state[key]}")
         if state[key]:
-            failures.append(f"ExperimentAPI.{key} is true in a build without Normandy")
+            failures.append(f"ExperimentAPI.{key} is true")
     if state["policies"]:
         failures.append(f"policies are active: {state['policies']}")
     for f in failures:

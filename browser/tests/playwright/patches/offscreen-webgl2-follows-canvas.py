@@ -8,7 +8,7 @@ pref: getContext('webgl2') there returned a context with the device's spoofed
 renderer name over the HOST's parameters (MAX_TEXTURE_IMAGE_UNITS 32 where the
 identity's WebGL1 says 16, and so on). CreepJS reads WebGL through
 OffscreenCanvas and flagged "webgl/webgl2 mirrored params mismatch" on it.
-offscreen-webgl2-pref.patch makes OffscreenCanvas follow the pref.
+Firefox itself follows the pref there since 163.
 
 Checked headless: a Windows identity pinned to WARP (no WebGL2 in either), and
 one on a GPU with WebGL2 (WebGL2 in both).

@@ -4,15 +4,15 @@ Verify WebRTC behind a proxy keeps stock's local behaviour without leaking.
 proxy_only_if_behind_proxy made Firefox refuse UDP outright for a page loaded
 through a proxy: no host candidate, and no connection even between two peers on
 this machine, where stock Firefox connects. webrtc-proxy-local-network.patch
-keeps the UDP host sockets; webrtc-socks5-udp.patch lets them send off this
-host only through the proxy's UDP relay, so nothing goes around the proxy, and
-a page's two peer connections still connect over this host's own address.
+keeps the UDP host sockets; webrtc-proxy-no-udp.patch lets nothing they send
+leave this host, so nothing goes around the proxy, and a page's two peer
+connections still connect over this host's own address.
 
 The page is served by a one-file HTTP proxy, so the browser loads it through a
-proxy. No packet reaches the STUN server: the proxy relays no UDP.
+proxy. No packet reaches the STUN server.
 
-What PASS means, in AliasMode (ci/tribal-rules.yml: no-made-up-srflx; an HTTP
-proxy relays no UDP, so the page sees the network of the proxy's exit):
+What PASS means, in AliasMode (ci/tribal-rules.yml: no-made-up-srflx; the page
+sees the network of the proxy's exit):
     * the page sees mDNS host candidates, and its two peer connections connect;
     * against a STUN server on the internet, gathering ends with one srflx, the
       identity's address as that server maps it, in the page and in the

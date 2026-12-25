@@ -10,7 +10,7 @@ macOS needs, without && and ||, in its Mac builds only.
 diff --git a/dom/canvas/WebGLContext.cpp b/dom/canvas/WebGLContext.cpp
 --- a/dom/canvas/WebGLContext.cpp
 +++ b/dom/canvas/WebGLContext.cpp
-@@ -2763,7 +2763,9 @@ webgl::CompileResult WebGLContext::GetCompileResult(
+@@ -2812,7 +2812,9 @@ webgl::CompileResult WebGLContext::GetCompileResult(
        return;
      }
      // TODO: These could be large and should be made fallible.
@@ -24,7 +24,7 @@ diff --git a/dom/canvas/WebGLContext.cpp b/dom/canvas/WebGLContext.cpp
 diff --git a/dom/canvas/WebGLContext.h b/dom/canvas/WebGLContext.h
 --- a/dom/canvas/WebGLContext.h
 +++ b/dom/canvas/WebGLContext.h
-@@ -956,7 +956,11 @@ class WebGLContext : public VRefCounted, public SupportsWeakPtr {
+@@ -908,7 +908,11 @@ class WebGLContext : public VRefCounted, public SupportsWeakPtr {
    mutable GLenum mWebGLError = 0;
  
    std::unique_ptr<webgl::ShaderValidator> CreateShaderValidator(
@@ -40,7 +40,7 @@ diff --git a/dom/canvas/WebGLContext.h b/dom/canvas/WebGLContext.h
 diff --git a/dom/canvas/WebGLShader.cpp b/dom/canvas/WebGLShader.cpp
 --- a/dom/canvas/WebGLShader.cpp
 +++ b/dom/canvas/WebGLShader.cpp
-@@ -176,6 +176,9 @@ void WebGLShader::CompileShader() {
+@@ -178,6 +178,9 @@ void WebGLShader::CompileShader() {
  
    mCompilationLog = mCompileResults->mInfoLog;
    const auto& success = mCompileResults->mValid;
@@ -53,7 +53,7 @@ diff --git a/dom/canvas/WebGLShader.cpp b/dom/canvas/WebGLShader.cpp
 diff --git a/dom/canvas/WebGLShader.h b/dom/canvas/WebGLShader.h
 --- a/dom/canvas/WebGLShader.h
 +++ b/dom/canvas/WebGLShader.h
-@@ -66,6 +66,9 @@ class WebGLShader final : public WebGLContextBoundObject {
+@@ -70,6 +70,9 @@ class WebGLShader final : public WebGLContextBoundObject {
        mCompileResults;  // Never null.
    bool mCompilationSuccessful = false;
    std::string mCompilationLog;
@@ -200,15 +200,7 @@ diff --git a/third_party/angle/src/compiler/translator/tree_ops/glsl/apple/Unfol
 diff --git a/third_party/angle/translator_gn/moz.build b/third_party/angle/translator_gn/moz.build
 --- a/third_party/angle/translator_gn/moz.build
 +++ b/third_party/angle/translator_gn/moz.build
-@@ -96,6 +96,7 @@ UNIFIED_SOURCES += [
-     "/third_party/angle/src/compiler/translator/tree_ops/EmulateMultiDrawShaderBuiltins.cpp",
-     "/third_party/angle/src/compiler/translator/tree_ops/FoldExpressions.cpp",
-     "/third_party/angle/src/compiler/translator/tree_ops/GatherDefaultUniforms.cpp",
-+    "/third_party/angle/src/compiler/translator/tree_ops/glsl/apple/UnfoldShortCircuitAST.cpp",
-     "/third_party/angle/src/compiler/translator/tree_ops/glsl/ExpandFragmentOutputsToVec4.cpp",
-     "/third_party/angle/src/compiler/translator/tree_ops/glsl/RewriteRepeatedAssignToSwizzled.cpp",
-     "/third_party/angle/src/compiler/translator/tree_ops/glsl/UseInterfaceBlockFields.cpp",
-@@ -194,8 +195,7 @@ if CONFIG["OS_TARGET"] == "Darwin":
+@@ -240,8 +240,7 @@ if CONFIG["OS_TARGET"] == "Darwin":
  
      UNIFIED_SOURCES += [
          "/third_party/angle/src/compiler/translator/tree_ops/glsl/apple/AddAndTrueToLoopCondition.cpp",
@@ -218,3 +210,9 @@ diff --git a/third_party/angle/translator_gn/moz.build b/third_party/angle/trans
      ]
  
  if CONFIG["OS_TARGET"] == "Linux":
+@@ -475,3 +474,5 @@ if CONFIG["OS_TARGET"] == "Linux" and CONFIG["TARGET_CPU"] == "x86_64":
+     DEFINES["_GNU_SOURCE"] = True
+ 
+ Library("translator_gn")
++
++    "/third_party/angle/src/compiler/translator/tree_ops/glsl/apple/UnfoldShortCircuitAST.cpp",

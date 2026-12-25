@@ -77,12 +77,11 @@ upstream patches because their context is the fully patched tree.
 | `zz-linux-identity-system-font.patch` | `navigator.platform` (on a Linux host, a Linux identity's CSS system-font keywords, form controls and `system-ui` take the host's GTK font when `fonts` has it, else GTK's own default; needs `font-system-fonts-css2.patch`, `system-ui-font-spoofing.patch` and `zz-linux-identity-host-generics.patch`) |
 | `macos-font-pack-gpu.patch` | (macOS: a process-scoped font, from `fonts/` or `aliasmode:fontsDir`, goes to the GPU process as data) |
 | `web-font-lookups.patch` | (hides dot-prefixed families from pages; needs `font-hijacker.patch`) |
-| `zz-network-closed-loopback-ports.patch` | `aliasmode:closedLoopbackPorts` (ports and `a-b` ranges, comma separated, that a page finds closed on loopback; adds `netwerk/base/ClosedLoopbackPorts.{h,cpp}`. The parent process holds one port bound on 127.0.0.1 and [::1] without listening, and a direct connection a page starts to a listed loopback port goes there: HTTP(S) and WebSocket in `nsHttpChannel::BeginConnect`, preconnects in `nsHttpHandler::SpeculativeConnectInternal`, TURN and ICE over TCP in `WebrtcTCPSocket`. The browser's own loads, extensions, local files, the driver and pages served from loopback are untouched; needs `webrtc-socks5-udp.patch` for its `WebrtcTCPSocket` context) |
+| `zz-network-closed-loopback-ports.patch` | `aliasmode:closedLoopbackPorts` (ports and `a-b` ranges, comma separated, that a page finds closed on loopback; adds `netwerk/base/ClosedLoopbackPorts.{h,cpp}`. The parent process holds one port bound on 127.0.0.1 and [::1] without listening, and a direct connection a page starts to a listed loopback port goes there: HTTP(S) and WebSocket in `nsHttpChannel::BeginConnect`, preconnects in `nsHttpHandler::SpeculativeConnectInternal`, TURN and ICE over TCP in `WebrtcTCPSocket`. The browser's own loads, extensions, local files, the driver and pages served from loopback are untouched; needs `webrtc-proxy-no-udp.patch` for its `WebrtcTCPSocket` context) |
 | `webgl-stated-limits.patch` | `webGl:parameters`, `webGl2:parameters` (read where the WebGL context runs, so a stated limit binds, MAX_SAMPLES included; takes the limits it binds out of `webgl-spoofing.patch`'s table, so `getParameter` reports the bound value) |
 | `focus-events-stock.patch` | (no key; Playwright's focus events in an inactive window only with the pref `aliasmode.focus.emulate_active_window`) |
 | `tab-layout-repair.patch` | (CustomizableUI migration step 29) |
 | `mac-dock-badge-size.patch` | (no key; a Dock badge image at least 512 px wide covers the whole Dock tile. `CamoufoxWindow.sys.mjs` draws `aliasmode:windowBadge` in one) |
-| `window-icon-attribute.patch` | (no key; backports bugs 2089069 and 2027947: a chrome window's `icon` attribute applies when it changes, and on GTK an absolute path loads that image file. `CamoufoxWindow.sys.mjs` sets it for `aliasmode:windowBadge`) |
 | `zz-audio-fingerprint-manager.patch` | `audio:seed` (AliasMode's copy of the Camoufox patch upstream dropped in 159) |
 | `zz-audio-noise-on-copy.patch` | `audio:seed` (needs `zz-audio-fingerprint-manager.patch`) |
 | `zz-gzip-identity-os.patch` | `navigator.platform` (the launch's OS is the one in the header of what `CompressionStream` writes as gzip) |
@@ -90,7 +89,7 @@ upstream patches because their context is the fully patched tree.
 | `zz-native-line-endings.patch` | `navigator.platform` (the line break a page reads as native is its context's OS's, CRLF for Windows and LF for macOS and Linux, where stock writes the build's `NS_LINEBREAK`: Blob and File with endings `native`, in windows and workers, `Selection.toString()`, `XMLSerializer` and `XMLHttpRequest.send(document)`, and a dragged selection's or node's text. A copy to the clipboard keeps the host's, because a paste reaches a page with LF on every OS (Windows converts it back on read); needs `navigator-spoofing.patch`'s `NavigatorManager::GetSpoofedOS`) |
 | `zz-window-menu-bar.patch` | `navigator.platform` (a macOS identity off a Mac reads its windows below the menu bar; needs `zz-stock-cost-parity.patch`'s `nsScreen::CamouSpoofed`) |
 | `zzz-webrtc-port-sequence.patch` | `navigator.platform` (a Windows identity binds WebRTC ports in sequence; needs `MaskConfig::NextEphemeralPort`) |
-| `zzzz-webrtc-exit-network.patch` | `webrtc:ipv4`, `webrtc:ipv6`, `aliasmode:webrtcFakeIce` (what WebRTC's sockets show of the exit's network behind a proxy without UDP; needs `webrtc-socks5-udp.patch`'s `NrUdpRelaySocket` and `webrtc_proxy_udp_*` from `additions/juggler/TargetRegistry.js`) |
+| `zzzz-webrtc-exit-network.patch` | `webrtc:ipv4`, `webrtc:ipv6`, `aliasmode:webrtcFakeIce` (what WebRTC's sockets show of the exit's network behind a proxy; needs `webrtc-proxy-no-udp.patch`) |
 | `zzz-identity-font-names.patch` | `navigator.platform`, `aliasmode:fontsDir` (names, faces, weights and default font of the claimed OS; needs `font-pack-dir.patch`) |
 | `zzz-identity-font-numbers.patch` | `navigator.platform` (font metrics, simulated bold and glyph boxes by the rules of the claimed OS; needs `zzz-identity-font-names.patch`) |
 | `zzz-identity-fonts-fallback.patch` | `navigator.platform` (fallback fonts per script and character as on the claimed OS; needs `zzz-identity-font-names.patch`) |
@@ -155,32 +154,28 @@ nothing writes a fallback copy under context 0.
 
 ## WebRTC behind a proxy
 
-`webrtc-socks5-udp.patch` builds on two earlier patches and uses their lines as
-context:
+Behind a proxy no UDP leaves this host. Four patches, each on the lines of the
+one before:
 
-- `webrtc-proxy-local-network.patch` keeps UDP host sockets behind a proxy and
-  limits them to the local network (`NrSocketBase::RefusesDestination`). The
-  new patch adds `NrUdpRelaySocket`, which sends the rest through a SOCKS5 UDP
-  ASSOCIATE relay on the tab's proxy, and makes a refused destination fail at
-  once instead of being dropped silently.
 - `webrtc-ip-spoofing.patch` rewrites candidate, SDP and `getStats()` addresses
   to `webrtc:ipv4`/`ipv6`; it makes up host candidates when none reached the
   page, never a srflx. It also decides whether a page is behind a proxy
   (`ShouldForceProxy`): Juggler records each proxy it sets, which decides for a
   document with no HTTP channel, so a direct launch stays direct and a proxied
-  one never gathers around its proxy. The new patch keeps a srflx or
-  relay address gathered through the proxy as it is, because a page's own STUN
-  server already saw that address. Behind an HTTP proxy, or a SOCKS5 proxy that
-  refuses UDP, no srflx surfaces: the page reads a machine whose UDP is
-  blocked, not one that made a STUN answer up.
+  one never gathers around its proxy.
+- `webrtc-proxy-local-network.patch` keeps UDP host sockets behind a proxy and
+  limits them to the local network (`NrSocketBase::RefusesDestination`).
+- `webrtc-proxy-no-udp.patch` limits them to this host, keeps mDNS names in the
+  browser, and leaves a srflx or relay address gathered through the proxy as it
+  is, because a page's own server already saw it. A TURN connection over TCP
+  resolves its proxy with the tab's load info, so Juggler's per-context proxy
+  filter picks that context's proxy.
+- `zzzz-webrtc-exit-network.patch` makes those sockets stand for the network of
+  the proxy's exit (`NrExitUdpSocket`), so nICEr gathers and fails there as it
+  does on the identity's own network.
 
-ICE sockets live in the socket process, and proxies are resolved in the
-parent. The patch adds an optional `LoadInfoArgs` to the existing
-`PProxyConfigLookup` constructor (`netwerk/ipc`), so the parent resolves the
-proxy with the tab's load info, as it does for the tab's own loads. Juggler's
-per-context proxy filter then picks that context's proxy. The SOCKS5 control
-connection (`WebrtcUdpAssociation`) runs in the socket process, so the relay
-sees the control connection and the datagrams come from the same address.
+Since Firefox 163 ICE sockets live in the page's own process, on
+`NrUdpSocketIpc`, and proxies are resolved in the parent.
 
 ## Backports
 
@@ -188,9 +183,7 @@ These patches carry upstream Firefox changes that `browser/upstream.sh`'s
 version does not have yet. Drop each one when the Firefox it moves to ships
 the change.
 
-None at present. Firefox 159 ships the startup import of the bundled OneCRL
-list ([Bug 2084311](https://bugzilla.mozilla.org/show_bug.cgi?id=2084311)),
-which `remote-security-settings.patch` carried for 158.0.1.
+None at present.
 
 ## Playwright
 

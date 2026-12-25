@@ -112,9 +112,10 @@ def pin(version):
     """Pin the profile of every platform for this Firefox, by the sha256 its
     task recorded in its chain of trust."""
     commit = release_commit(version)
+    branch = 'mozilla-beta' if 'b' in version else 'mozilla-release'
     profiles = {}
     for platform in sorted(set(PROFILE_FOR.values())):
-        index = f'gecko.v2.mozilla-release.revision.{commit}.firefox.{platform}-profile'
+        index = f'gecko.v2.{branch}.revision.{commit}.firefox.{platform}-profile'
         task = _get_json(f'{TASKCLUSTER}/index/v1/task/{index}')['taskId']
         cot = _get_json(f'{TASKCLUSTER}/queue/v1/task/{task}/artifacts/public/chain-of-trust.json')
         profiles[platform] = {'task': task, 'sha256': cot['artifacts'][ARTIFACT]['sha256']}

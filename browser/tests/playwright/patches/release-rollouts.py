@@ -1,17 +1,17 @@
 r"""
-Firefox's 100% release rollouts are on, as in stock Firefox.
+What Firefox's release rollouts turn on is on, as in stock Firefox.
 
 Stock Firefox on the release channel gets its rollouts from Nimbus; Camoufox's
-update channel is "default", which no rollout targets, so it ran without them.
-compression-dictionaries-rollout-153-release turns on HTTP
-compression dictionaries for every release profile: a server that sends
-Use-As-Dictionary gets Available-Dictionary and dcb/dcz back from stock, and a
-page reads <link>.relList.supports("compression-dictionary") as true (false
-without it; HTMLLinkElement.cpp keys the supported rel set on
-network.http.dictionaries.enable). fetch-streaming-upload-rollout was withdrawn
-in December 2026, so streaming request bodies are off again and Request.prototype
-has neither body nor duplex (22 own properties, 24 with them).
-camoufox.cfg now sets the rollouts' prefs as defaults.
+update channel is "default", which no rollout targets. A rollout that a page or
+server sees must therefore be a default of the build: a pref in camoufox.cfg, or
+Firefox's own default once Mozilla makes it one. Since release 163 the ones seen
+here are Firefox's own:
+  * HTTP compression dictionaries: a server that sends Use-As-Dictionary gets
+    Available-Dictionary and dcb/dcz back, and a page reads
+    <link>.relList.supports("compression-dictionary") as true
+    (HTMLLinkElement.cpp keys it on network.http.dictionaries.enable).
+  * Streaming request bodies: Request.prototype has body and duplex
+    (dom.fetch.streaming_upload; 162 had them off by a rollout of its own).
 
 The guard also has a dictionary used, over HTTPS: the request for a resource a
 stored dictionary matches must carry Available-Dictionary and end its
@@ -117,12 +117,10 @@ def main() -> int:
             supports, upload, targets = use_dictionary(config, Path(tmp))
         print(f"  {name}: <link>.relList.supports('compression-dictionary') = {supports}; target {targets}")
         if supports is not True:
-            failures.append(f"{name}: compression dictionaries are off; every stock 158 release profile has "
-                            "them on (compression-dictionaries-rollout-153-release)")
+            failures.append(f"{name}: compression dictionaries are off; stock Firefox has them on")
         print(f"  {name}: streaming upload {upload}")
-        if upload != {"window": [], "worker": []}:
-            failures.append(f"{name}: streaming request bodies are on; stock 159 has them off since "
-                            f"fetch-streaming-upload-rollout was withdrawn: {upload}")
+        if upload != {"window": ["body", "duplex"], "worker": ["body", "duplex"]}:
+            failures.append(f"{name}: streaming request bodies are off; stock 163 has them on: {upload}")
         if len(targets) != 1 or not targets[0]["available-dictionary"]:
             failures.append(f"{name}: the target request named no dictionary: {targets}")
         elif not (targets[0]["accept-encoding"] or "").endswith(", dcb, dcz"):
@@ -132,7 +130,7 @@ def main() -> int:
         print(f"FAIL: {failure}")
     if failures:
         return 1
-    print("PASS: compression dictionaries are on and streaming request bodies are off, as in stock Firefox's release rollouts.")
+    print("PASS: compression dictionaries and streaming request bodies are on, as in stock Firefox.")
     return 0
 
 

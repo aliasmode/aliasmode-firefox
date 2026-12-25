@@ -1,8 +1,8 @@
 diff --git a/js/src/builtin/Promise.cpp b/js/src/builtin/Promise.cpp
-index dff04f7..303b025 100644
+index be6bf76e8f..d22e56033a 100644
 --- a/js/src/builtin/Promise.cpp
 +++ b/js/src/builtin/Promise.cpp
-@@ -6725,7 +6725,7 @@ static MOZ_ALWAYS_INLINE bool IsPromiseThenOrCatchRetValImplicitlyUsed(
+@@ -7583,7 +7583,7 @@ static MOZ_ALWAYS_INLINE bool IsPromiseThenOrCatchRetValImplicitlyUsed(
    }
  
    // If devtools is opened, the current realm will become debuggee.
@@ -12,7 +12,7 @@ index dff04f7..303b025 100644
    }
  
 diff --git a/js/src/debugger/DebugAPI.h b/js/src/debugger/DebugAPI.h
-index cb19983..58ec7e5 100644
+index cb1998358d..58ec7e549f 100644
 --- a/js/src/debugger/DebugAPI.h
 +++ b/js/src/debugger/DebugAPI.h
 @@ -305,6 +305,10 @@ class DebugAPI {
@@ -27,10 +27,10 @@ index cb19983..58ec7e5 100644
     * Return true if the given global is being observed by at least one
     * Debugger that is tracking allocations.
 diff --git a/js/src/debugger/Debugger.cpp b/js/src/debugger/Debugger.cpp
-index 7349049..3859a7a 100644
+index 3cdf78136d..07e005fce5 100644
 --- a/js/src/debugger/Debugger.cpp
 +++ b/js/src/debugger/Debugger.cpp
-@@ -405,6 +405,11 @@ bool js::ParseEvalOptions(JSContext* cx, HandleValue value,
+@@ -404,6 +404,11 @@ bool js::ParseEvalOptions(JSContext* cx, HandleValue value,
    }
    options.setBypassCSP(ToBoolean(v));
  
@@ -42,7 +42,7 @@ index 7349049..3859a7a 100644
    if (options.kind() == EvalOptions::EnvKind::GlobalWithExtraOuterBindings) {
      if (!JS_GetProperty(cx, opts, "useInnerBindings", &v)) {
        return false;
-@@ -565,6 +570,7 @@ Debugger::Debugger(JSContext* cx, NativeObject* dbg)
+@@ -564,6 +569,7 @@ Debugger::Debugger(JSContext* cx, NativeObject* dbg)
        debuggees(cx->zone()),
        uncaughtExceptionHook(nullptr),
        allowUnobservedWasm(false),
@@ -50,7 +50,7 @@ index 7349049..3859a7a 100644
        exclusiveDebuggerOnEval(false),
        inspectNativeCallArguments(false),
        collectCoverageInfo(false),
-@@ -842,6 +848,20 @@ bool DebugAPI::debuggerObservesNativeCall(GlobalObject* global) {
+@@ -841,6 +847,20 @@ bool DebugAPI::debuggerObservesNativeCall(GlobalObject* global) {
        global, [=](Debugger* dbg) { return dbg->observesNativeCalls(); });
  }
  
@@ -101,7 +101,7 @@ index 7349049..3859a7a 100644
      return Observing;
    }
    return NotObserving;
-@@ -4357,6 +4382,8 @@ struct MOZ_STACK_CLASS Debugger::CallData {
+@@ -4319,6 +4344,8 @@ struct MOZ_STACK_CLASS Debugger::CallData {
    bool setUncaughtExceptionHook();
    bool getAllowUnobservedWasm();
    bool setAllowUnobservedWasm();
@@ -110,7 +110,7 @@ index 7349049..3859a7a 100644
    bool getExclusiveDebuggerOnEval();
    bool setExclusiveDebuggerOnEval();
    bool getInspectNativeCallArguments();
-@@ -4627,6 +4654,28 @@ bool Debugger::CallData::setAllowUnobservedWasm() {
+@@ -4589,6 +4616,28 @@ bool Debugger::CallData::setAllowUnobservedWasm() {
    return true;
  }
  
@@ -139,7 +139,7 @@ index 7349049..3859a7a 100644
  bool Debugger::CallData::getExclusiveDebuggerOnEval() {
    args.rval().setBoolean(dbg->exclusiveDebuggerOnEval);
    return true;
-@@ -5138,6 +5187,7 @@ bool Debugger::addDebuggeeGlobal(JSContext* cx, Handle<GlobalObject*> global) {
+@@ -5095,6 +5144,7 @@ bool Debugger::addDebuggeeGlobal(JSContext* cx, Handle<GlobalObject*> global) {
    // (5)
    AutoRestoreRealmDebugMode debugModeGuard(debuggeeRealm);
    debuggeeRealm->setIsDebuggee();
@@ -147,7 +147,7 @@ index 7349049..3859a7a 100644
    debuggeeRealm->updateDebuggerObservesWasm();
    debuggeeRealm->updateDebuggerObservesCoverage();
    if (observesAllExecution() &&
-@@ -5259,6 +5309,7 @@ void Debugger::removeDebuggeeGlobal(JS::GCContext* gcx, GlobalObject* global,
+@@ -5216,6 +5266,7 @@ void Debugger::removeDebuggeeGlobal(JS::GCContext* gcx, GlobalObject* global,
      global->realm()->unsetIsDebuggee();
    } else {
      global->realm()->updateDebuggerObservesAllExecution();
@@ -155,7 +155,7 @@ index 7349049..3859a7a 100644
      global->realm()->updateDebuggerObservesWasm();
      global->realm()->updateDebuggerObservesCoverage();
    }
-@@ -6628,6 +6679,8 @@ const JSPropertySpec Debugger::properties[] = {
+@@ -6585,6 +6636,8 @@ const JSPropertySpec Debugger::properties[] = {
                    setUncaughtExceptionHook),
      JS_DEBUG_PSGS("allowUnobservedWasm", getAllowUnobservedWasm,
                    setAllowUnobservedWasm),
@@ -165,10 +165,10 @@ index 7349049..3859a7a 100644
                    setCollectCoverageInfo),
      JS_DEBUG_PSGS("exclusiveDebuggerOnEval", getExclusiveDebuggerOnEval,
 diff --git a/js/src/debugger/Debugger.h b/js/src/debugger/Debugger.h
-index 50438c8..8dc5e48 100644
+index 491deb8423..089f8b3c82 100644
 --- a/js/src/debugger/Debugger.h
 +++ b/js/src/debugger/Debugger.h
-@@ -426,6 +426,7 @@ class MOZ_RAII EvalOptions {
+@@ -420,6 +420,7 @@ class MOZ_RAII EvalOptions {
    unsigned lineno_ = 1;
    bool hideFromDebugger_ = false;
    bool bypassCSP_ = false;
@@ -176,15 +176,15 @@ index 50438c8..8dc5e48 100644
    bool allowRedeclaringExistingLexicalBinding_ = false;
    EnvKind kind_;
  
-@@ -436,6 +437,7 @@ class MOZ_RAII EvalOptions {
+@@ -431,6 +432,7 @@ class MOZ_RAII EvalOptions {
    unsigned lineno() const { return lineno_; }
    bool hideFromDebugger() const { return hideFromDebugger_; }
    bool bypassCSP() const { return bypassCSP_; }
 +  bool hideFromContent() const { return hideFromContent_; }
-   EnvKind kind() const { return kind_; }
    bool allowRedeclaringExistingLexicalBinding() const {
      return allowRedeclaringExistingLexicalBinding_;
-@@ -450,6 +452,7 @@ class MOZ_RAII EvalOptions {
+   }
+@@ -440,6 +442,7 @@ class MOZ_RAII EvalOptions {
    void setLineno(unsigned lineno) { lineno_ = lineno; }
    void setHideFromDebugger(bool hide) { hideFromDebugger_ = hide; }
    void setBypassCSP(bool bypass) { bypassCSP_ = bypass; }
@@ -192,7 +192,7 @@ index 50438c8..8dc5e48 100644
    void setAllowRedeclaringExistingLexicalBinding(bool allow) {
      allowRedeclaringExistingLexicalBinding_ = allow;
    }
-@@ -649,6 +652,13 @@ class Debugger : private mozilla::LinkedListElement<Debugger> {
+@@ -643,6 +646,13 @@ class Debugger : private mozilla::LinkedListElement<Debugger> {
    HeapPtr<JSObject*> uncaughtExceptionHook; /* Strong reference. */
    bool allowUnobservedWasm;
  
@@ -206,7 +206,7 @@ index 50438c8..8dc5e48 100644
    // When this flag is true, this debugger should be the only one to have its
    // hooks called when it evaluates via Frame.evalWithBindings,
    // Object.executeInGlobalWithBindings or Object.call.
-@@ -1044,6 +1054,8 @@ class Debugger : private mozilla::LinkedListElement<Debugger> {
+@@ -1023,6 +1033,8 @@ class Debugger : private mozilla::LinkedListElement<Debugger> {
  
    bool isExclusiveDebuggerOnEval() const;
  
@@ -216,7 +216,7 @@ index 50438c8..8dc5e48 100644
    [[nodiscard]] static bool ensureExecutionObservabilityOfFrame(
        JSContext* cx, AbstractFramePtr frame);
 diff --git a/js/src/debugger/Frame.cpp b/js/src/debugger/Frame.cpp
-index f02ae57..e483331 100644
+index f02ae572b2..e483331e6c 100644
 --- a/js/src/debugger/Frame.cpp
 +++ b/js/src/debugger/Frame.cpp
 @@ -1059,7 +1059,9 @@ static bool EvaluateInEnv(
@@ -231,7 +231,7 @@ index f02ae57..e483331 100644
         * javascript executions sent through the debugger. Besides making up
         * a filename for these codepaths, we must allow arbitrary JS execution
 diff --git a/js/src/jsapi.cpp b/js/src/jsapi.cpp
-index 04fb2a5..666232e 100644
+index b2277f8bc5..4c5879c9d7 100644
 --- a/js/src/jsapi.cpp
 +++ b/js/src/jsapi.cpp
 @@ -4911,6 +4911,19 @@ JS_PUBLIC_API bool DescribeScriptedCaller(AutoFilename* filename, JSContext* cx,
@@ -264,7 +264,7 @@ index 04fb2a5..666232e 100644
    }
  
 diff --git a/js/src/jsapi.h b/js/src/jsapi.h
-index aa406d4..86b4185 100644
+index aa406d46e3..5b9d66ff31 100644
 --- a/js/src/jsapi.h
 +++ b/js/src/jsapi.h
 @@ -940,6 +940,15 @@ extern JS_PUBLIC_API bool DescribeScriptedCaller(
@@ -284,7 +284,7 @@ index aa406d4..86b4185 100644
   * Informs the JS engine that the scripted caller should be hidden. This can be
   * used by the embedding to maintain an override of the scripted caller in its
 diff --git a/js/src/vm/JSFunction.cpp b/js/src/vm/JSFunction.cpp
-index d59add3..ad41a26 100644
+index 4d5deedadf..357e55f83e 100644
 --- a/js/src/vm/JSFunction.cpp
 +++ b/js/src/vm/JSFunction.cpp
 @@ -261,7 +261,8 @@ static bool CallerGetterImpl(JSContext* cx, const CallArgs& args) {
@@ -298,10 +298,10 @@ index d59add3..ad41a26 100644
      return true;
    }
 diff --git a/js/src/vm/JSScript.cpp b/js/src/vm/JSScript.cpp
-index 1106b8c..b88d22b 100644
+index 2c3995ff49..7e5acb80e0 100644
 --- a/js/src/vm/JSScript.cpp
 +++ b/js/src/vm/JSScript.cpp
-@@ -3001,6 +3001,43 @@ out:
+@@ -3007,6 +3007,43 @@ out:
    return script->offsetToPC(offset);
  }
  
@@ -346,10 +346,10 @@ index 1106b8c..b88d22b 100644
      JSScript* script, JS::LimitedColumnNumberOneOrigin* columnp) {
    unsigned lineno = script->lineno();
 diff --git a/js/src/vm/JSScript.h b/js/src/vm/JSScript.h
-index 239b31e..96b0488 100644
+index 6960ad6a9c..62fec4dee9 100644
 --- a/js/src/vm/JSScript.h
 +++ b/js/src/vm/JSScript.h
-@@ -2531,6 +2531,15 @@ extern JS::UniqueChars FormatIntroducedFilename(const char* filename,
+@@ -2525,6 +2525,15 @@ extern JS::UniqueChars FormatIntroducedFilename(const char* filename,
  
  extern jsbytecode* LineNumberToPC(JSScript* script, unsigned lineno);
  
@@ -366,7 +366,7 @@ index 239b31e..96b0488 100644
      JSScript* script, JS::LimitedColumnNumberOneOrigin* columnp = nullptr);
  
 diff --git a/js/src/vm/Realm.cpp b/js/src/vm/Realm.cpp
-index d7c9a05..d440970 100644
+index ea42d56619..8167565c8b 100644
 --- a/js/src/vm/Realm.cpp
 +++ b/js/src/vm/Realm.cpp
 @@ -26,6 +26,7 @@
@@ -377,8 +377,8 @@ index d7c9a05..d440970 100644
  #include "wasm/WasmInstance.h"
  
  #include "gc/Marking-inl.h"
-@@ -453,6 +454,29 @@ void Realm::setNewObjectMetadata(JSContext* cx, HandleObject obj) {
-   }
+@@ -457,6 +458,29 @@ SavedFrame* js::GetAllocationMetadata(JSObject* obj) {
+   return nullptr;
  }
  
 +void Realm::updateAllDebuggersInvisibleToContent() {
@@ -407,7 +407,7 @@ index d7c9a05..d440970 100644
  void Realm::updateDebuggerObservesFlag(unsigned flag) {
    MOZ_ASSERT(isDebuggee());
    MOZ_ASSERT(flag == DebuggerObservesAllExecution ||
-@@ -664,7 +688,7 @@ bool Realm::shouldCaptureStackForThrow() {
+@@ -659,7 +683,7 @@ bool Realm::shouldCaptureStackForThrow() {
    // To match other browsers, we always capture a stack trace if the realm is a
    // debuggee (this includes the devtools console being open) or if unlimited
    // stack traces have been enabled for this realm (used in automation).
@@ -417,7 +417,7 @@ index d7c9a05..d440970 100644
    }
  
 diff --git a/js/src/vm/Realm.h b/js/src/vm/Realm.h
-index 61d3fcc..2e679d1 100644
+index b241bc014f..5b1b774782 100644
 --- a/js/src/vm/Realm.h
 +++ b/js/src/vm/Realm.h
 @@ -38,6 +38,7 @@ class LCovRealm;
@@ -428,7 +428,7 @@ index 61d3fcc..2e679d1 100644
  class DateTimeInfo;
  class Debugger;
  class GlobalObject;
-@@ -417,6 +418,9 @@ class JS::Realm : public JS::shadow::Realm {
+@@ -419,6 +420,9 @@ class JS::Realm : public JS::shadow::Realm {
      DebuggerObservesCoverage = 1 << 2,
      DebuggerObservesWasm = 1 << 3,
      DebuggerObservesNativeCall = 1 << 4,
@@ -438,7 +438,7 @@ index 61d3fcc..2e679d1 100644
    };
    uint32_t debugModeBits_ = 0;
    friend class js::AutoRestoreRealmDebugMode;
-@@ -743,6 +747,21 @@ class JS::Realm : public JS::shadow::Realm {
+@@ -748,6 +752,21 @@ class JS::Realm : public JS::shadow::Realm {
    // object.
    bool isDebuggee() const { return !!(debugModeBits_ & IsDebuggee); }
  
@@ -460,7 +460,7 @@ index 61d3fcc..2e679d1 100644
    void setIsDebuggee();
    void unsetIsDebuggee();
  
-@@ -754,6 +773,7 @@ class JS::Realm : public JS::shadow::Realm {
+@@ -759,6 +778,7 @@ class JS::Realm : public JS::shadow::Realm {
      isTracingExecution_ = true;
      setIsDebuggee();
      updateDebuggerObservesAllExecution();
@@ -468,7 +468,7 @@ index 61d3fcc..2e679d1 100644
    }
  
    void disableExecutionTracing() {
-@@ -767,6 +787,8 @@ class JS::Realm : public JS::shadow::Realm {
+@@ -772,6 +792,8 @@ class JS::Realm : public JS::shadow::Realm {
      updateDebuggerObservesAllExecution();
      if (!hasDebuggers()) {
        unsetIsDebuggee();
@@ -478,10 +478,10 @@ index 61d3fcc..2e679d1 100644
    }
  
 diff --git a/js/src/vm/SavedStacks.cpp b/js/src/vm/SavedStacks.cpp
-index db96f4f..c133d93 100644
+index 73acde6d06..62d08e65c0 100644
 --- a/js/src/vm/SavedStacks.cpp
 +++ b/js/src/vm/SavedStacks.cpp
-@@ -1553,6 +1553,11 @@ bool SavedStacks::insertFrames(JSContext* cx, MutableHandle<SavedFrame*> frame,
+@@ -1555,6 +1555,11 @@ bool SavedStacks::insertFrames(JSContext* cx, MutableHandle<SavedFrame*> frame,
      displayAtom = iter.maybeFunctionDisplayAtom();
  
      auto principals = iter.realm()->principals();

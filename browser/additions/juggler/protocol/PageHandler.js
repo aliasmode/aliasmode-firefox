@@ -105,6 +105,7 @@ export class PageHandler {
 
     this._pageTarget = target;
     this._pageNetwork = PageNetwork.forPageTarget(target);
+    this._pendingClose = Promise.resolve();
 
     this._isDragging = false;
     this._dragWatcher = null;
@@ -474,9 +475,15 @@ export class PageHandler {
   }
 
   async ['Page.close']({runBeforeUnload}) {
+    let closed;
+    this._pendingClose = new Promise(resolve => closed = resolve);
     // Postpone target close to deliver response in session.
     Services.tm.dispatchToMainThread(() => {
-      this._pageTarget.close(runBeforeUnload);
+      try {
+        this._pageTarget.close(runBeforeUnload);
+      } finally {
+        closed();
+      }
     });
   }
 
@@ -1374,6 +1381,9 @@ export class PageHandler {
       dialog.accept(promptText);
     else
       dialog.dismiss();
+    // The beforeunload dialog spins an event loop of its own: its end does not
+    // yet close the tab.
+    await this._pendingClose;
   }
 
   async ['Page.setInterceptFileChooserDialog']({ enabled }) {

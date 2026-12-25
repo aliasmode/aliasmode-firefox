@@ -9,7 +9,7 @@ diff --git a/dom/compression/FormatZlib.cpp b/dom/compression/FormatZlib.cpp
  #include "mozilla/dom/CompressionStreamBinding.h"
  #include "mozilla/dom/TransformStreamDefaultController.h"
  
-@@ -85,6 +86,25 @@
+@@ -85,6 +86,25 @@ ZLibCompressionStreamAlgorithms::Create(CompressionFormat format) {
      return NS_ERROR_OUT_OF_MEMORY;
    }
    MOZ_ASSERT(err == Z_OK);
@@ -38,7 +38,7 @@ diff --git a/dom/compression/FormatZlib.cpp b/dom/compression/FormatZlib.cpp
 diff --git a/dom/compression/FormatZlib.h b/dom/compression/FormatZlib.h
 --- a/dom/compression/FormatZlib.h
 +++ b/dom/compression/FormatZlib.h
-@@ -41,6 +41,8 @@
+@@ -41,6 +41,8 @@ class ZLibCompressionStreamAlgorithms : public CompressionStreamAlgorithms {
  
    ~ZLibCompressionStreamAlgorithms() override;
  
@@ -50,10 +50,10 @@ diff --git a/dom/compression/FormatZlib.h b/dom/compression/FormatZlib.h
 diff --git a/dom/compression/moz.build b/dom/compression/moz.build
 --- a/dom/compression/moz.build
 +++ b/dom/compression/moz.build
-@@ -20,3 +20,6 @@
+@@ -27,3 +27,6 @@ SOURCE_HEADERS += [
+     "FormatZlib.h",
+     "FormatZstd.h",
  ]
- 
- FINAL_LIBRARY = "xul"
 +
 +# MaskConfig.hpp
 +LOCAL_INCLUDES += ["/camoucfg"]
