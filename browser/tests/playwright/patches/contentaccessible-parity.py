@@ -1,7 +1,7 @@
 r"""
 Camoufox must expose web content the same files a stock Firefox release does.
 
-Twelve chrome/resource packages are flagged `contentaccessible=yes`. Any page,
+Seven chrome/resource packages are flagged `contentaccessible=yes`. Any page,
 from any origin, can load their files as subresources -- ALLOW_CHROME in
 caps/nsScriptSecurityManager.cpp checks the target package's flag and never the
 source -- so a file Camoufox adds, drops or changes there is a build tell:
@@ -71,11 +71,11 @@ UNREACHABLE_DIFFERENCES = {
         "at line 7, before the patched class",
 }
 
-# Loaded from a page and asserted against stock Firefox 152.0.4. Each entry is
+# Loaded from a page and asserted against stock Firefox 163.0b7, which keeps the
+# files of chrome://global from pages, unlike 159. Each entry is
 # (url, must_load). Regenerate by running the same probe against a stock build.
 LIVE_PROBES = [
-    ("chrome://global/content/aboutSupport.js", True),
-    ("chrome://global/content/crashes.js", True),
+    ("chrome://global/content/aboutSupport.js", False),
     ("chrome://browser/content/browser-init.js", True),
     ("chrome://browser/content/browser-development-helpers.js", False),
     ("chrome://browser/content/does-not-exist-control.js", False),
