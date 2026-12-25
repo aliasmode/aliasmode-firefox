@@ -31,8 +31,8 @@ same probe page.
 source-over, multiply, screen and soft-light use no estimate and agree on
 both; the other six differ. Opus: the same hashes on an i7-12700H (Ubuntu)
 and a Ryzen Threadripper 7970X (Firefox 158, Ubuntu). ARM64: the cpu-probe
-results recorded on an Apple M4 and a Ryzen 9850X3D in the same Debian
-container, and an i7-12700H on Ubuntu (browser/tests/cpu-probe/README.md).
+results of stock Firefox 163 on a Neoverse N2, an EPYC 9V45 and a Xeon 6975P
+in the same Debian container (browser/tests/cpu-probe/README.md).
 
 What PASS means: each launch matches its CPU in every value. Without the
 patch a launch naming another CPU gives the host's values and fails. The host
@@ -93,8 +93,8 @@ PROBE = """() => {
 
 PAGE = "https://cpu-vendor-estimates.test/"
 CPU_PROBE = Path(__file__).resolve().parents[2] / "cpu-probe"
-STOCK_X86, STOCK_ARM64 = "linux-x86_64-docker-ryzen-9850x3d", "linux-arm64-docker-apple-m4"
-STOCK = {"intel": "linux-x86_64-i7-12700h", "amd": STOCK_X86, "arm": STOCK_ARM64}
+STOCK_X86, STOCK_ARM64 = "linux-x86_64-docker-epyc-9v45-ff163", "linux-arm64-docker-neoverse-n2-ff163"
+STOCK = {"intel": "linux-x86_64-docker-xeon-6975p-ff163", "amd": STOCK_X86, "arm": STOCK_ARM64}
 
 OPUS_PROBE = """async () => {
   const fnv = (d) => { let h = 0x811c9dc5; for (let i = 0; i < d.length; i++) { h ^= d[i]; h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(16).padStart(8, "0"); };
@@ -124,13 +124,15 @@ def host_vendor() -> str:
 def render(**kwargs) -> dict:
     from camoufox.sync_api import Camoufox
 
-    with Camoufox(**launch_kwargs(os="linux", **kwargs)) as browser:
+    with Camoufox(**launch_kwargs(os="linux", main_world_eval=True, **kwargs)) as browser:
         page = browser.new_page()
         # WebCodecs needs a secure context; about:blank is not one.
         page.route(PAGE, lambda route: route.fulfill(body="<p>x</p>", content_type="text/html"))
         page.goto(PAGE)
         out = page.evaluate(PROBE)
-        out["opus"] = page.evaluate(OPUS_PROBE)
+        # In the page's own world: since Firefox 163 an AudioData made in an isolated
+        # world cannot read the samples it is given ("Permission denied").
+        out["opus"] = page.evaluate("mw:" + OPUS_PROBE)
         return out
 
 

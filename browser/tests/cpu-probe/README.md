@@ -20,9 +20,9 @@ and `VotoSerifGX.latin1.ttf` (SIL Open Font License 1.1). Each carries its
 license in its `name` table.
 
 `Dockerfile` (`--build-arg FFARCH=linux-x86_64` or `linux-aarch64`) runs the
-same Firefox 159.0 on Linux for another architecture, with the same fonts, so
-an ARM64 host's Linux values can be compared with x86-64's. WebGL is
-unavailable in it.
+same Firefox on Linux for another architecture, with the same fonts, so an
+ARM64 host's Linux values can be compared with x86-64's. WebGL is unavailable
+in it. `--build-arg VERSION=` picks the Firefox version.
 
 ## Results, stock Firefox 159.0 (`results/`)
 
@@ -48,10 +48,24 @@ What they show:
   Layout, DOMMatrix, Math and text measurement agree. `cpu-vendor-estimates.patch`
   computes all of it on x86-64 when `general.cpu_identity` is 3, and the x86
   values on ARM64 when it is 1 or 2; the guard `cpu-vendor-estimates` checks
-  it against `linux-arm64-docker-apple-m4`, `linux-x86_64-i7-12700h` and
-  `linux-x86_64-docker-ryzen-9850x3d`.
+  it against the Firefox 163 files below.
 - OS, not CPU: Windows differs in Math sin/cos/tan/pow, layout, DOMMatrix,
   text and Vorbis; macOS in pow, layout, DOMMatrix and text.
 - Host-dependent rather than CPU-dependent: H.264 encoder availability,
   WebGL renderer and shader, hardwareConcurrency. The Firefox 158 run also
   differs in canvas paths and AV1.
+
+## Results, stock Firefox 163.0 (163.0b7)
+
+| File | CPU | OS |
+| --- | --- | --- |
+| `linux-arm64-docker-neoverse-n2-ff163` | Arm Neoverse N2 | Debian trixie container (arm64) |
+| `linux-x86_64-docker-epyc-9v45-ff163` | AMD EPYC 9V45 (Zen 5) | Debian trixie container |
+| `linux-x86_64-docker-xeon-6975p-ff163` | Intel Xeon 6975P (Granite Rapids) | Debian trixie container |
+
+A Neoverse V3, an EPYC 9V74 and a Xeon 8370C gave the same values. The same
+CPUs with 159.0 gave the values of the table above, so what changed from 159 to
+163 is Firefox: nine keys, on both architectures (`audio.osc_comp`,
+`canvas.blend.xor`, `canvas.drawImage.*`, `canvas.filter`, `canvas.paths`,
+`canvas.radial` and `layout.svg`). Which keys name the CPU did not change. A
+new Firefox version needs new recordings.
