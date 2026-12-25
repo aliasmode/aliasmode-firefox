@@ -118,15 +118,16 @@ set-target:
 mozbootstrap:
 	cd $(cf_source_dir) && MOZBUILD_STATE_PATH=$$HOME/.mozbuild ./mach --no-interactive bootstrap --application-choice=browser
 
+# Mozilla builds with the 27.2 SDK, whose package Apple no longer serves.
 setup-macos-sdk:
-	@if [ "$$(uname -s)" != "Darwin" ] && [ ! -f "$$HOME/.mozbuild/MacOSX27.2.sdk/SDKSettings.plist" ]; then \
-		echo "Downloading macOS 27.2 SDK..."; \
+	@if [ "$$(uname -s)" != "Darwin" ] && [ ! -f "$$HOME/.mozbuild/MacOSX27.3.sdk/SDKSettings.plist" ]; then \
+		echo "Downloading macOS 27.3 SDK..."; \
 		cd $(cf_source_dir) && env -u MOZ_AUTOMATION ./mach --no-interactive python --virtualenv build \
 			taskcluster/scripts/misc/unpack-sdk.py \
-			https://swcdn.apple.com/content/downloads/53/49/142-50405-A_WOBLDDXP4W/wk3d2yw94ir1jieuddcu9b9tffxrb09bq8/CLTools_macOSNMOS_SDK.pkg \
-			b070a3381fc960addbd3043e3871acf42be5373f34ead26f4f2b0e440707248a7da963a7b734e226d491f6feb8dea68ad090de514e090b05c888e427eb0d1e5f \
-			Library/Developer/CommandLineTools/SDKs/MacOSX27.2.sdk \
-			"$$HOME/.mozbuild/MacOSX27.2.sdk"; \
+			https://swcdn.apple.com/content/downloads/08/36/142-28105-A_F0FG4R1Z8A/izhlhjech0hbdntjjczgxtbxekul3hbw4l/CLTools_macOSNMOS_SDK.pkg \
+			7f35eb3f73b74a8ec729568a4df39e68d7d917da2be21c96c518308c7da9cf3cc10dc20160b00558462423a5040fcac66988b0457c05aaa101df700d45390998 \
+			Library/Developer/CommandLineTools/SDKs/MacOSX27.3.sdk \
+			"$$HOME/.mozbuild/MacOSX27.3.sdk"; \
 	fi
 
 bootstrap: dir
