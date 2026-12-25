@@ -11,19 +11,17 @@ comes first: it also uses the decoders of the graphics card.
 diff --git a/dom/media/platforms/ffmpeg/FFmpegRuntimeLinker.cpp b/dom/media/platforms/ffmpeg/FFmpegRuntimeLinker.cpp
 --- a/dom/media/platforms/ffmpeg/FFmpegRuntimeLinker.cpp
 +++ b/dom/media/platforms/ffmpeg/FFmpegRuntimeLinker.cpp
-@@ -6,7 +6,11 @@
+@@ -6,7 +6,9 @@
  
  #include "FFmpegLibWrapper.h"
  #include "FFmpegLog.h"
 +#include "mozilla/FileUtils.h"
  #include "mozilla/StaticPrefs_media.h"
-+#include "nsLocalFile.h"
 +#include "nsReadableUtils.h"
-+#include "nsXPCOMPrivate.h"
  #include "prlink.h"
  
  namespace mozilla {
-@@ -67,9 +71,28 @@
+@@ -67,9 +69,28 @@
    "libavcodec.so.54",
    "libavcodec.so.53",
  #endif
@@ -38,7 +36,7 @@ diff --git a/dom/media/platforms/ffmpeg/FFmpegRuntimeLinker.cpp b/dom/media/plat
 +static const char* OwnLibrary() {
 +  nsCOMPtr<nsIFile> file;
 +  if (NS_FAILED(NS_NewPathStringLocalFile(
-+          GetLibraryFilePathname(XUL_DLL,
++          GetLibraryFilePathname("libxul.so",
 +                                 (PRFuncPtr)&FFmpegRuntimeLinker::Init),
 +          getter_AddRefs(file))) ||
 +      NS_FAILED(file->SetNativeLeafName("libaliasmode-avcodec.so"_ns))) {
@@ -52,7 +50,7 @@ diff --git a/dom/media/platforms/ffmpeg/FFmpegRuntimeLinker.cpp b/dom/media/plat
  /* static */
  void FFmpegRuntimeLinker::PrefCallbackLogLevel(const char* aPref, void* aData) {
    sLibAV.UpdateLogLevel();
-@@ -87,6 +110,11 @@
+@@ -87,6 +108,11 @@
    sLinkStatus = LinkStatus_NOT_FOUND;
  
    for (auto lib : sLibs) {
