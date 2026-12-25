@@ -200,7 +200,15 @@ diff --git a/third_party/angle/src/compiler/translator/tree_ops/glsl/apple/Unfol
 diff --git a/third_party/angle/translator_gn/moz.build b/third_party/angle/translator_gn/moz.build
 --- a/third_party/angle/translator_gn/moz.build
 +++ b/third_party/angle/translator_gn/moz.build
-@@ -240,8 +240,7 @@ if CONFIG["OS_TARGET"] == "Darwin":
+@@ -98,6 +98,7 @@ UNIFIED_SOURCES += [
+     "/third_party/angle/src/compiler/translator/tree_ops/FoldConstantSwitch.cpp",
+     "/third_party/angle/src/compiler/translator/tree_ops/FoldExpressions.cpp",
+     "/third_party/angle/src/compiler/translator/tree_ops/GatherDefaultUniforms.cpp",
++    "/third_party/angle/src/compiler/translator/tree_ops/glsl/apple/UnfoldShortCircuitAST.cpp",
+     "/third_party/angle/src/compiler/translator/tree_ops/glsl/RewriteRepeatedAssignToSwizzled.cpp",
+     "/third_party/angle/src/compiler/translator/tree_ops/glsl/UseInterfaceBlockFields.cpp",
+     "/third_party/angle/src/compiler/translator/tree_ops/glsl/WrapStructConstructors.cpp",
+@@ -240,8 +241,7 @@ if CONFIG["OS_TARGET"] == "Darwin":
  
      UNIFIED_SOURCES += [
          "/third_party/angle/src/compiler/translator/tree_ops/glsl/apple/AddAndTrueToLoopCondition.cpp",
@@ -210,9 +218,3 @@ diff --git a/third_party/angle/translator_gn/moz.build b/third_party/angle/trans
      ]
  
  if CONFIG["OS_TARGET"] == "Linux":
-@@ -475,3 +474,5 @@ if CONFIG["OS_TARGET"] == "Linux" and CONFIG["TARGET_CPU"] == "x86_64":
-     DEFINES["_GNU_SOURCE"] = True
- 
- Library("translator_gn")
-+
-+    "/third_party/angle/src/compiler/translator/tree_ops/glsl/apple/UnfoldShortCircuitAST.cpp",
