@@ -155,7 +155,7 @@ diff --git a/gfx/2d/ProfileRaster.cpp b/gfx/2d/ProfileRaster.cpp
 new file mode 100644
 --- /dev/null
 +++ b/gfx/2d/ProfileRaster.cpp
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,114 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -169,8 +169,6 @@ new file mode 100644
 +#include "MaskConfig.hpp"
 +
 +namespace mozilla::gfx::profile_raster {
-+
-+static constexpr double kTurn = 6.283185307179586;
 +
 +uint64_t Mix(uint64_t aValue) {
 +  aValue ^= aValue >> 30;
@@ -231,29 +229,6 @@ new file mode 100644
 +  return (state & 2) ? 0 : (state & 1) ? 1 : -1;
 +}
 +
-+float HandleStretch(float aX, float aY) {
-+  if (!Seed()) {
-+    return 0.0f;
-+  }
-+  // The stretch goes up and down smoothly with the handle's size on each axis,
-+  // so a shape that is a little larger is drawn alike, and a mirrored one too.
-+  static const Array<float, 3> wave = [] {
-+    Draws draws(0x6375727665ull);
-+    const double rate = draws.Between(0.35, 1.7);
-+    const double angle = draws.Between(0.0, kTurn / 4);
-+    return Array<float, 3>{float(rate * std::cos(angle)),
-+                           float(rate * std::sin(angle)),
-+                           float(draws.Between(0.0, kTurn))};
-+  }();
-+  const float length = std::hypot(aX, aY);
-+  if (!(length > 0.01f && length < 1.0e6f)) {
-+    return 0.0f;
-+  }
-+  const float longer = 0.045f * std::sin(wave[0] * std::fabs(aX) +
-+                                         wave[1] * std::fabs(aY) + wave[2]);
-+  return std::clamp(longer / length, -0.04f, 0.04f);
-+}
-+
 +const Array<float, 8>& CoverWave(bool aPath) {
 +  static const Array<float, 8> none{};
 +  if (!aPath || !Seed()) {
@@ -299,7 +274,7 @@ diff --git a/gfx/2d/ProfileRaster.h b/gfx/2d/ProfileRaster.h
 new file mode 100644
 --- /dev/null
 +++ b/gfx/2d/ProfileRaster.h
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,56 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -313,24 +288,24 @@ new file mode 100644
 +
 +// Per-profile rasterizing of 2D canvas content (aliasmode:canvasSeed).
 +//
-+// Machines draw text, curves and accelerated paths a little differently: the
-+// fonts and their rasterizer differ, and so does the GPU. Profiles on one
-+// machine share all of these, so without this they draw identical pixels. With
-+// a seed the rasterizer itself is the profile's own, in three places:
++// Machines draw text and accelerated paths a little differently: the fonts and
++// their rasterizer differ, and so does the GPU. Profiles on one machine share
++// all of these, so without this they draw identical pixels. With a seed the
++// rasterizer itself is the profile's own, in two places:
 +//
 +// - Text: some pixels on the curved parts of a glyph have one step of cover
 +//   more or less (SkProfileText.h). A step is the font rasterizer's own: one of
 +//   its 16 samples with DirectWrite, one of 255 with FreeType and Core Text.
-+// - Curves drawn in software: their handles are up to 0.045 pixels longer or
-+//   shorter (SkProfilePath.h).
 +// - Paths drawn on the GPU: a cover moves by up to 0.35 of an 8-bit step before
 +//   it is rounded to one, as from GPU to GPU (DrawTargetWebgl.cpp).
 +//
 +// All else is drawn as every machine draws it: rectangles, gradients, images,
-+// data a page wrote, and the straight edges of glyphs and of paths drawn in
-+// software. Nothing is changed when a page reads a canvas, so every way to read
-+// it returns the same pixels. A shape is the same picture wherever and whenever
-+// it is drawn, a mirrored one is the mirrored picture as far as in stock, inside
++// data a page wrote, the straight edges of glyphs, and each path drawn in
++// software, curved or not. No GPU has a part in those pixels, so a page can
++// know them: overpoweredjs.com draws arcs on a canvas with willReadFrequently.
++// Nothing is changed when a page reads a canvas, so every way to read it
++// returns the same pixels. A shape is the same picture wherever and whenever it
++// is drawn, a mirrored one is the mirrored picture as far as in stock, inside
 +// and outside stay full and empty, and one colour stays one colour.
 +namespace mozilla::gfx::profile_raster {
 +
@@ -343,10 +318,6 @@ new file mode 100644
 +// one more, one less or none. Its four neighbours decide it with the pixel, in
 +// a way that does not change if the picture is mirrored or turned.
 +int GlyphStep(int aCover, int aLeft, int aRight, int aAbove, int aBelow);
-+
-+// How much longer than (aX, aY) a curve's handle is drawn, as a part of its
-+// length; negative for shorter. In device pixels.
-+float HandleStretch(float aX, float aY);
 +
 +// The weights of the wave that moves the covers of a path drawn on the GPU, or
 +// none for anything else.
@@ -387,116 +358,6 @@ diff --git a/gfx/2d/moz.build b/gfx/2d/moz.build
      "/gfx/cairo/cairo/src",
      "/third_party/xsimd/include",
  ]
-diff --git a/gfx/skia/skia/src/core/SkProfilePath.h b/gfx/skia/skia/src/core/SkProfilePath.h
-new file mode 100644
---- /dev/null
-+++ b/gfx/skia/skia/src/core/SkProfilePath.h
-@@ -0,0 +1,105 @@
-+/* This Source Code Form is subject to the terms of the Mozilla Public
-+ * License, v. 2.0. If a copy of the MPL was not distributed with this
-+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
-+
-+#ifndef SkProfilePath_DEFINED
-+#define SkProfilePath_DEFINED
-+
-+#include "include/core/SkPathTypes.h"
-+#include "include/core/SkPoint.h"
-+#include "include/core/SkRect.h"
-+#include "include/core/SkSpan.h"
-+#include "include/private/base/SkTemplates.h"
-+#include "mozilla/gfx/ProfileRaster.h"
-+#include "src/core/SkPathRaw.h"
-+
-+#include <algorithm>
-+#include <cmath>
-+#include <cstddef>
-+
-+/**
-+ *  AliasMode: a path in device pixels as this profile's rasterizer draws it
-+ *  (mozilla/gfx/ProfileRaster.h). The handles of its curves are a little longer
-+ *  or shorter. The points it goes through and its straight edges stay, and so
-+ *  does a path without curves.
-+ */
-+class SkProfilePath {
-+public:
-+    explicit SkProfilePath(const SkPathRaw& path) : fRaw(path) {
-+        constexpr unsigned kCurves = kQuad_SkPathSegmentMask | kConic_SkPathSegmentMask |
-+                                     kCubic_SkPathSegmentMask;
-+        if (!(path.segmentMasks() & kCurves) || !mozilla::gfx::profile_raster::Seed()) {
-+            return;
-+        }
-+        const size_t count = path.points().size();
-+        fPoints.reset(int(count));
-+        SkPoint* const points = fPoints.get();
-+        std::copy(path.points().begin(), path.points().end(), points);
-+        SkPoint* next = points;
-+        for (SkPathVerb verb : path.verbs()) {
-+            switch (verb) {
-+                case SkPathVerb::kMove:
-+                case SkPathVerb::kLine:
-+                    next += 1;
-+                    break;
-+                case SkPathVerb::kQuad:
-+                case SkPathVerb::kConic:
-+                    StretchOne(next - 1, path.isKnownToBeConvex());
-+                    fRaw.fBounds.joinPossiblyEmptyRect({next->fX, next->fY, next->fX, next->fY});
-+                    next += 2;
-+                    break;
-+                case SkPathVerb::kCubic:
-+                    StretchTwo(next - 1);
-+                    for (int i = 0; i < 2; ++i) {
-+                        fRaw.fBounds.joinPossiblyEmptyRect(
-+                                {next[i].fX, next[i].fY, next[i].fX, next[i].fY});
-+                    }
-+                    next += 3;
-+                    break;
-+                case SkPathVerb::kClose:
-+                    break;
-+            }
-+        }
-+        fRaw.fPoints = SkSpan<const SkPoint>(points, count);
-+    }
-+
-+    const SkPathRaw& raw() const { return fRaw; }
-+
-+private:
-+    static float Stretch(const SkVector& handle) {
-+        return mozilla::gfx::profile_raster::HandleStretch(handle.fX, handle.fY);
-+    }
-+
-+    // A quad or conic has one control point for both ends. In a convex path it moves only inward:
-+    // outward, the path would turn the other way where two curves meet.
-+    static void StretchOne(SkPoint points[3], bool isConvex) {
-+        const SkVector first = points[1] - points[0], last = points[1] - points[2];
-+        float byFirst = Stretch(first), byLast = Stretch(last);
-+        if (isConvex) {
-+            byFirst = -std::fabs(byFirst);
-+            byLast = -std::fabs(byLast);
-+        }
-+        points[1] += first * byFirst + last * byLast;
-+    }
-+
-+    // The two handles of a cubic keep their directions. Handles that would meet, or that turn to
-+    // two sides, only get shorter, so a convex path stays convex.
-+    static void StretchTwo(SkPoint points[4]) {
-+        const SkVector first = points[1] - points[0], last = points[2] - points[3];
-+        float byFirst = Stretch(first), byLast = Stretch(last);
-+        const SkVector between = (points[2] + last * byLast) - (points[1] + first * byFirst);
-+        const float turn = SkPoint::CrossProduct(last, first);
-+        if (SkPoint::CrossProduct(first, between) * turn < 0 ||
-+            SkPoint::CrossProduct(last, between) * turn < 0) {
-+            byFirst = -std::fabs(byFirst);
-+            byLast = -std::fabs(byLast);
-+        }
-+        points[1] += first * byFirst;
-+        points[2] += last * byLast;
-+    }
-+
-+    skia_private::AutoSTArray<32, SkPoint> fPoints;
-+    SkPathRaw fRaw;
-+};
-+
-+#endif
 diff --git a/gfx/skia/skia/src/core/SkProfileText.h b/gfx/skia/skia/src/core/SkProfileText.h
 new file mode 100644
 --- /dev/null
@@ -765,79 +626,6 @@ diff --git a/gfx/skia/skia/src/core/SkScalerContext.h b/gfx/skia/skia/src/core/S
      void internalGetPath(SkGlyph&, SkArenaAlloc*, std::optional<GeneratedPath>&&);
      SkGlyph internalMakeGlyph(SkPackedGlyphID, SkMask::Format, SkArenaAlloc*);
  
-diff --git a/gfx/skia/skia/src/core/SkScan_AntiPath.cpp b/gfx/skia/skia/src/core/SkScan_AntiPath.cpp
---- a/gfx/skia/skia/src/core/SkScan_AntiPath.cpp
-+++ b/gfx/skia/skia/src/core/SkScan_AntiPath.cpp
-@@ -14,6 +14,7 @@
- #include "src/core/SkAAClip.h"
- #include "src/core/SkBlitter.h"
- #include "src/core/SkPathRaw.h"
-+#include "src/core/SkProfilePath.h"
- #include "src/core/SkRasterClip.h"
- #include "src/core/SkScan.h"
- #include "src/core/SkScanPriv.h"
-@@ -56,12 +57,16 @@ static int rect_overflows_short_shift(SkIRect rect, int shift) {
-            overflows_short_shift(rect.fBottom, shift);
- }
- 
--void SkScan::AntiFillPath(const SkPathRaw& path, const SkRegion& origClip,
-+void SkScan::AntiFillPath(const SkPathRaw& stockPath, const SkRegion& origClip,
-                           SkBlitter* blitter, bool forceRLE) {
-     if (origClip.isEmpty()) {
-         return;
-     }
- 
-+    // AliasMode: curves as this profile's rasterizer draws them.
-+    const SkProfilePath profilePath(stockPath);
-+    const SkPathRaw& path = profilePath.raw();
-+
-     const bool isInverse = path.isInverseFillType();
-     SkIRect ir = safeRoundOut(path.bounds());
-     if (ir.isEmpty()) {
-diff --git a/gfx/skia/skia/src/core/SkScan_Hairline.cpp b/gfx/skia/skia/src/core/SkScan_Hairline.cpp
---- a/gfx/skia/skia/src/core/SkScan_Hairline.cpp
-+++ b/gfx/skia/skia/src/core/SkScan_Hairline.cpp
-@@ -27,6 +27,7 @@
- #include "src/core/SkGeometry.h"
- #include "src/core/SkLineClipper.h"
- #include "src/core/SkPathPriv.h"
-+#include "src/core/SkProfilePath.h"
- #include "src/core/SkRasterClip.h"
- #include "src/core/SkScan.h"
- 
-@@ -759,12 +760,13 @@ void hair_path(const SkPathRaw& raw,
-     }
- }
- 
-+// AliasMode: smooth hairlines are drawn from the curves of this profile's rasterizer.
- void SkScan::HairPath(const SkPathRaw& raw, const SkRasterClip& clip, SkBlitter* blitter) {
-     hair_path<SkPaint::kButt_Cap>(raw, clip, blitter, SkScan::HairLineRgn);
- }
- 
- void SkScan::AntiHairPath(const SkPathRaw& raw, const SkRasterClip& clip, SkBlitter* blitter) {
--    hair_path<SkPaint::kButt_Cap>(raw, clip, blitter, SkScan::AntiHairLineRgn);
-+    hair_path<SkPaint::kButt_Cap>(SkProfilePath(raw).raw(), clip, blitter, SkScan::AntiHairLineRgn);
- }
- 
- void SkScan::HairSquarePath(const SkPathRaw& raw, const SkRasterClip& clip, SkBlitter* blitter) {
-@@ -772,7 +774,7 @@ void SkScan::HairSquarePath(const SkPathRaw& raw, const SkRasterClip& clip, SkBl
- }
- 
- void SkScan::AntiHairSquarePath(const SkPathRaw& raw, const SkRasterClip& clip, SkBlitter* blitter) {
--    hair_path<SkPaint::kSquare_Cap>(raw, clip, blitter, SkScan::AntiHairLineRgn);
-+    hair_path<SkPaint::kSquare_Cap>(SkProfilePath(raw).raw(), clip, blitter, SkScan::AntiHairLineRgn);
- }
- 
- void SkScan::HairRoundPath(const SkPathRaw& raw, const SkRasterClip& clip, SkBlitter* blitter) {
-@@ -780,7 +782,7 @@ void SkScan::HairRoundPath(const SkPathRaw& raw, const SkRasterClip& clip, SkBli
- }
- 
- void SkScan::AntiHairRoundPath(const SkPathRaw& raw, const SkRasterClip& clip, SkBlitter* blitter) {
--    hair_path<SkPaint::kRound_Cap>(raw, clip, blitter, SkScan::AntiHairLineRgn);
-+    hair_path<SkPaint::kRound_Cap>(SkProfilePath(raw).raw(), clip, blitter, SkScan::AntiHairLineRgn);
- }
- 
- ///////////////////////////////////////////////////////////////////////////////
 diff --git a/gfx/skia/skia/src/ports/SkScalerContext_mac_ct.cpp b/gfx/skia/skia/src/ports/SkScalerContext_mac_ct.cpp
 --- a/gfx/skia/skia/src/ports/SkScalerContext_mac_ct.cpp
 +++ b/gfx/skia/skia/src/ports/SkScalerContext_mac_ct.cpp
