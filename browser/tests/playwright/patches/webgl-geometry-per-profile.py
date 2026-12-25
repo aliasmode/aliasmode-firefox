@@ -13,8 +13,9 @@ read into a pixel buffer. With a seed:
     and with anti-aliasing, and an integer pattern from a fragment shader read
     back exactly, through readPixels and through a pixel buffer;
   - tiles, a part of a texture, and shapes whose corners lie on whole or half
-    pixels are drawn as without a seed, and one shape at two places a whole
-    number of pixels apart is one picture;
+    pixels are drawn as without a seed, one shape at two places a whole number
+    of pixels apart is one picture, and so are two triangles in one call, in two
+    calls and as one instance;
   - transform feedback captures gl_Position as the shader wrote it;
   - the program lists only its own uniforms, and one that uses every uniform
     vector the context states still links;
@@ -108,6 +109,19 @@ PROBE = """() => {
     return Array.from({ length: 48 }, (_, i) => Array.from(o.subarray(((y + i) * W + x) * 4, ((y + i) * W + x + 48) * 4))).flat(); });
     return diff(a, b); });
 
+  // Two triangles in one call, in two calls, and as one instance.
+  out.calls = Object.fromEntries([false, true].flatMap((antialias) => [
+    ['between pixels', [-.9, -.8, .7, -.6, -.2, .9, .9, .9, .8, -.5, .1, .8]],
+    ['on whole pixels', at(W, H, [16, 16, 80, 16, 16, 80, 90, 90, 150, 90, 90, 30])],
+  ].map(([name, points]) => {
+    const [one, two, instance] = [
+      (gl) => gl.drawArrays(gl.TRIANGLES, 0, 6),
+      (gl) => { gl.drawArrays(gl.TRIANGLES, 0, 3); gl.drawArrays(gl.TRIANGLES, 3, 3); },
+      (gl) => gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, 1),
+    ].map((draw) => { const gl = open(antialias); vertices(gl, program(gl, VS, COLOURS), points); draw(gl); return pixels(gl); });
+    return [name + (antialias ? ' aa' : ''), diff(one, two) + diff(one, instance)];
+  })));
+
   // The scenes of FingerprintJS, CreepJS and BrowserScan, a fan, and one in perspective.
   const POINTS = [-.2, -.9, .4, -.26, 0, .732134444], LINES = [-.9, -.7, .8, -.7, 0, .5], turn = (i) => [.5 * Math.cos(i / 9), .5 * Math.sin(i / 9)];
   const SOLID = 'in vec2 p; out vec2 u; void main() { u = p * .5 + .5; gl_Position = vec4(p.x * 1.2, p.y * 2.4 + .1, .9, 1.9 + p.x * .7); }';
@@ -176,6 +190,9 @@ def main() -> int:
         changed = [name for name, value in run["grid"].items() if value != none["grid"][name]]
         if changed:
             failures.append(f"shapes on the pixel grid are not drawn as without a seed: {changed}")
+        changed = {name: count for name, count in run["calls"].items() if count}
+        if changed:
+            failures.append(f"two triangles are another picture in two calls, or as an instance: {changed}")
         if any(run["moved"]):
             failures.append(f"one shape at two places is two pictures (plain, anti-aliased): {run['moved']} px")
         if run["uniforms"] != ["shift"]:

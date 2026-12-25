@@ -1,21 +1,23 @@
 diff --git a/dom/canvas/WebGLContextDraw.cpp b/dom/canvas/WebGLContextDraw.cpp
 --- a/dom/canvas/WebGLContextDraw.cpp
 +++ b/dom/canvas/WebGLContextDraw.cpp
-@@ -671,6 +671,27 @@ static bool HasInstancedDrawing(const WebGLContext& webgl) {
+@@ -671,6 +671,29 @@ static bool HasInstancedDrawing(const WebGLContext& webgl) {
  
  ////////////////////////////////////////
  
 +// AliasMode: tells the program in use the size of the viewport, and whether it
-+// draws one triangle or lines, by which its vertex shader places geometry for
-+// this profile (WebGLShader.cpp).
++// draws lines or one triangle that has its vertex buffers for itself, by which
++// its vertex shader places geometry for this profile (WebGLShader.cpp).
++// `maxVerts` is how many vertices the vertex buffers hold.
 +static void SetPlacement(gl::GLContext& gl,
 +                         const webgl::LinkedProgramInfo& link,
 +                         const GLsizei width, const GLsizei height,
-+                         const GLenum mode, const uint64_t vertCount) {
++                         const GLenum mode, const uint64_t vertCount,
++                         const uint64_t maxVerts) {
 +  const bool plain =
 +      mode == LOCAL_GL_LINES || mode == LOCAL_GL_LINE_STRIP ||
 +      mode == LOCAL_GL_LINE_LOOP ||
-+      (mode != LOCAL_GL_POINTS && vertCount == 3);
++      (mode != LOCAL_GL_POINTS && vertCount == 3 && maxVerts < 4);
 +  const std::array<GLsizei, 3> placement = {width, height, plain};
 +  if (link.webgl_Placement == -1 || !width || !height ||
 +      link.placement == placement) {
@@ -29,21 +31,23 @@ diff --git a/dom/canvas/WebGLContextDraw.cpp b/dom/canvas/WebGLContextDraw.cpp
  void WebGLContext::DrawArraysInstanced(const GLenum mode, const GLint first,
                                         const GLsizei iVertCount,
                                         const GLsizei instanceCount) {
-@@ -830,6 +851,8 @@ void WebGLContext::DrawArraysInstanced(const GLenum mode, const GLint first,
+@@ -830,6 +853,9 @@ void WebGLContext::DrawArraysInstanced(const GLenum mode, const GLint first,
        if (!DoFakeVertexAttrib0(fakeVertCount, whatDoesAttrib0Need)) return;
      }
  
 +    SetPlacement(*gl, *mActiveProgramLinkInfo, mViewportWidth,
-+                 mViewportHeight, mode, uint64_t(vertCount) * instanceCount);
++                 mViewportHeight, mode, uint64_t(vertCount) * instanceCount,
++                 fetchLimits->maxVerts);
      ScopedDrawCallWrapper wrapper(*this);
  
      if (vertCount && instanceCount) {
-@@ -1049,6 +1072,8 @@ void WebGLContext::DrawElementsInstanced(const GLenum mode,
+@@ -1049,6 +1075,9 @@ void WebGLContext::DrawElementsInstanced(const GLenum mode,
    if (error) return;
  
    {
 +    SetPlacement(*gl, *mActiveProgramLinkInfo, mViewportWidth,
-+                 mViewportHeight, mode, uint64_t(indexCount) * instanceCount);
++                 mViewportHeight, mode, uint64_t(indexCount) * instanceCount,
++                 fetchLimits->maxVerts);
      ScopedDrawCallWrapper wrapper(*this);
      {
        std::unique_ptr<gl::GLContext::LocalErrorScope> errorScope;
@@ -116,7 +120,7 @@ diff --git a/dom/canvas/WebGLShader.cpp b/dom/canvas/WebGLShader.cpp
  #include "nsPrintfCString.h"
  #include "nsString.h"
  #include "prenv.h"
-@@ -55,6 +57,87 @@ static void GetCompilationStatusAndLog(gl::GLContext* gl, GLuint shader,
+@@ -55,6 +57,88 @@ static void GetCompilationStatusAndLog(gl::GLContext* gl, GLuint shader,
    *out_success = (compileStatus == LOCAL_GL_TRUE);
  }
  
@@ -139,8 +143,9 @@ diff --git a/dom/canvas/WebGLShader.cpp b/dom/canvas/WebGLShader.cpp
 +// One triangle, or lines, is what pages draw to tell machines apart, with
 +// vertices on such places as often as not. There every vertex moves, by its
 +// place in the viewport, but for one at or past a corner: one triangle over the
-+// whole viewport also copies and computes. A scene in perspective moves as a
-+// whole.
++// whole viewport also copies and computes. A triangle out of a buffer with more
++// is a part of a shape: that one is the same picture whether a page draws it in
++// one call or in several. A scene in perspective moves as a whole.
 +//
 +// Returns the vertex shader to compile, or an empty string for the page's own.
 +// WEBGL_debug_shaders keeps returning the latter. The browser's own context,
@@ -204,7 +209,7 @@ diff --git a/dom/canvas/WebGLShader.cpp b/dom/canvas/WebGLShader.cpp
  ////////////////////////////////////////////////////////////////////////////////
  
  WebGLShader::WebGLShader(WebGLContext* webgl, GLenum type)
-@@ -108,8 +191,13 @@ void WebGLShader::CompileShader() {
+@@ -108,8 +192,13 @@ void WebGLShader::CompileShader() {
  
    if (!success) return;
  

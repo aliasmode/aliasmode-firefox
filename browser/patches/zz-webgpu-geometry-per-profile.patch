@@ -75,7 +75,7 @@ diff --git a/third_party/rust/wgpu-core/src/command/bundle.rs b/third_party/rust
      Label, LabelHelpers,
  };
  
-@@ -1478,9 +1479,11 @@ impl RenderBundle {
+@@ -1478,9 +1479,12 @@ impl RenderBundle {
          indirect_draw_validation_resources: &mut crate::indirect_validation::DrawResources,
          indirect_draw_validation_batcher: &mut crate::indirect_validation::DrawBatcher,
          snatch_guard: &SnatchGuard,
@@ -84,41 +84,60 @@ diff --git a/third_party/rust/wgpu-core/src/command/bundle.rs b/third_party/rust
          let mut offsets = self.base.dynamic_offsets.as_slice();
          let mut pipeline_layout = None::<Arc<PipelineLayout>>;
 +        let mut current_pipeline = None::<&RenderPipeline>;
++        let mut vertex = super::VertexState::default();
          if !self.discard_hal_labels {
              if let Some(ref label) = self.base.label {
                  unsafe { raw.begin_debug_marker(label) };
-@@ -1525,6 +1528,8 @@ impl RenderBundle {
+@@ -1525,6 +1529,9 @@ impl RenderBundle {
                              .expect("PipelineLayout should be valid when executing bundle")
                              .clone(),
                      );
 +                    current_pipeline = Some(pipeline);
++                    vertex.update_limits(&pipeline.vertex_steps);
 +                    placement.forget();
                  }
                  Cmd::SetIndexBuffer {
                      buffer,
-@@ -1562,6 +1567,8 @@ impl RenderBundle {
+@@ -1544,7 +1551,13 @@ impl RenderBundle {
+                     offset,
+                     size,
+                 } => {
+-                    let buffer = buffer.as_ref().unwrap().try_raw(snatch_guard)?;
++                    let buffer = buffer.as_ref().unwrap();
++                    let end = *offset + size.map_or(0, |size| size.get());
++                    vertex.set_buffer(*slot as usize, buffer.clone(), *offset..end);
++                    if let Some(pipeline) = current_pipeline {
++                        vertex.update_limits(&pipeline.vertex_steps);
++                    }
++                    let buffer = buffer.try_raw(snatch_guard)?;
+                     // SAFETY: The binding size was checked against the buffer size
+                     // in `set_vertex_buffer` and again in `VertexState::flush`.
+                     let bb = hal::BufferBinding::new_unchecked(buffer, *offset, *size);
+@@ -1562,6 +1575,9 @@ impl RenderBundle {
                      first_vertex,
                      first_instance,
                  } => {
 +                    let count = *vertex_count as u64 * *instance_count as u64;
-+                    placement.flush(current_pipeline.unwrap(), Some(count), raw);
++                    let available = vertex.limits.vertex_limit;
++                    placement.flush(current_pipeline.unwrap(), Some(count), available, raw);
                      unsafe {
                          raw.draw(
                              *first_vertex,
-@@ -1578,6 +1585,8 @@ impl RenderBundle {
+@@ -1578,6 +1594,9 @@ impl RenderBundle {
                      base_vertex,
                      first_instance,
                  } => {
 +                    let count = *index_count as u64 * *instance_count as u64;
-+                    placement.flush(current_pipeline.unwrap(), Some(count), raw);
++                    let available = vertex.limits.vertex_limit;
++                    placement.flush(current_pipeline.unwrap(), Some(count), available, raw);
                      unsafe {
                          raw.draw_indexed(
                              *first_index,
-@@ -1624,6 +1633,7 @@ impl RenderBundle {
+@@ -1624,6 +1643,7 @@ impl RenderBundle {
                      } else {
                          (buffer.try_raw(snatch_guard)?, *offset)
                      };
-+                    placement.flush(current_pipeline.unwrap(), None, raw);
++                    placement.flush(current_pipeline.unwrap(), None, 0, raw);
                      match family {
                          DrawCommandFamily::Draw => unsafe { raw.draw_indirect(buffer, offset, 1) },
                          DrawCommandFamily::DrawIndexed => unsafe {
@@ -141,7 +160,7 @@ diff --git a/third_party/rust/wgpu-core/src/command/render.rs b/third_party/rust
  
      pass: pass::PassState<'scope, 'snatch_guard, 'cmd_enc>,
  
-@@ -724,12 +726,15 @@ impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
+@@ -724,12 +726,19 @@ impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
          }
      }
  
@@ -153,12 +172,16 @@ diff --git a/third_party/rust/wgpu-core/src/command/render.rs b/third_party/rust
          self.pass
              .immediate_state
              .flush_immediates(layout, self.pass.base.raw_encoder);
-+        self.placement
-+            .flush(pipeline, count, self.pass.base.raw_encoder);
++        self.placement.flush(
++            pipeline,
++            count,
++            self.vertex.limits.vertex_limit,
++            self.pass.base.raw_encoder,
++        );
      }
  
      /// Flush binding state in preparation for a draw call.
-@@ -2335,6 +2340,7 @@ pub(super) fn encode_render_pass(
+@@ -2335,6 +2344,7 @@ pub(super) fn encode_render_pass(
              index: IndexState::default(),
              vertex: VertexState::default(),
  
@@ -166,7 +189,7 @@ diff --git a/third_party/rust/wgpu-core/src/command/render.rs b/third_party/rust
              info,
  
              pass: pass::PassState {
-@@ -2785,6 +2791,7 @@ fn set_pipeline(
+@@ -2785,6 +2795,7 @@ fn set_pipeline(
              .raw_encoder
              .set_render_pipeline(pipeline.raw()?);
      }
@@ -174,7 +197,7 @@ diff --git a/third_party/rust/wgpu-core/src/command/render.rs b/third_party/rust
  
      if pipeline.flags.contains(PipelineFlags::STENCIL_REFERENCE) {
          unsafe {
-@@ -3031,6 +3038,7 @@ fn set_viewport(
+@@ -3031,6 +3042,7 @@ fn set_viewport(
              .raw_encoder
              .set_viewport(&r, depth_min..depth_max);
      }
@@ -182,7 +205,7 @@ diff --git a/third_party/rust/wgpu-core/src/command/render.rs b/third_party/rust
      Ok(())
  }
  
-@@ -3086,7 +3094,7 @@ fn draw(
+@@ -3086,7 +3098,7 @@ fn draw(
      state.is_ready(DrawCommandFamily::Draw)?;
      state.flush_vertex_buffers()?;
      state.flush_bindings()?;
@@ -191,7 +214,7 @@ diff --git a/third_party/rust/wgpu-core/src/command/render.rs b/third_party/rust
  
      state
          .vertex
-@@ -3123,7 +3131,7 @@ fn draw_indexed(
+@@ -3123,7 +3135,7 @@ fn draw_indexed(
      state.is_ready(DrawCommandFamily::DrawIndexed)?;
      state.flush_vertex_buffers()?;
      state.flush_bindings()?;
@@ -200,7 +223,7 @@ diff --git a/third_party/rust/wgpu-core/src/command/render.rs b/third_party/rust
  
      let last_index = first_index as u64 + index_count as u64;
      let index_limit = state.index.limit;
-@@ -3164,7 +3172,7 @@ fn draw_mesh_tasks(
+@@ -3164,7 +3176,7 @@ fn draw_mesh_tasks(
      state.is_ready(DrawCommandFamily::DrawMeshTasks)?;
  
      state.flush_bindings()?;
@@ -209,7 +232,7 @@ diff --git a/third_party/rust/wgpu-core/src/command/render.rs b/third_party/rust
      validate_mesh_draw_multiview(state)?;
  
      let limits = &state.pass.base.device.limits;
-@@ -3220,7 +3228,7 @@ fn multi_draw_indirect(
+@@ -3220,7 +3232,7 @@ fn multi_draw_indirect(
      state.is_ready(family)?;
      state.flush_vertex_buffers()?;
      state.flush_bindings()?;
@@ -218,7 +241,7 @@ diff --git a/third_party/rust/wgpu-core/src/command/render.rs b/third_party/rust
  
      if family == DrawCommandFamily::DrawMeshTasks {
          validate_mesh_draw_multiview(state)?;
-@@ -3417,7 +3425,7 @@ fn multi_draw_indirect_count(
+@@ -3417,7 +3429,7 @@ fn multi_draw_indirect_count(
      state.is_ready(family)?;
      state.flush_vertex_buffers()?;
      state.flush_bindings()?;
@@ -227,7 +250,7 @@ diff --git a/third_party/rust/wgpu-core/src/command/render.rs b/third_party/rust
  
      if family == DrawCommandFamily::DrawMeshTasks {
          validate_mesh_draw_multiview(state)?;
-@@ -3591,6 +3599,7 @@ fn execute_bundle(
+@@ -3591,6 +3603,7 @@ fn execute_bundle(
              state.pass.base.indirect_draw_validation_resources,
              indirect_draw_validation_batcher,
              state.pass.base.snatch_guard,
@@ -294,7 +317,7 @@ diff --git a/b/third_party/rust/wgpu-core/src/vertex_placement.rs b/third_party/
 new file mode 100644
 --- /dev/null
 +++ b/third_party/rust/wgpu-core/src/vertex_placement.rs
-@@ -0,0 +1,478 @@
+@@ -0,0 +1,481 @@
 +//! AliasMode: where the vertices of a draw land, a fraction of a pixel from
 +//! where its shader puts them, is the profile's own, so two profiles on one
 +//! machine do not draw the same WebGPU image.
@@ -369,11 +392,13 @@ new file mode 100644
 +    }
 +
 +    /// To be called right before a draw with `pipeline`. `count` is the number of
-+    /// vertices of all instances. An indirect draw has none.
++    /// vertices of all instances. An indirect draw has none. `available` is how
++    /// many vertices the vertex buffers hold, `u64::MAX` without a vertex buffer.
 +    pub(crate) fn flush(
 +        &mut self,
 +        pipeline: &RenderPipeline,
 +        count: Option<u64>,
++        available: u64,
 +        raw_encoder: &mut dyn hal::DynCommandEncoder,
 +    ) {
 +        if !is_active(pipeline.device.features) {
@@ -382,8 +407,9 @@ new file mode 100644
 +        let plain = match pipeline.topology {
 +            wgt::PrimitiveTopology::LineList | wgt::PrimitiveTopology::LineStrip => true,
 +            wgt::PrimitiveTopology::PointList => false,
++            // One triangle out of a buffer with more is a part of a shape.
 +            wgt::PrimitiveTopology::TriangleList | wgt::PrimitiveTopology::TriangleStrip => {
-+                count == Some(3)
++                count == Some(3) && (available < 4 || available == u64::MAX)
 +            }
 +        };
 +        let word = self.viewport | u32::from(plain) << 31;
