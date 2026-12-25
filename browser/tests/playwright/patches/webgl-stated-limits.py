@@ -1,26 +1,28 @@
 """
-A stated WebGL limit reaches the page only as far as the context delivers it.
+A stated WebGL limit reads as stated, and a page that tries it gets no error.
 
 webgl-stated-limits.patch binds an identity's webGl2:parameters limits where
-the WebGL context runs, downward only: hardware below a stated limit keeps its
-own. getParameter() still answered the stated value from the table, so on a
-host below it the page read a limit no entry point honoured. On Linux llvmpipe
-(MAX_SAMPLES 4, every format at most 4 samples) an identity stating 8 read
-MAX_SAMPLES 8 beside getInternalformatParameter(RENDERBUFFER, RGBA8, SAMPLES)
-[4], and renderbufferStorageMultisample(8) failed, a pair a checker reads to
-call the browser modified. A stated MAX_RENDERBUFFER_SIZE or MAX_TEXTURE_SIZE
-above the host's failed allocation at the reported size the same way.
+the WebGL context runs. Hardware below a stated size limit keeps its own, so
+that storage at the reported size succeeds. Sample counts and the viewport are
+the stated GPU's on every host, because the host can stand in for them: a
+driver clamps a viewport, and a renderbuffer takes the nearest count the host
+has. Before, a Windows identity on a Mac or on Linux llvmpipe read MAX_SAMPLES
+4 and the counts [4] or [4, 2] next to a Direct3D renderer, where every card
+lists [8, 4, 2, 1] or more.
 
-Checks (headless, Linux identity), on one launch stating a high-end GPU's
-limits (GeForce GTX 980 on Linux: 32 samples, 32768) and one stating an Apple
-M1's (4 samples, 8192): MAX_SAMPLES is the largest count RGBA8 lists, and no
-count is above it; storage at each reported limit succeeds and one above it
-fails with the error the WebGL 2 spec gives; and limits at or below every
-host's minimum read as stated.
+Checks (headless), on launches that state a GeForce GTX 980 on Linux (32
+samples, sizes of 32768), an Apple M1 (4 samples, sizes of 8192) and a GeForce
+GTX 980 on Windows (8 samples): RGBA8 lists every power of two from MAX_SAMPLES
+down to 2, or to 1 with Direct3D; each count allocates and reads back, on the
+renderbuffer and on its framebuffer, and one above the largest fails; one
+sample draws two shades and more draw edges; MAX_VIEWPORT_DIMS and the vertex
+vectors read as stated, four components to a vector; and storage at a reported
+size succeeds while one above it fails.
 
     python browser/tests/playwright/patches/webgl-stated-limits.py
 """
 
+import json
 import sys
 from pathlib import Path
 
@@ -28,54 +30,112 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from helpers import launch_kwargs  # noqa: E402
 
 MAX_SAMPLES, MAX_RENDERBUFFER_SIZE, MAX_TEXTURE_SIZE = 0x8D57, 0x84E8, 0x0D33
+MAX_VIEWPORT_DIMS, MAX_VERTEX_UNIFORM_VECTORS, MAX_VERTEX_UNIFORM_COMPONENTS = 0x0D3A, 0x8DFB, 0x8B4A
 INVALID_VALUE, INVALID_OPERATION = 0x0501, 0x0502
 
 PROBE = """() => {
   const gl = document.createElement('canvas').getContext('webgl2');
-  if (!gl) return { error: 'no webgl2' };
+  if (!gl) return JSON.stringify({ error: 'no webgl2' });
   const error = (call) => { while (gl.getError()); call(); return gl.getError(); };
+  const make = (type, text) => { const s = gl.createShader(type); gl.shaderSource(s, text); gl.compileShader(s); return s; };
+  const p = gl.createProgram();
+  gl.attachShader(p, make(gl.VERTEX_SHADER, `#version 300 es
+    void main() { gl_Position = vec4(vec2[3](vec2(-0.9, -0.8), vec2(0.8, -0.7), vec2(0.1, 0.9))[gl_VertexID], 0.0, 1.0); }`));
+  gl.attachShader(p, make(gl.FRAGMENT_SHADER, `#version 300 es
+    precision mediump float; out vec4 c; void main() { c = vec4(1.0); }`));
+  gl.linkProgram(p); gl.useProgram(p); gl.viewport(0, 0, 32, 32);
+
+  const samples = (n) => error(() => gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n, gl.RGBA8, 32, 32));
+  const drawn = (n) => {
+    const source = gl.createFramebuffer(), target = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, source);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, gl.createRenderbuffer());
+    const at = samples(n);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, gl.getParameter(gl.RENDERBUFFER_BINDING));
+    const of = [gl.getRenderbufferParameter(gl.RENDERBUFFER, gl.RENDERBUFFER_SAMPLES), gl.getParameter(gl.SAMPLES)];
+    gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, gl.createRenderbuffer());
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, 32, 32);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, gl.getParameter(gl.RENDERBUFFER_BINDING));
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, source);
+    gl.blitFramebuffer(0, 0, 32, 32, 0, 0, 32, 32, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target);
+    const pixels = new Uint8Array(32 * 32 * 4);
+    gl.readPixels(0, 0, 32, 32, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return { at, of, shades: new Set(pixels.filter((_, i) => i % 4 === 0)).size };
+  };
+  const counts = Array.from(gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA8, gl.SAMPLES));
+  const out = { counts, drawn: Object.fromEntries([...counts, 3].map(n => [n, drawn(n)])) };
+
   gl.bindRenderbuffer(gl.RENDERBUFFER, gl.createRenderbuffer());
   gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-  const samples = (n) => error(() => gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n, gl.RGBA8, 1, 1));
   const renderbuffer = (n) => error(() => gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA4, n, 1));
   const texture = (n) => error(() => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, n, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null));
-  const out = { counts: Array.from(gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA8, gl.SAMPLES)) };
+  out.viewport = Array.from(gl.getParameter(gl.MAX_VIEWPORT_DIMS));
+  out.vectors = [gl.getParameter(gl.MAX_VERTEX_UNIFORM_VECTORS), gl.getParameter(gl.MAX_VERTEX_UNIFORM_COMPONENTS)];
   for (const [name, allocate] of [['MAX_SAMPLES', samples], ['MAX_RENDERBUFFER_SIZE', renderbuffer],
                                   ['MAX_TEXTURE_SIZE', texture]]) {
     const limit = gl.getParameter(gl[name]);
     out[name] = { limit, at: allocate(limit), above: allocate(limit + 1) };
   }
-  return out;
+  return JSON.stringify(out);
 }"""
 
-# Stated limits, and whether every host delivers them: WebGL 2 needs at least
-# 4 samples, and every desktop GPU has 8192 textures and renderbuffers.
+
+def stated(samples, size, viewport, vectors):
+    return {MAX_SAMPLES: samples, MAX_RENDERBUFFER_SIZE: size, MAX_TEXTURE_SIZE: size,
+            MAX_VIEWPORT_DIMS: [viewport, viewport], MAX_VERTEX_UNIFORM_VECTORS: vectors,
+            MAX_VERTEX_UNIFORM_COMPONENTS: vectors * 4}
+
+
+# The OS, the stated limits, the smallest sample count of that OS's drivers, and
+# whether every host has the stated sizes (each desktop GPU has 8192).
 LAUNCHES = (
-    ("GeForce GTX 980 (Linux)", {MAX_SAMPLES: 32, MAX_RENDERBUFFER_SIZE: 32768, MAX_TEXTURE_SIZE: 32768}, False),
-    ("Apple M1", {MAX_SAMPLES: 4, MAX_RENDERBUFFER_SIZE: 8192, MAX_TEXTURE_SIZE: 8192}, True),
+    ("GeForce GTX 980 (Linux)", "linux", stated(32, 32768, 32768, 4096), 2, False),
+    ("Apple M1", "linux", stated(4, 8192, 16384, 1024), 2, True),
+    ("GeForce GTX 980 (Windows)", "windows", stated(8, 16384, 32767, 4095), 1, False),
 )
 ERRORS = {"MAX_SAMPLES": INVALID_OPERATION, "MAX_RENDERBUFFER_SIZE": INVALID_VALUE, "MAX_TEXTURE_SIZE": INVALID_VALUE}
 PNAMES = {"MAX_SAMPLES": MAX_SAMPLES, "MAX_RENDERBUFFER_SIZE": MAX_RENDERBUFFER_SIZE, "MAX_TEXTURE_SIZE": MAX_TEXTURE_SIZE}
 
 
-def check(label, stated, delivered, got):
+def check(label, limits, smallest, every_host, got):
     if "error" in got:
         return [f"{label}: {got['error']}"]
     errors = []
-    counts = got["counts"]
     for name, pname in PNAMES.items():
-        g, want = got[name], stated[pname]
+        g, want = got[name], limits[pname]
         print(f"  {label} {name}: {g['limit']} (stated {want}), at it {g['at']:#x}, above it {g['above']:#x}")
-        if g["limit"] > want or (delivered and g["limit"] != want):
+        exact = every_host or name == "MAX_SAMPLES"
+        if g["limit"] > want or (exact and g["limit"] != want):
             errors.append(f"{label} {name}: {g['limit']}, stated {want}")
         if g["at"]:
             errors.append(f"{label} {name}: allocation at the reported {g['limit']} fails with {g['at']:#x}")
         if g["above"] != ERRORS[name]:
             errors.append(f"{label} {name}: allocation above {g['limit']} gives {g['above']:#x}, "
                           f"a GPU gives {ERRORS[name]:#x}")
-    print(f"  {label} RGBA8 sample counts: {counts}")
-    if not counts or max(counts) != got["MAX_SAMPLES"]["limit"]:
-        errors.append(f"{label}: MAX_SAMPLES {got['MAX_SAMPLES']['limit']} but RGBA8 lists {counts}")
+
+    want = [limits[MAX_SAMPLES]]
+    while want[-1] > smallest:
+        want.append(want[-1] // 2)
+    print(f"  {label} RGBA8 sample counts: {got['counts']}, drawn {got['drawn']}")
+    if got["counts"] != want:
+        errors.append(f"{label}: RGBA8 lists {got['counts']}, that GPU lists {want}")
+    for asked, g in got["drawn"].items():
+        count = next(n for n in reversed(want) if n >= int(asked))
+        if g["at"] or g["of"] != [count, count]:
+            errors.append(f"{label}: {asked} samples read back as {g['of']} (error {g['at']:#x}), expected {count}")
+        if (g["shades"] == 2) != (count == 1):
+            errors.append(f"{label}: a triangle with {asked} samples has {g['shades']} shades")
+
+    vectors = limits[MAX_VERTEX_UNIFORM_VECTORS]
+    print(f"  {label} MAX_VIEWPORT_DIMS {got['viewport']}, vertex vectors and components {got['vectors']}")
+    if got["viewport"] != limits[MAX_VIEWPORT_DIMS]:
+        errors.append(f"{label} MAX_VIEWPORT_DIMS: {got['viewport']}, stated {limits[MAX_VIEWPORT_DIMS]}")
+    if got["vectors"] != [vectors, vectors * 4]:
+        errors.append(f"{label} vertex vectors and components: {got['vectors']}, stated {[vectors, vectors * 4]}")
     return errors
 
 
@@ -83,18 +143,19 @@ def main() -> int:
     from camoufox.sync_api import Camoufox
 
     errors = []
-    for label, stated, delivered in LAUNCHES:
-        config = {"webGl2:parameters": {str(pname): value for pname, value in stated.items()}}
-        with Camoufox(**launch_kwargs(os="linux", config=config, i_know_what_im_doing=True,
+    for label, os_name, limits, smallest, every_host in LAUNCHES:
+        config = {"webGl2:parameters": {str(pname): value for pname, value in limits.items()}}
+        # canvas_noise=False: the pixels are drawn, not the launcher's placeholder.
+        with Camoufox(**launch_kwargs(os=os_name, config=config, canvas_noise=False, i_know_what_im_doing=True,
                                       main_world_eval=True)) as browser:
             page = browser.new_page()
             page.goto("about:blank")
-            errors += check(label, stated, delivered, page.evaluate("mw:" + PROBE))
+            errors += check(label, limits, smallest, every_host, json.loads(page.evaluate("mw:" + PROBE)))
     for e in errors:
         print(f"FAIL: {e}")
     if errors:
         return 1
-    print("PASS: every stated WebGL limit the page reads is one the context delivers")
+    print("PASS: the stated WebGL limits read as stated, and the context delivers what a page tries")
     return 0
 
 
