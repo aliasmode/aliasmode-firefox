@@ -2,10 +2,11 @@ r"""
 WEBGL_debug_shaders shows a shader in the language of the OS a page is told.
 
 `getTranslatedShaderSource()` gives a page the text that Firefox made of its
-shader for the driver. The language is one per OS: GLSL ES for ANGLE on Windows
-("#version 300 es" for WebGL 2, no version line for WebGL 1), GLSL 4.10 on
-macOS, GLSL 4.50 with Mesa on Linux. An identity of another OS showed the
-language of the host next to a renderer that names Direct3D or Apple.
+shader for the driver. The text is one per OS: GLSL ES for ANGLE on Windows and
+macOS ("#version 300 es" for WebGL 2, no version line for WebGL 1), GLSL 4.50
+with Mesa on Linux. On macOS a vertex shader also sets gl_PointSize first, for
+a fault of its drivers. An identity of another OS showed the text of the host
+next to a renderer that names Direct3D or Apple.
 
 zzz-identity-shader-text.patch translates the shader once more the way the
 claimed OS does. The shader that draws stays the same, so a triangle still has
@@ -60,7 +61,7 @@ PROBE = """async () => {
 # The first words of a translated vertex shader, per OS and kind of context.
 STARTS = {
     "windows": {"webgl": "attribute highp vec2 ", "webgl2": "#version 300 es\n"},
-    "macos": {"webgl": "#version 410\n", "webgl2": "#version 410\n"},
+    "macos": {"webgl": "attribute highp vec2 ", "webgl2": "#version 300 es\n"},
     "linux": {"webgl": "#version 450\n", "webgl2": "#version 450\n"},
 }
 
@@ -86,6 +87,8 @@ async def run(binary):
                 print(f"{at}: {got['vertex'][:60]!r}")
                 if not got["vertex"].startswith(start):
                     failures.append(f"{at}: the vertex shader starts with {got['vertex'][:60]!r}, not {start!r}")
+                if ("gl_PointSize" in got["vertex"]) != (os_name == "macos"):
+                    failures.append(f"{at}: the vertex shader sets the point size or not: {got['vertex']!r}")
                 if got["fragment"].startswith("#version") != start.startswith("#version"):
                     failures.append(f"{at}: the fragment shader starts with {got['fragment'][:60]!r}")
                 if got["pixel"] != [0, 255, 0, 255]:

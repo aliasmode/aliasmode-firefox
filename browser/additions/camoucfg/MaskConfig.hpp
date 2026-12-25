@@ -467,6 +467,13 @@ inline SpoofedOS GetSpoofedOS() {
   return os;
 }
 
+// AliasMode: the OS a page is told where that is another desktop OS than this
+// one, or None: then the host's own answers are the right ones.
+inline SpoofedOS ClaimedOS() {
+  const auto os = GetSpoofedOS();
+  return os == HostOS() || os == SpoofedOS::Other ? SpoofedOS::None : os;
+}
+
 // The time a driven input event carries. Windows stamps input with its tick
 // count (GetMessageTime): whole milliseconds that advance 15.625 ms at a time.
 // The tick is read off steady_clock, which every process shares, through an
