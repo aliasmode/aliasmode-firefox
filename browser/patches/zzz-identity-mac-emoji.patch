@@ -209,7 +209,17 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
  void gfxFont::ColorGlyphCache::SetColors(sRGBColor aCurrentColor,
                                           FontPalette* aPalette) {
    if (aCurrentColor != mCurrentColor || aPalette != mPalette) {
-@@ -4513,11 +4657,13 @@ void gfxFont::InitClaimedMetrics() {
+@@ -3567,7 +3711,8 @@ void gfxFont::PostShapingFixup(const char16_t* aText, uint32_t aOffset,
+   if (HasClaimedMetrics() ? mClaimedBoldTracking : ApplySyntheticBold()) {
+     const Metrics& metrics = GetMetrics(aVertical ? nsFontMetrics::eVertical
+                                                   : nsFontMetrics::eHorizontal);
+-    if (metrics.maxAdvance > metrics.aveCharWidth) {
++    // AliasMode: the emoji font of macOS has wider glyphs than the font pack's.
++    if (metrics.maxAdvance > metrics.aveCharWidth || mClaimedEmoji) {
+       aShapedText->ApplyTrackingToClusters(GetSyntheticBoldOffset(), aOffset,
+                                            aLength);
+     }
+@@ -4509,11 +4654,13 @@ void gfxFont::InitClaimedMetrics() {
      return mFontEntry->HasFontTable(aTag);
    };
    const uint32_t upem = mFontEntry->UnitsPerEm();
@@ -224,7 +234,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
          has(TRUETYPE_TAG('C', 'F', 'F', ' ')) ||
          has(TRUETYPE_TAG('C', 'F', 'F', '2')))) {
      return;
-@@ -4532,6 +4678,7 @@ void gfxFont::InitClaimedMetrics() {
+@@ -4528,6 +4675,7 @@ void gfxFont::InitClaimedMetrics() {
  
    mAdjustedSize = GetAdjustedSize();
    mFUnitsConvFactor = float(mAdjustedSize / upem);
@@ -232,7 +242,18 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
  
    // DirectWrite simulates bold for fonts of the computer
    // (gfx.font_rendering.directwrite.bold_simulation); all others are drawn more
-@@ -4701,6 +4848,11 @@ void gfxFont::InitClaimedMetrics() {
+@@ -4668,6 +4816,10 @@ void gfxFont::InitClaimedMetrics() {
+                  : aMissing;
+     };
+     mMetrics.emHeight = mAdjustedSize;
++    if (mClaimedEmoji) {
++      // One em of macOS, which is a hair more than the size at some sizes.
++      mMetrics.aveCharWidth = upem * gfxFloat(mFUnitsConvFactor);
++    }
+     if (mMetrics.aveCharWidth <= 0) {
+       mMetrics.aveCharWidth = widthOf('x', mMetrics.maxAdvance);
+     }
+@@ -4696,6 +4848,11 @@ void gfxFont::InitClaimedMetrics() {
  
  int32_t gfxFont::GetClaimedGlyphAdvance(uint32_t aGID) const {
    int32_t units = hb_font_get_glyph_h_advance(mDesignFont, aGID);
@@ -244,16 +265,17 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
    hb_glyph_extents_t box;
    if (mClaimedBoldUnits && units > 0 &&
        hb_font_get_glyph_extents(mDesignFont, aGID, &box) && box.width) {
-@@ -4716,6 +4868,16 @@ int32_t gfxFont::GetClaimedGlyphAdvance(uint32_t aGID) const {
+@@ -4711,6 +4868,17 @@ int32_t gfxFont::GetClaimedGlyphAdvance(uint32_t aGID) const {
  }
  
  bool gfxFont::GetClaimedGlyphBounds(uint16_t aGID, gfxRect* aBounds) const {
 +  if (mClaimedEmoji) {
-+    // All glyphs have the same box there, the space too: one em wide, and from
-+    // the ascent to the descent, which are whole pixels.
++    // As in gfxMacFont::GetGlyphBounds, all glyphs have the same box, the
++    // space too: as wide as the widest, and from the ascent to the descent,
++    // which are whole pixels.
 +    const gfxFloat ascent = ceil(mAdjustedSize);
 +    *aBounds = hb_font_get_glyph_h_advance(mDesignFont, aGID)
-+                   ? gfxRect(0.0, -ascent, mAdjustedSize,
++                   ? gfxRect(0.0, -ascent, mMetrics.maxAdvance,
 +                             ascent + ceil(mAdjustedSize * 0.3125))
 +                   : gfxRect();
 +    return true;

@@ -26,7 +26,8 @@ FONTS = Path(__file__).resolve().parent / "assets" / "picture-emoji"
 STOCK = {8: (11, 10, 2, 20), 12: (16, 15, 3, 21), 16: (21, 20, 4, 21), 20: (23, 22, 3, 21), 24: (25, 24, 3, 21),
          28: (28, 28, 3, 20), 32: (32, 32, 4, 20), 64: (64, 64, 8, 20)}
 
-PAGE = """<!doctype html><title>EMOJI</title><body><p id="log"></p><span id="line" style="font:16px 'Apple Color Emoji'">&#x1F600;</span><script>
+PAGE = """<!doctype html><title>EMOJI</title><style>input {padding: 0; border: 0}</style><body><p id="log"></p><span id="line" style="font:16px 'Apple Color Emoji'">&#x1F600;</span>
+  <p><input style="font:20px 'Apple Color Emoji'"><input style="font:bold 20px 'Apple Color Emoji'"></p><script>
   const c = document.createElement("canvas"); c.width = c.height = 120;
   const x = c.getContext("2d", {willReadFrequently: true}), out = {}, face = "\\u{1F600}";
   const ink = (draw) => {
@@ -42,11 +43,13 @@ PAGE = """<!doctype html><title>EMOJI</title><body><p id="log"></p><span id="lin
     out[s] = {width: m.width, box: [m.actualBoundingBoxLeft, m.actualBoundingBoxRight, m.actualBoundingBoxAscent,
       m.actualBoundingBoxDescent], space: x.measureText(" ").width, ink: ink(() => x.fillText(face, 20, 80)),
       between: ink(() => x.fillText(face, 20.25, 80.5))};
+    x.font = `bold ${s}px "Apple Color Emoji"`; const b = x.measureText(face); out[s].bold = [b.width, b.actualBoundingBoxRight];
   }
   x.font = '32px "Apple Color Emoji"'; out.stroke = ink(() => x.strokeText(face, 20, 80));
   x.globalAlpha = 0.5; out.half = ink(() => x.fillText(face, 20, 80)); x.globalAlpha = 1;
   x.font = 'bold 32px "Apple Color Emoji"'; out.bold = ink(() => x.fillText(face, 20, 80));
   const box = line.getBoundingClientRect(); out.page = [box.width, box.height];
+  out.fields = [...document.querySelectorAll("input")].map((field) => field.getBoundingClientRect().width);
   log.textContent = JSON.stringify(out);
 </script>"""
 
@@ -77,7 +80,9 @@ def main() -> int:
     for size, (width, side, depth, left) in STOCK.items():
         got = seen[str(size)]
         print(f"  {size:3} px {got}")
-        want = {"width": width, "box": [1, size + 1, size, math.ceil(size * 0.3125)], "space": size}
+        extra = 0.25 + 0.75 * size / 48 if size < 48 else size / 48  # of simulated bold: gfxFont::GetSyntheticBoldOffset
+        want = {"width": width, "box": [1, size + 1, size, math.ceil(size * 0.3125)], "space": size,
+                "bold": [width + extra, size + extra + 1]}
         failures += [f"{size} px: {k} {got[k]}, macOS has {v}" for k, v in want.items()
                      if not all(abs(a - b) < 0.02 for a, b in zip(*[x if isinstance(x, list) else [x] for x in (got[k], v)]))]
         for name, x, y in (("ink", 20, 80), ("between", left, 81)):
@@ -90,6 +95,8 @@ def main() -> int:
             failures.append(f"{name}: {seen[name]}, macOS has {ink}")
     if seen["page"] != [21, 21]:
         failures.append(f"in the page an emoji of 16 px is {seen['page']}, macOS has [21, 21]")
+    if any(abs(a - b) > 0.02 for a, b in zip(seen["fields"], (400.333, 411.333))):
+        failures.append(f"a text field of 20 px is {seen['fields']} wide, on macOS 400.333, and 411.333 in bold")
     for failure in failures:
         print(f"FAIL {failure}")
     if not failures:

@@ -17,7 +17,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
  
  #define LOG_FONTLIST(args) \
    MOZ_LOG(gfxPlatform::GetLog(eGfxLog_fontlist), LogLevel::Debug, args)
-@@ -1407,13 +1408,212 @@ already_AddRefed<gfxFont> gfxPlatformFontList::SystemFindFontForChar(
+@@ -1409,13 +1410,212 @@ already_AddRefed<gfxFont> gfxPlatformFontList::SystemFindFontForChar(
  
  #define NUM_FALLBACK_FONTS 8
  
@@ -232,7 +232,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
    GlobalFontMatch data(aCh, aNextCh, *aMatchStyle, aPresentation);
    FontVisibility level = aFontVisibilityProvider
                               ? aFontVisibilityProvider->GetFontVisibility()
-@@ -1502,8 +1702,10 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
+@@ -1504,8 +1704,10 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
    // family still drops through to the cmap scan, which is what the forced path
    // used to do for every character.
    const bool maskedFontList = MaskedFontListAppliesTo(aFontVisibilityProvider);

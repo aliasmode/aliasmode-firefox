@@ -46,8 +46,10 @@ Revision 3 changed all three packs:
 - Two tables of `browser/scripts`, measured on that macOS, go into the macOS pack
   as they are. `mac-fonts.tsv` says which font a Mac takes for a name, a style and
   a character; AliasMode Chromium reads it (`--aliasmode-mac-fonts`).
-  `mac-names.tsv` has the weight, the width and the slant of each font on a Mac and
-  its names for `local()`; Firefox reads it (`zzz-identity-font-names.patch`).
+  `mac-names.tsv` has the families, the weight, the width and the slant of each font
+  on a Mac and its names for `local()`; Firefox reads it
+  (`zzz-identity-font-names.patch`). On Windows it also tells DirectWrite with it
+  which font is where, so no process has to open the files.
 - The Windows pack holds every TrueType file of a current Windows 11, copied by
   the build workflow's `windows-fonts` job on a `windows-11-arm` runner; the
   manifest records that Windows release (`windowsSource`). Font files are the

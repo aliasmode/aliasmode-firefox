@@ -3,15 +3,15 @@ The font pack of macOS says which style and names its fonts have on a Mac.
 
 Core Text has weights, widths and slants of its own for many fonts, and finds a font
 in src: local() by other names than Firefox reads in the file. The mac-names.tsv of
-the font pack has them by PostScript name (zzz-identity-font-names.patch). The table
-of this guard gives its font a heavy weight, so Firefox does not make it bolder, and
-two names in place of the file's. Without the table the file counts.
+the font pack has them, one line for each font (zzz-identity-font-names.patch). The
+table of this guard gives its font a heavy weight, so Firefox does not make it
+bolder, one width, so a text field gets no room for wider glyphs, a second family
+name, and two names in place of the file's. Without the table the file counts.
 
     python browser/tests/playwright/patches/mac-font-names.py
 """
 
 import http.server
-import shutil
 import sys
 import tempfile
 import threading
@@ -21,7 +21,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from helpers import font_folder, launch_kwargs  # noqa: E402
 
 FONT = Path(__file__).resolve().parent / "assets" / "picture-emoji" / "AppleColorEmoji.ttf"
-TABLE = "AppleColorEmoji\t900\t100\t0\tName in the Table\tEin Zweiter Name\n"
+# The PostScript name, weight, width, italic, one width, file, number in the file, number of families, families, names.
+TABLE = "\t".join(["AppleColorEmoji", "900", "100", "0", "1", FONT.name, "0", "2", "Apple Color Emoji", "Zweite Familie",
+                   "Name in the Table", "Ein Zweiter Name"]) + "\n"
 PAGE = b"<!doctype html><title>NAMES</title>"
 PROBE = """async () => {
   const x = document.createElement("canvas").getContext("2d", {willReadFrequently: true});
@@ -32,13 +34,17 @@ PROBE = """async () => {
     return columns;
   };
   const out = {normal: ink("32px 'Apple Color Emoji'"), bold: ink("bold 32px 'Apple Color Emoji'"), names: []};
+  out.family = ink("32px 'Zweite Familie'");
+  const field = document.body.appendChild(document.createElement("input"));
+  field.style = "font: 32px 'Apple Color Emoji'; padding: 0; border: 0";
+  out.field = field.getBoundingClientRect().width;
   for (const name of ["name in the table", "Ein Zweiter Name", "Apple Color Emoji", "AppleColorEmoji"])
     try { await new FontFace("probe", `local("${name}")`).load(); out.names.push(name); } catch (e) {}
   return out;
 }"""
 WANT = {
-    True: {"normal": 32, "bold": 32, "names": ["name in the table", "Ein Zweiter Name"]},
-    False: {"normal": 32, "bold": 33, "names": ["Apple Color Emoji", "AppleColorEmoji"]},
+    True: {"normal": 32, "bold": 32, "family": 32, "field": 640, "names": ["name in the table", "Ein Zweiter Name"]},
+    False: {"normal": 32, "bold": 33, "family": 0, "field": 700, "names": ["Apple Color Emoji", "AppleColorEmoji"]},
 }
 
 
@@ -62,7 +68,11 @@ def main() -> int:
     failures = 0
     for table, want in WANT.items():
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
-            shutil.copy(FONT, folder)
+            font = bytearray(FONT.read_bytes())
+            record = font.index(b"hhea")  # its widest glyph, says the font, is two em
+            widest = int.from_bytes(font[record + 8:record + 12], "big") + 10
+            font[widest:widest + 2] = (1600).to_bytes(2, "big")
+            (Path(folder) / FONT.name).write_bytes(font)
             if table:
                 (Path(folder) / "mac-names.tsv").write_text(TABLE, encoding="utf-8", newline="\n")
             options = font_folder(Path(folder).resolve())

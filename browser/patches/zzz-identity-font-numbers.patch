@@ -140,7 +140,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
      const Metrics& metrics = GetMetrics(aVertical ? nsFontMetrics::eVertical
                                                    : nsFontMetrics::eHorizontal);
      if (metrics.maxAdvance > metrics.aveCharWidth) {
-@@ -4448,6 +4460,283 @@ void gfxFont::CalculateDerivedMetrics() {
+@@ -4448,6 +4460,278 @@ void gfxFont::CalculateDerivedMetrics() {
    }
  }
  
@@ -177,8 +177,6 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 +                                    TRUETYPE_TAG('h', 'h', 'e', 'a'));
 +  gfxFontEntry::AutoTable os2Table(mFontEntry,
 +                                   TRUETYPE_TAG('O', 'S', '/', '2'));
-+  gfxFontEntry::AutoTable postTable(mFontEntry,
-+                                    TRUETYPE_TAG('p', 'o', 's', 't'));
 +  gfxFontEntry::AutoTable cmapTable(mFontEntry,
 +                                    TRUETYPE_TAG('c', 'm', 'a', 'p'));
 +  const auto data = [](hb_blob_t* aTable, size_t aMinLength) {
@@ -190,8 +188,6 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 +      data(hheaTable, sizeof(MetricsHeader)));
 +  const auto* os2 = reinterpret_cast<const OS2Table*>(
 +      data(os2Table, offsetof(OS2Table, codePageRange1)));
-+  const auto* post = reinterpret_cast<const PostTable*>(
-+      data(postTable, sizeof(PostTable)));
 +
 +  const auto has = [this](uint32_t aTag) {
 +    return mFontEntry->HasFontTable(aTag);
@@ -320,9 +316,12 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 +        px(number(HB_OT_METRICS_TAG_STRIKEOUT_OFFSET));
 +    mMetrics.strikeoutSize = px(number(HB_OT_METRICS_TAG_STRIKEOUT_SIZE));
 +  } else {
-+    // gfxMacFont::InitMetrics.
++    // gfxMacFont::InitMetrics. For a CFF font its factor is not a float.
 +    InitMetricsFromSfntTables();
 +    mIsValid = true;
++    const gfxFloat factor = has(TRUETYPE_TAG('C', 'F', 'F', ' '))
++                                ? mAdjustedSize / upem
++                                : gfxFloat(mFUnitsConvFactor);
 +
 +    // What Core Graphics says of a font without these numbers: the middle
 +    // between the tops of two glyphs, where a missing one counts as .notdef;
@@ -338,7 +337,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 +      const int32_t units =
 +          first || second ? (topOf(first) + topOf(second)) >> 1
 +                          : int16_t(hhea->ascender) * aPart / aOf;
-+      return units * gfxFloat(mFUnitsConvFactor);
++      return units * factor;
 +    };
 +    if (mMetrics.xHeight == 0.0) {
 +      mMetrics.xHeight = middle('x', 'o', 2, 3);
@@ -349,8 +348,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 +
 +    const auto widthOf = [&](uint32_t aCh, gfxFloat aMissing) -> gfxFloat {
 +      const uint32_t gid = glyphOf(aCh);
-+      return gid ? hb_font_get_glyph_h_advance(mDesignFont, gid) *
-+                       gfxFloat(mFUnitsConvFactor)
++      return gid ? hb_font_get_glyph_h_advance(mDesignFont, gid) * factor
 +                 : aMissing;
 +    };
 +    mMetrics.emHeight = mAdjustedSize;
@@ -362,9 +360,6 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 +    mMetrics.ideographicWidth = widthOf(kWaterIdeograph, -1.0);
 +
 +    CalculateDerivedMetrics();
-+    if (post && uint32_t(post->isFixedPitch)) {
-+      mMetrics.maxAdvance = mMetrics.aveCharWidth;
-+    }
 +  }
 +
 +  SanitizeMetrics(mFontEntry->mIsBadUnderlineFont);

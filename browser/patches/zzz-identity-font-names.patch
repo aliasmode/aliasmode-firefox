@@ -9,9 +9,13 @@ one do: the 30 other names of fonts in Windows 11, "-apple-system", and the
 default font (Arial, Helvetica). The faces of a family are those of the claimed
 OS too: one for every style of a variable font, which keeps its optical size,
 the weights that the names of the files say, and the line height of families
-with a high underline. For macOS the weight, the width and the slant of a font
-and its names for local() are in the mac-names.tsv of the font pack, because
-Core Text has its own for many fonts. On a Mac, Firefox registers Apple's fonts
+with a high underline. For macOS the families, the weight, the width and the
+slant of a font, whether all its glyphs have one width, and its names for local()
+are in the mac-names.tsv of the font pack, because Core Text has its own for many
+fonts. On Windows DirectWrite gets all of it from this table and opens no file
+for it, which took each process 8 s for the 695 fonts of the font pack. Families
+with a leading dot, and the system font by its name, are hidden from pages. On a
+Mac, Firefox registers Apple's fonts
 for more languages at start; for such an identity it does not, because Core Text
 then opened Apple's Arial Bold, and 32 others, in place of the font pack's.
 Identities of the host's own OS, and the browser's own windows, are as before.
@@ -290,7 +294,74 @@ diff --git a/gfx/thebes/SharedFontList.cpp b/gfx/thebes/SharedFontList.cpp
 diff --git a/gfx/thebes/gfxDWriteFontList.cpp b/gfx/thebes/gfxDWriteFontList.cpp
 --- a/gfx/thebes/gfxDWriteFontList.cpp
 +++ b/gfx/thebes/gfxDWriteFontList.cpp
-@@ -1466,6 +1466,14 @@ void gfxDWriteFontList::GetFacesInitDataForFamily(
+@@ -1128,6 +1128,16 @@ static void GetPostScriptNameFromNameTable(IDWriteFontFace* aFace,
+   }
+ }
+ 
++const gfxPlatformFontList::MacFace* gfxDWriteFontList::FindMacStyle(
++    const fontlist::Family* aFamily,
++    const fontlist::String& aDescriptor) const {
++  if (!mHasMacFonts || !aFamily->IsBundled()) {
++    return nullptr;
++  }
++  const MacFace* mac = FindMacFace(aDescriptor.AsString(SharedFontList()));
++  return mac && mac->mHasStyle ? mac : nullptr;
++}
++
+ already_AddRefed<gfxFontEntry> gfxDWriteFontList::CreateFontEntry(
+     fontlist::Face* aFace, const fontlist::Family* aFamily) {
+   IDWriteFontCollection* collection =
+@@ -1195,6 +1205,11 @@ already_AddRefed<gfxFontEntry> gfxDWriteFontList::CreateFontEntry(
+     // If it doesn't match, DirectWrite must have shuffled the order of faces
+     // returned for the family; search by name as a fallback.
+     nsCString faceName = aFace->mDescriptor.AsString(SharedFontList());
++    // AliasMode: the table says which font this is, and DirectWrite makes
++    // another name for the italic of the system font of macOS.
++    if (FindMacStyle(aFamily, aFace->mDescriptor)) {
++      psName = faceName;
++    }
+     if (psName != faceName) {
+       gfxWarning() << "Face name mismatch for index " << aFace->mIndex
+                    << " in family " << familyName.get() << ": expected "
+@@ -1321,6 +1336,13 @@ void gfxDWriteFontList::AppendFamiliesFromCollection(
+       if (aName.EqualsLiteral("Gill Sans") && allFacesUltraBold(family)) {
+         return FontVisibility::Hidden;
+       }
++      // AliasMode: Firefox on a Mac hides the system font and the families that
++      // macOS hides, so no character falls back to them.
++      if (aCollection != mSystemFonts && !MacFaces().IsEmpty() &&
++          (aName.EqualsLiteral("System Font") ||
++           StringBeginsWith(aName, "."_ns))) {
++        return FontVisibility::Hidden;
++      }
+       // Bundled fonts are always available, so only system fonts are checked
+       // against the standard font names list.
+       return aCollection == mSystemFonts ? GetVisibilityForFamily(aName)
+@@ -1405,6 +1427,23 @@ void gfxDWriteFontList::GetFacesInitDataForFamily(
+   if (!collection) {
+     return;
+   }
++
++  // AliasMode: the faces of a family of macOS are in the table.
++  if (mHasMacFonts && aFamily->IsBundled()) {
++    const nsCString name = aFamily->DisplayName().AsString(SharedFontList());
++    uint16_t index = 0;
++    for (const MacFace& mac : MacFaces()) {
++      if (mac.mHasStyle && mac.mFamilies[0] == name) {
++        aFaces.AppendElement(fontlist::Face::InitData{
++            mac.mPSName, index++, mac.mFixedPitch, mac.mWeight, mac.mWidth,
++            mac.mStyle, nullptr});
++      }
++    }
++    if (index) {
++      return;
++    }
++  }
++
+   RefPtr<IDWriteFontFamily> family;
+   collection->GetFontFamily(aFamily->Index(), getter_AddRefs(family));
+   for (unsigned i = 0; i < family->GetFontCount(); ++i) {
+@@ -1466,6 +1505,14 @@ void gfxDWriteFontList::GetFacesInitDataForFamily(
            dwstyle == DWRITE_FONT_STYLE_NORMAL   ? FontSlantStyle::NORMAL
            : dwstyle == DWRITE_FONT_STYLE_ITALIC ? FontSlantStyle::ITALIC
                                                  : FontSlantStyle::OBLIQUE);
@@ -305,19 +376,48 @@ diff --git a/gfx/thebes/gfxDWriteFontList.cpp b/gfx/thebes/gfxDWriteFontList.cpp
        aFaces.AppendElement(fontlist::Face::InitData{
            name, uint16_t(i), false, weight, width, slant, charmap});
      }
-@@ -1620,6 +1628,20 @@ void gfxDWriteFontList::ReadFaceNamesForFamily(
-         aliasData->mFaces.AppendElement(facePtrs[i]);
+@@ -1589,6 +1636,23 @@ void gfxDWriteFontList::ReadFaceNamesForFamily(
+       if (!face) {
+         continue;
        }
- 
-+      // AliasMode: and names of its own for local(). The descriptor is the
-+      // PostScript name.
-+      if (const MacFace* mac =
-+              aFamily->IsBundled()
-+                  ? FindMacFace(face->mDescriptor.AsString(list))
-+                  : nullptr) {
++
++      // AliasMode: the names of a font of macOS are in the table.
++      if (const MacFace* mac = FindMacStyle(aFamily, face->mDescriptor)) {
++        for (const nsCString& alias : Span(mac->mFamilies).From(1)) {
++          nsAutoCString aliasKey(alias);
++          ToLowerCase(aliasKey);
++          auto aliasData = mAliasTable.GetOrInsertNew(aliasKey);
++          aliasData->InitFromFamily(aFamily, familyName);
++          aliasData->mFaces.AppendElement(facePtrs[i]);
++        }
 +        for (const nsCString& name : mac->mNames) {
 +          MaybeAddToLocalNameTable(name,
 +                                   fontlist::LocalFaceRec::InitData(key, i));
++        }
++        continue;
++      }
++
+       RefPtr<IDWriteFont> dwFont;
+       if (FAILED(family->GetFont(face->mIndex, getter_AddRefs(dwFont)))) {
+         continue;
+@@ -1620,6 +1684,25 @@ void gfxDWriteFontList::ReadFaceNamesForFamily(
+         aliasData->mFaces.AppendElement(facePtrs[i]);
+       }
+ 
++      // AliasMode: and names of its own for local(). Those of a variable font
++      // are for its default style.
++      nsAutoCString ownName;
++      if (aFamily->IsBundled() && !MacFaces().IsEmpty()) {
++        gfxFontUtils::ReadCanonicalName(
++            data, size, gfxFontUtils::NAME_ID_POSTSCRIPT, ownName);
++      }
++      if (const MacFace* mac = FindMacFace(ownName)) {
++        if (mac->mHasStyle || (face->mWeight.Min() == FontWeight::NORMAL &&
++                               face->mWidth.Min() == FontWidth::NORMAL)) {
++          for (const nsCString& name : mac->mNames) {
++            MaybeAddToLocalNameTable(name,
++                                     fontlist::LocalFaceRec::InitData(key, i));
++          }
 +        }
 +        dwFontFace->ReleaseFontTable(context);
 +        continue;
@@ -326,7 +426,7 @@ diff --git a/gfx/thebes/gfxDWriteFontList.cpp b/gfx/thebes/gfxDWriteFontList.cpp
        nsAutoCString psname, fullname;
        // Bug 1854090: don't load PSname if the family name ends with ".tmp",
        // as some PDF-related software appears to pollute the font collection
-@@ -2164,6 +2186,13 @@ bool gfxDWriteFontList::FindAndAddFamiliesLocked(
+@@ -2164,6 +2247,13 @@ bool gfxDWriteFontList::FindAndAddFamiliesLocked(
      StyleGenericFontFamily aGeneric, const nsACString& aFamily,
      nsTArray<FamilyAndGeneric>* aOutput, FindFamiliesFlags aFlags,
      gfxFontStyle* aStyle, nsAtom* aLanguage, gfxFloat aDevToCssSize) {
@@ -340,7 +440,18 @@ diff --git a/gfx/thebes/gfxDWriteFontList.cpp b/gfx/thebes/gfxDWriteFontList.cpp
    nsAutoCString keyName(aFamily);
    BuildKeyNameFromFontName(keyName);
  
-@@ -2671,6 +2700,14 @@ static bool IsStockBundledFontFile(nsISupports* aEntry) {
+@@ -2596,7 +2686,9 @@ already_AddRefed<FontInfoData> gfxDWriteFontList::CreateFontInfoData() {
+       false, NeedFullnamePostscriptNames(), loadCmaps, mSystemFonts
+ #ifdef MOZ_BUNDLED_FONTS
+       ,
+-      mBundledFonts
++      // AliasMode: a shared font list takes nothing from here, and this would
++      // read all files of the font pack of macOS.
++      mHasMacFonts ? nullptr : mBundledFonts.get()
+ #endif
+   );
+ 
+@@ -2671,6 +2763,14 @@ static bool IsStockBundledFontFile(nsISupports* aEntry) {
           leaf.LowerCaseEqualsLiteral("twemojimozilla.ttf");
  }
  
@@ -355,7 +466,7 @@ diff --git a/gfx/thebes/gfxDWriteFontList.cpp b/gfx/thebes/gfxDWriteFontList.cpp
  BundledFontFileEnumerator::BundledFontFileEnumerator(IDWriteFactory* aFactory,
                                                       nsIFile* aFontDir)
      : mFactory(aFactory),
-@@ -2703,7 +2740,8 @@ BundledFontFileEnumerator::MoveNext(BOOL* aHasCurrentFile) {
+@@ -2703,7 +2803,8 @@ BundledFontFileEnumerator::MoveNext(BOOL* aHasCurrentFile) {
        hasMore = false;
        break;
      }
@@ -365,6 +476,152 @@ diff --git a/gfx/thebes/gfxDWriteFontList.cpp b/gfx/thebes/gfxDWriteFontList.cpp
        break;
      }
    }
+@@ -2756,6 +2857,105 @@ BundledFontLoader::CreateEnumeratorFromKey(
+   return S_OK;
+ }
+ 
++// AliasMode: the font pack of macOS by its table. DirectWrite is told the names
++// and the place of each font and reads no file: with the files alone it needed
++// seconds in every process, and had families and an order of its own.
++already_AddRefed<IDWriteFontCollection>
++gfxDWriteFontList::CreateMacFontsCollection(IDWriteFactory* aFactory,
++                                            nsIFile* aFontDir) {
++  nsCOMPtr<nsIFile> packDir;
++  if (!MacFaces().IsEmpty()) {
++    packDir = FontPackDir();
++  }
++  nsAutoString folder;
++  // Since Windows 10 1803.
++  RefPtr<IDWriteFactory6> factory;
++  RefPtr<IDWriteFontSetBuilder1> builder;
++  if (!packDir || NS_FAILED(packDir->GetPath(folder)) ||
++      FAILED(aFactory->QueryInterface(__uuidof(IDWriteFactory6),
++                                      (void**)getter_AddRefs(factory))) ||
++      FAILED(static_cast<IDWriteFactory5*>(factory.get())
++                 ->CreateFontSetBuilder(getter_AddRefs(builder)))) {
++    return nullptr;
++  }
++  folder.Append('\\');
++
++  nsAutoString path;
++  FILETIME time;
++  nsTHashMap<nsCStringHashKey, uint32_t> places;
++  for (const MacFace& mac : MacFaces()) {
++    NS_ConvertUTF8toUTF16 file(mac.mFile);
++    if (!StringEndsWith(path, file) ||
++        path.Length() != folder.Length() + file.Length()) {
++      path = folder + file;
++      WIN32_FILE_ATTRIBUTE_DATA data;
++      if (!GetFileAttributesExW(path.getW(), GetFileExInfoStandard, &data)) {
++        return nullptr;
++      }
++      time = data.ftLastWriteTime;
++    }
++    if (!mac.mHasStyle) {
++      // The styles of a variable font are those in its file.
++      RefPtr<IDWriteFontFile> fontFile;
++      if (FAILED(factory->CreateFontFileReference(path.getW(), &time,
++                                                  getter_AddRefs(fontFile))) ||
++          FAILED(builder->AddFontFile(fontFile))) {
++        return nullptr;
++      }
++      continue;
++    }
++
++    RefPtr<IDWriteFontFaceReference> reference;
++    if (FAILED(static_cast<IDWriteFactory3*>(factory.get())
++                   ->CreateFontFaceReference(path.getW(), &time, mac.mIndex,
++                                             DWRITE_FONT_SIMULATIONS_NONE,
++                                             getter_AddRefs(reference)))) {
++      return nullptr;
++    }
++    // DirectWrite sorts the fonts of a family by weight, so the weight is the
++    // place in the family. Firefox has the style from the table.
++    const NS_ConvertUTF8toUTF16 family(mac.mFamilies[0]);
++    const NS_ConvertUTF8toUTF16 name(mac.mPSName);
++    nsAutoString place;
++    place.AppendInt(++places.LookupOrInsert(mac.mFamilies[0]));
++    const DWRITE_FONT_PROPERTY properties[] = {
++        {DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FAMILY_NAME, family.getW(),
++         L"en-us"},
++        {DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FACE_NAME, name.getW(), L"en-us"},
++        {DWRITE_FONT_PROPERTY_ID_FULL_NAME, name.getW(), L"en-us"},
++        {DWRITE_FONT_PROPERTY_ID_POSTSCRIPT_NAME, name.getW(), L"en-us"},
++        {DWRITE_FONT_PROPERTY_ID_WEIGHT, place.getW(), L""},
++        {DWRITE_FONT_PROPERTY_ID_STRETCH, L"5", L""},
++        {DWRITE_FONT_PROPERTY_ID_STYLE, L"0", L""},
++    };
++    if (FAILED(builder->AddFontFaceReference(reference, properties,
++                                             std::size(properties)))) {
++      return nullptr;
++    }
++  }
++
++  // The emoji font of Firefox, for its own windows.
++  nsCOMPtr<nsIFile> emoji;
++  RefPtr<IDWriteFontFile> emojiFile;
++  if (NS_SUCCEEDED(aFontDir->Clone(getter_AddRefs(emoji))) &&
++      NS_SUCCEEDED(emoji->Append(u"TwemojiMozilla.ttf"_ns)) &&
++      NS_SUCCEEDED(emoji->GetPath(path)) &&
++      SUCCEEDED(factory->CreateFontFileReference(path.getW(), nullptr,
++                                                 getter_AddRefs(emojiFile)))) {
++    builder->AddFontFile(emojiFile);
++  }
++
++  RefPtr<IDWriteFontSet> fontSet;
++  RefPtr<IDWriteFontCollection2> collection;
++  if (FAILED(builder->CreateFontSet(getter_AddRefs(fontSet))) ||
++      FAILED(factory->CreateFontCollectionFromFontSet(
++          fontSet, DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC,
++          getter_AddRefs(collection)))) {
++    return nullptr;
++  }
++  return collection.forget();
++}
++
+ already_AddRefed<IDWriteFontCollection>
+ gfxDWriteFontList::CreateBundledFontsCollection(IDWriteFactory* aFactory) {
+   nsCOMPtr<nsIFile> localDir;
+@@ -2771,6 +2971,13 @@ gfxDWriteFontList::CreateBundledFontsCollection(IDWriteFactory* aFactory) {
+     return nullptr;
+   }
+ 
++  RefPtr<IDWriteFontCollection> macFonts =
++      CreateMacFontsCollection(aFactory, localDir);
++  mHasMacFonts = !!macFonts;
++  if (macFonts) {
++    return macFonts.forget();
++  }
++
+   RefPtr<BundledFontLoader> loader = new BundledFontLoader();
+   if (FAILED(aFactory->RegisterFontCollectionLoader(loader))) {
+     return nullptr;
+diff --git a/gfx/thebes/gfxDWriteFontList.h b/gfx/thebes/gfxDWriteFontList.h
+--- a/gfx/thebes/gfxDWriteFontList.h
++++ b/gfx/thebes/gfxDWriteFontList.h
+@@ -466,7 +466,14 @@ class gfxDWriteFontList final : public gfxPlatformFontList {
+                      const nsCString& aActualFontName, bool aIsHardcoded)
+       MOZ_REQUIRES(mLock);
+ 
++  // AliasMode: the entry of a font in the table of the font pack of macOS, when
++  // the bundled fonts were made from that table and it has a style there.
++  const MacFace* FindMacStyle(const mozilla::fontlist::Family* aFamily,
++                              const mozilla::fontlist::String& aDescriptor) const;
++
+ #ifdef MOZ_BUNDLED_FONTS
++  already_AddRefed<IDWriteFontCollection> CreateMacFontsCollection(
++      IDWriteFactory* aFactory, nsIFile* aFontDir);
+   already_AddRefed<IDWriteFontCollection> CreateBundledFontsCollection(
+       IDWriteFactory* aFactory);
+ #endif
+@@ -502,6 +509,7 @@ class gfxDWriteFontList final : public gfxPlatformFontList {
+ #ifdef MOZ_BUNDLED_FONTS
+   RefPtr<IDWriteFontCollection> mBundledFonts;
+ #endif
++  bool mHasMacFonts = false;
+ };
+ 
+ #endif /* GFX_DWRITEFONTLIST_H */
 diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFontList.cpp
 --- a/gfx/thebes/gfxFcPlatformFontList.cpp
 +++ b/gfx/thebes/gfxFcPlatformFontList.cpp
@@ -426,7 +683,7 @@ diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFont
      // get canonical name
      uint32_t cIndex = FindCanonicalNameIndex(aPattern, FC_FAMILYLANG);
      FcChar8* canonical = nullptr;
-@@ -1991,6 +2021,13 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
+@@ -1991,11 +2021,25 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
      keyName = ToCharPtr(canonical);
      ToLowerCase(keyName);
  
@@ -440,7 +697,20 @@ diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFont
      aLastFamilyName = canonical;
      aFamilyName = ToCharPtr(canonical);
  
-@@ -2007,7 +2044,7 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
++    // AliasMode: Firefox on a Mac hides the system font and the families that
++    // macOS hides, so no character falls back to them.
++    const bool isHidden =
++        aAppFont && claimedOS == MaskConfig::SpoofedOS::MacOS &&
++        (keyName.EqualsLiteral("system font") || keyName.First() == '.');
+     const FontVisibility visibility =
+-        aAppFont ? FontVisibility::Base : GetVisibilityForFamily(keyName);
++        isHidden   ? FontVisibility::Hidden
++        : aAppFont ? FontVisibility::Base
++                   : GetVisibilityForFamily(keyName);
+ 
+     // Same canonical family name as the last one? Definitely no need to add a
+     // new family record.
+@@ -2007,7 +2051,7 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
                    families.AppendElement(fontlist::Family::InitData(
                        keyName, aFamilyName, fontlist::Family::kNoIndex,
                        visibility,
@@ -449,7 +719,7 @@ diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFont
                    return MakeUnique<FacesData>();
                  })
              .get();
-@@ -2028,7 +2065,24 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
+@@ -2028,10 +2072,28 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
      WidthRange width(FontWidth::NORMAL);
      SlantStyleRange style(FontSlantStyle::NORMAL);
      uint16_t size;
@@ -473,9 +743,15 @@ diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFont
 +      style = macFace->mStyle;
 +    }
  
-     auto initData = fontlist::Face::InitData{descriptor, 0,     size, false,
-                                              weight,     width, style};
-@@ -2051,7 +2105,7 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
+-    auto initData = fontlist::Face::InitData{descriptor, 0,     size, false,
+-                                             weight,     width, style};
++    auto initData = fontlist::Face::InitData{
++        descriptor, 0,      size, macFace && macFace->mFixedPitch,
++        weight,     width, style};
+ 
+     // Add entries for any other localized family names. (Most fonts only have
+     // a single family name, so the first call to GetString will usually fail).
+@@ -2051,7 +2113,7 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
                  families.AppendElement(fontlist::Family::InitData(
                      keyName, otherFamilyName, fontlist::Family::kNoIndex,
                      visibility,
@@ -484,7 +760,7 @@ diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFont
  
                  return MakeUnique<FacesData>();
                })
-@@ -2067,7 +2121,16 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
+@@ -2067,7 +2129,16 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
      const bool singleName = n == 1;
      faceList->Add(std::move(initData), singleName);
  
@@ -502,20 +778,20 @@ diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFont
        // map the psname, fullname ==> font family for local font lookups
        nsAutoCString psname, fullname;
        GetFaceNames(aPattern, aFamilyName, psname, fullname);
-@@ -2096,9 +2159,9 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
+@@ -2096,9 +2167,9 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
    };
  
    // Returns the number of families with FontVisibility::Base that were found.
 -  auto addFontSetFamilies = [&addPattern](FcFontSet* aFontSet,
 -                                          SandboxPolicy* aPolicy,
 -                                          bool aAppFonts) -> size_t {
-+  auto addFontSetFamilies = [&addPattern, isForeign](
++  auto addFontSetFamilies = [&addPattern, claimedOS, isForeign](
 +                                FcFontSet* aFontSet, SandboxPolicy* aPolicy,
 +                                bool aAppFonts) -> size_t {
      size_t count = 0;
      if (NS_WARN_IF(!aFontSet)) {
        return count;
-@@ -2106,6 +2169,54 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
+@@ -2106,6 +2177,54 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
      FcChar8* lastFamilyName = (FcChar8*)"";
      RefPtr<gfxFontconfigFontFamily> fontFamily;
      nsAutoCString familyName;
@@ -570,7 +846,7 @@ diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFont
      for (int f = 0; f < aFontSet->nfont; f++) {
        FcPattern* pattern = aFontSet->fonts[f];
  
-@@ -2115,6 +2226,17 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
+@@ -2115,6 +2234,17 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
        if (FcPatternGetString(pattern, FC_FILE, 0, &path) != FcResultMatch) {
          continue;
        }
@@ -588,7 +864,7 @@ diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFont
        if (access(reinterpret_cast<const char*>(path), F_OK | R_OK) != 0) {
          continue;
        }
-@@ -2156,8 +2278,46 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
+@@ -2156,8 +2286,61 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
        if (IsTrueTypeOrOpenTypeFont(clone)) {
          FcPatternDel(clone, FC_CHARSET);
        }
@@ -630,6 +906,21 @@ diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFont
 +      } else {
 +        styles.AppendElement(nullptr);
 +      }
++      // A font of macOS has the families of the table: fontconfig cannot read
++      // all names in the files.
++      FcChar8* psName;
++      if (const MacFace* mac =
++              aAppFonts && claimedOS == MaskConfig::SpoofedOS::MacOS &&
++                      FcPatternGetString(clone, FC_POSTSCRIPT_NAME, 0,
++                                         &psName) == FcResultMatch
++                  ? FindMacFace(nsDependentCString(ToCharPtr(psName)))
++                  : nullptr) {
++        FcPatternDel(clone, FC_FAMILY);
++        FcPatternDel(clone, FC_FAMILYLANG);
++        for (const nsCString& family : mac->mFamilies) {
++          FcPatternAddString(clone, FC_FAMILY, ToFcChar8Ptr(family.get()));
++        }
++      }
 +      for (FcPattern* style : styles) {
 +        if (addPattern(clone, lastFamilyName, familyName, aAppFonts, style)) {
 +          ++count;
@@ -637,7 +928,7 @@ diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFont
        }
        MOZ_POP_THREAD_SAFETY
  
-@@ -2473,11 +2633,17 @@ bool gfxFcPlatformFontList::FindAndAddFamiliesLocked(
+@@ -2473,11 +2656,17 @@ bool gfxFcPlatformFontList::FindAndAddFamiliesLocked(
    nsAutoCString familyName(aFamily);
    ToLowerCase(familyName);
  
@@ -657,7 +948,7 @@ diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFont
        familyName.AssignLiteral("sans-serif");
        isDeprecatedGeneric = true;
      } else if (familyName.EqualsLiteral("mono")) {
-@@ -2498,6 +2664,12 @@ bool gfxFcPlatformFontList::FindAndAddFamiliesLocked(
+@@ -2498,6 +2687,12 @@ bool gfxFcPlatformFontList::FindAndAddFamiliesLocked(
      }
    }
  
@@ -685,7 +976,16 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
  already_AddRefed<gfxFontEntry> gfxPlatformFontList::LookupInSharedFaceNameList(
      FontVisibilityProvider* aFontVisibilityProvider,
      const nsACString& aFaceName, WeightRange aWeightForEntry,
-@@ -1815,6 +1820,47 @@ bool gfxPlatformFontList::FindAndAddFamilies(
+@@ -1148,6 +1153,8 @@ already_AddRefed<gfxFontEntry> gfxPlatformFontList::LookupInSharedFaceNameList(
+   RefPtr<gfxFontEntry> fe = CreateFontEntry(face, family);
+   if (fe) {
+     fe->mIsLocalUserFont = true;
++    // AliasMode: as in CoreTextFontList::LookupLocalFont.
++    fe->mFixedPitch = false;
+     fe->mWeightRange = aWeightForEntry;
+     fe->mWidthRange = aWidthForEntry;
+     fe->mStyleRange = aStyleForEntry;
+@@ -1815,6 +1822,47 @@ bool gfxPlatformFontList::FindAndAddFamilies(
    return didFind;
  }
  
@@ -733,7 +1033,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
  bool gfxPlatformFontList::FindAndAddFamiliesLocked(
      FontVisibilityProvider* aFontVisibilityProvider,
      StyleGenericFontFamily aGeneric, const nsACString& aFamily,
-@@ -1823,8 +1869,31 @@ bool gfxPlatformFontList::FindAndAddFamiliesLocked(
+@@ -1823,8 +1871,31 @@ bool gfxPlatformFontList::FindAndAddFamiliesLocked(
    nsAutoCString key;
    GenerateFontListKey(aFamily, key);
  
@@ -766,7 +1066,15 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
      uint32_t ctx = mozilla::dom::FontListManager::GetCurrentContext();
      if (ctx != 0 && mozilla::dom::FontListManager::HasFontList(ctx)) {
        if (!mozilla::dom::FontListManager::IsFontAllowed(ctx, key)) {
-@@ -1839,7 +1908,7 @@ bool gfxPlatformFontList::FindAndAddFamiliesLocked(
+@@ -1833,13 +1904,14 @@ bool gfxPlatformFontList::FindAndAddFamiliesLocked(
+     }
+   }
+ 
+-  bool allowHidden = bool(aFlags & FindFamiliesFlags::eSearchHiddenFamilies);
++  bool allowHidden =
++      bool(aFlags & FindFamiliesFlags::eSearchHiddenFamilies) || isSystemFont;
+   FontVisibility visibilityLevel =
+       aFontVisibilityProvider ? aFontVisibilityProvider->GetFontVisibility()
                                : FontVisibility::User;
  
    // Camoufox: content only ever resolves families from the spoofed font list.
@@ -775,7 +1083,18 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
         MaskedFontListBlocks(aFontVisibilityProvider, key)) ||
        HidesDotFamilyName(aFontVisibilityProvider, key)) {
      return false;
-@@ -2337,9 +2406,7 @@ void gfxPlatformFontList::MaybeRemoveCmap(gfxCharacterMap* aCharMap,
+@@ -2094,7 +2166,9 @@ bool gfxPlatformFontList::InitializeFamily(fontlist::Family* aFamily,
+     AutoTArray<fontlist::Face::InitData, 16> faceList;
+     GetFacesInitDataForFamily(aFamily, faceList, aLoadCmaps);
+     aFamily->AddFaces(list, faceList);
+-  } else {
++  }
++  // AliasMode: also right after AddFaces, for the fonts of macOS in the table.
++  if (aFamily->IsInitialized()) {
+     // The family's face list was already initialized, but if aLoadCmaps is
+     // true we also want to eagerly load character maps. This is used when a
+     // child process is doing SearchAllFontsForChar, to have the parent load
+@@ -2337,9 +2411,7 @@ void gfxPlatformFontList::MaybeRemoveCmap(gfxCharacterMap* aCharMap,
  // document's context presents, or None to resolve it as the host does. Chrome
  // documents are not reachable by the page and keep the host's: pointing the
  // browser's own UI at a family from another OS leaves it falling back to the
@@ -786,7 +1105,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
  static MaskConfig::SpoofedOS SystemUISpoofedOS(
      FontVisibilityProvider* aFontVisibilityProvider) {
    using MaskConfig::SpoofedOS;
-@@ -2372,6 +2439,81 @@ bool gfxPlatformFontList::IsLinuxIdentity(
+@@ -2372,6 +2444,102 @@ bool gfxPlatformFontList::IsLinuxIdentity(
           MaskConfig::SpoofedOS::Linux;
  }
  
@@ -812,10 +1131,9 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
 +}
 +
 +/* static */
-+const gfxPlatformFontList::MacFace* gfxPlatformFontList::FindMacFace(
-+    const nsACString& aPSName) {
-+  static auto* const sFaces = [] {
-+    auto* faces = new nsTHashMap<nsCStringHashKey, MacFace>();
++const nsTArray<gfxPlatformFontList::MacFace>& gfxPlatformFontList::MacFaces() {
++  static const auto* const sFaces = [] {
++    auto* faces = new nsTArray<MacFace>();
 +    nsCOMPtr<nsIFile> file;
 +    if (MaskConfig::GetSpoofedOS() == MaskConfig::SpoofedOS::MacOS) {
 +      file = FontPackDir();
@@ -831,19 +1149,25 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
 +      text.Append(buffer, length);
 +    }
 +    fclose(stream);
-+    ToLowerCase(text);
-+    // The PostScript name, the weight, the width in percent, 1 for italic, and
-+    // the names for local().
++    // The PostScript name, the weight, the width in percent, 1 for italic, 1
++    // for one width, the file, the number in it, the number of families, the
++    // families, and the names for local().
++    constexpr size_t kFamilies = 8;
 +    for (const nsACString& line : text.Split('\n')) {
 +      nsTArray<nsCString> fields;
 +      for (const nsACString& field : line.Split('\t')) {
 +        fields.AppendElement(field);
 +      }
-+      if (fields.Length() < 4) {
++      nsresult rv;
++      const size_t names =
++          fields.Length() > kFamilies
++              ? kFamilies + size_t(fields[kFamilies - 1].ToInteger(&rv))
++              : 0;
++      if (names <= kFamilies || names > fields.Length()) {
 +        continue;
 +      }
-+      MacFace face;
-+      nsresult rv;
++      MacFace& face = *faces->AppendElement();
++      face.mPSName = fields[0];
 +      if (const int32_t weight = fields[1].ToInteger(&rv)) {
 +        face.mHasStyle = true;
 +        face.mWeight = WeightRange(FontWeight::FromInt(weight));
@@ -852,23 +1176,39 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
 +          face.mStyle = SlantStyleRange(FontSlantStyle::ITALIC);
 +        }
 +      }
-+      for (size_t i = 4; i < fields.Length(); ++i) {
++      face.mFixedPitch = fields[4].EqualsLiteral("1");
++      face.mFile = fields[5];
++      face.mIndex = fields[6].ToInteger(&rv);
++      for (size_t i = kFamilies; i < names; ++i) {
++        face.mFamilies.AppendElement(fields[i]);
++      }
++      for (size_t i = names; i < fields.Length(); ++i) {
++        ToLowerCase(fields[i]);
 +        face.mNames.AppendElement(fields[i]);
 +      }
-+      faces->InsertOrUpdate(fields[0], std::move(face));
 +    }
 +    return faces;
 +  }();
-+  nsAutoCString name(aPSName);
-+  ToLowerCase(name);
-+  auto entry = sFaces->Lookup(name);
-+  return entry ? &entry.Data() : nullptr;
++  return *sFaces;
++}
++
++/* static */
++const gfxPlatformFontList::MacFace* gfxPlatformFontList::FindMacFace(
++    const nsACString& aPSName) {
++  static const auto* const sFaces = [] {
++    auto* faces = new nsTHashMap<nsCStringHashKey, const MacFace*>();
++    for (const MacFace& face : MacFaces()) {
++      faces->InsertOrUpdate(face.mPSName, &face);
++    }
++    return faces;
++  }();
++  return sFaces->Get(aPSName);
 +}
 +
  #ifdef MOZ_WIDGET_GTK
  // AliasMode: the keywords named "Ubuntu" on every host, a family most hosts do
  // not have (Ubuntu 24.04's own is "Ubuntu Sans") and no font list named: a page
-@@ -2408,9 +2550,16 @@ static void GetSystemUIFontFamilies(
+@@ -2408,9 +2576,16 @@ static void GetSystemUIFontFamilies(
      FontVisibilityProvider* aFontVisibilityProvider,
      [[maybe_unused]] nsAtom* aLangGroup, nsTArray<nsCString>& aFamilies) {
    switch (SystemUISpoofedOS(aFontVisibilityProvider)) {
@@ -887,7 +1227,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
      case MaskConfig::SpoofedOS::Windows:
        *aFamilies.AppendElement() = "Segoe UI"_ns;
        return;
-@@ -2871,8 +3020,22 @@ FontFamily gfxPlatformFontList::GetDefaultFont(
+@@ -2871,8 +3046,22 @@ FontFamily gfxPlatformFontList::GetDefaultFont(
  FontFamily gfxPlatformFontList::GetDefaultFontLocked(
      FontVisibilityProvider* aFontVisibilityProvider,
      const gfxFontStyle* aStyle) {
@@ -915,7 +1255,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
 diff --git a/gfx/thebes/gfxPlatformFontList.h b/gfx/thebes/gfxPlatformFontList.h
 --- a/gfx/thebes/gfxPlatformFontList.h
 +++ b/gfx/thebes/gfxPlatformFontList.h
-@@ -684,6 +684,25 @@ class gfxPlatformFontList : public gfxFontInfoLoader {
+@@ -684,6 +684,35 @@ class gfxPlatformFontList : public gfxFontInfoLoader {
    // context presents Linux.
    static bool IsLinuxIdentity(FontVisibilityProvider* aFontVisibilityProvider);
  
@@ -924,18 +1264,28 @@ diff --git a/gfx/thebes/gfxPlatformFontList.h b/gfx/thebes/gfxPlatformFontList.h
 +  static bool IsForeignIdentity(
 +      FontVisibilityProvider* aFontVisibilityProvider);
 +
-+  // AliasMode: what Core Text says about a font of macOS: its style, and the
-+  // names under which src: local() finds it.
++  // AliasMode: a font of macOS as Core Text has it.
 +  struct MacFace {
++    nsCString mPSName;
 +    mozilla::WeightRange mWeight{mozilla::FontWeight::NORMAL};
 +    mozilla::WidthRange mWidth{mozilla::FontWidth::NORMAL};
 +    mozilla::SlantStyleRange mStyle{mozilla::FontSlantStyle::NORMAL};
 +    // Without one the style is that of the file: a variable font.
 +    bool mHasStyle = false;
++    // Core Text's trait, which the font itself can deny.
++    bool mFixedPitch = false;
++    // The file in the font pack, and the number of the font in it.
++    nsCString mFile;
++    uint32_t mIndex = 0;
++    // The family that macOS lists it in, then the other names of that.
++    nsTArray<nsCString> mFamilies;
++    // The names under which src: local() finds it, in lower case.
 +    nsTArray<nsCString> mNames;
 +  };
-+  // By the PostScript name in the file. Null for a font that is not in the
-+  // table of the font pack, which only an identity of macOS has.
++  // Those in the table of the font pack, which only an identity of macOS has.
++  // The fonts of a family are in the order of macOS.
++  static const nsTArray<MacFace>& MacFaces();
++  // By the PostScript name in the file.
 +  static const MacFace* FindMacFace(const nsACString& aPSName);
 +
  #ifdef MOZ_WIDGET_GTK

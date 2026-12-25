@@ -44,9 +44,11 @@ Beside the fonts the macOS pack has two tables, measured on that macOS:
   AliasMode Chromium finds the fonts of the pack with it
   (skia/ext/mac_font_collection.h there). Its `file` lines name every font file
   that it uses.
-- mac-names.tsv: for Firefox (zzz-identity-font-names.patch), the PostScript name
-  of each font, its weight, width in percent and slant on a Mac (0 0 0: those of
-  the file) and the names under which src: local() finds it there.
+- mac-names.tsv: for Firefox (zzz-identity-font-names.patch), one line for each font
+  in the order of the files, with tabs between: the PostScript name, the weight, the
+  width in percent and 1 for italic on a Mac (0 0 0: those of the file), 1 for one
+  width, the file, the number in it, the number of family names, those names (the one
+  of macOS first), and the names under which src: local() finds the font there.
 
     python3 scripts/package-font-packs.py --out dist \
         --macos <folder of /System/Library/Fonts and PingFangUI.ttc> --macos-source "<macOS version>" \
