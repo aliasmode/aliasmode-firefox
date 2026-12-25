@@ -2,9 +2,10 @@ r"""
 The build renders Web Audio exactly as stock Firefox does on this CPU.
 
 Stock Firefox has one audio fingerprint per CPU architecture. The OS, the
-sound card, the sample rate and the Firefox version do not move it, so a value
-off those two is one no real machine produces (ci/tribal-rules.yml:
-audio-is-not-noised).
+sound card and the sample rate do not move it, so a value off those two is one
+no real machine produces (ci/tribal-rules.yml: audio-is-not-noised). A Firefox
+version can: 152 to 159 gave the same, 162 and 163 have a compressor of their
+own each.
 
 AliasMode keeps audio:seed (zz-audio-fingerprint-manager.patch), but its app
 sends none, and neither launcher does, so a launch renders stock audio. This
@@ -17,15 +18,10 @@ guard launches as they do, without a seed, and checks that:
   * in the default context, in a NewContext identity claiming another OS, and
     in a second launch.
 
-Provenance of EXPECTED: the 2026-10 audio study (audio-study/probe/probe.html,
-the same graphs as PROBE below), 103 runs of stock Firefox 152-158.
-  x86-64: 61 runs on AMD Ryzen 7 9850X3D, EPYC 7763/9V45/9V74, Intel i7-8700B,
-          i9-11900H (Linux, macOS, Windows); the values are those of
-          linux-ff158-default.
-  arm64:  42 runs on Apple M1 (virtual), M4, M5 Ultra, Microsoft Cobalt
-          100/200, Neoverse-N2 (macOS, Linux, Windows); the values are those of
-          mac-m4-ff158-default.
-Every run of an architecture gave the same values, to the bit.
+Provenance of EXPECTED: stock Firefox 163.0b7 on 2026-12-25, with the PROBE
+below. x86-64: an AMD EPYC and GitHub's Linux and Windows runners. arm64: an
+Apple M1 (virtual) with macOS 15. On an upgrade that moves them, record stock's
+again.
 
 What PASS means: every probe in every context and launch equals EXPECTED for
 this architecture. With an audio:seed it fails.
@@ -42,19 +38,19 @@ from helpers import launch_kwargs  # noqa: E402
 
 EXPECTED = {
     "x86_64": {
-        "fpjs_sum": 35.749972093850374,
-        "fpjs_sha": "dea0ebd6064236abd66b8f8bf7a3abf2074db125ead84ed42fcfce9466c13be4",
-        "analyser_freq_sha": "7138c4b2b2ef186652377d768e612ff50cf7a85c101d999075ac17214e30c77a",
-        "analyser_time_sha": "5de5da950f528d069a03b1637eba01b46c99d4bbf05dc8b37058437d327b20e7",
+        "fpjs_sum": 35.749959364533424,
+        "fpjs_sha": "54d53d202b31a5152981689660e14db3b294dd85198ffa3a88a8daa7a7cd3104",
+        "analyser_freq_sha": "67f24bf01d37790ef606614f831e620bf3e1e5581760e99c3ca846b6d156053a",
+        "analyser_time_sha": "7635a05b6a4ac3b1dc970d5c4714df11f9734f232e814207103b7dadc2945cd7",
         "biquad_sum": 21012.13081460159,
         "biquad_sha": "2c227fe59bc7e92e7bca44e22c32ed87cc05f070871a33f3e14bf0cb2e849d08",
         "sine_sha": "b8c3978e7f5ea1c767066b9e7fda85ad011aa6e4e69de6aa0ca2f117c121102f",
     },
     "arm64": {
-        "fpjs_sum": 35.74996626004577,
-        "fpjs_sha": "8e127fb8b39c7e95dec34d0cefe176cd6585ac7fd5f851df6212db23c8a23aa7",
-        "analyser_freq_sha": "8e8c19b492461bb902ad5098e52858f753cabca248ccf90cde5740188d071f2f",
-        "analyser_time_sha": "2c2d59044cae47a80665a49cd50da10bc6eaa0ecb1b37120efc48e0334f83436",
+        "fpjs_sum": 35.749957140535116,
+        "fpjs_sha": "b8a2f95afbdc7909e9030bcc3c09ec2e3b06020b5a55fa0ae7a7151cf135663d",
+        "analyser_freq_sha": "7cc1042d1657bdc9395355f0807eab068c21a36eec60d3e99417d6c5c006b3d5",
+        "analyser_time_sha": "f357e52021fdd4e40dc059e047e7b6420299d1de2283ef39d1f756a5d6c17e36",
         "biquad_sum": 21012.13078325092,
         "biquad_sha": "9fdc1dba7e3a7e10fe22bf1815a533fc69a3dd3ab1190dad8f898d24f3a2f207",
         "sine_sha": "b8c3978e7f5ea1c767066b9e7fda85ad011aa6e4e69de6aa0ca2f117c121102f",

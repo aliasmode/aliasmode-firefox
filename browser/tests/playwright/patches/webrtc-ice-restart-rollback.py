@@ -170,8 +170,8 @@ CASES = {
 
 
 def ports(lines: list) -> set:
-    """The ports of candidate lines or of getStats() entries, without TCP's 9."""
-    return {line.split()[5] if line.startswith("a=") else line.split()[2] for line in lines} - {"9"}
+    """The ports of candidate lines or of getStats() entries, without TCP's: 9 in a line, 0 in an entry since 163."""
+    return {line.split()[5] if line.startswith("a=") else line.split()[2] for line in lines} - {"9", "0"}
 
 
 def restored(label: str, r: dict) -> list:

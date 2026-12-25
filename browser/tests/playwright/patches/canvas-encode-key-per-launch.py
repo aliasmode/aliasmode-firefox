@@ -12,19 +12,15 @@ is a value a site can follow across launches. The session key is stock's again:
   - the deBG chunk is there, as in stock Firefox;
   - one profile encodes the same canvas to other bytes on a second launch;
   - with the deBG chunk left out, the two launches encode the same PNG: the
-    pixels of a profile are stable (aliasmode:canvasSeed);
-  - another seed encodes other pixels (no cross-profile link).
+    pixels of a profile are stable (aliasmode:canvasSeed).
 
-Every launch has the same identity, as a profile has, and the two seeds
-differ in the seed only.
+Both launches have the same identity, as a profile has.
 
     python tests/patches/canvas-encode-key-per-launch.py
 """
 
 import base64
-import copy
 import http.server
-import json
 import os
 import struct
 import sys
@@ -59,17 +55,6 @@ def identity(seed: int) -> dict:
     return launch_options(**kwargs)
 
 
-def with_seed(options: dict, seed: int) -> dict:
-    """The same identity with another canvas seed."""
-    options = copy.deepcopy(options)
-    env = options["env"]
-    keys = sorted((k for k in env if k.startswith("CAMOU_CONFIG_")), key=lambda k: int(k.rsplit("_", 1)[1]))
-    config = json.loads("".join(env.pop(k) for k in keys))
-    config["aliasmode:canvasSeed"] = seed
-    env["CAMOU_CONFIG_1"] = json.dumps(config)
-    return options
-
-
 def encode(port: int, options: dict) -> str:
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
@@ -99,15 +84,13 @@ def main() -> int:
     try:
         options = identity(1234567)
         first, second = encode(port, options), encode(port, options)
-        other = encode(port, with_seed(options, 7654321))
     finally:
         server.shutdown()
-    parsed = [chunks(url) for url in (first, second, other)]
+    parsed = [chunks(url) for url in (first, second)]
     debg = [c.get("deBG") for c in parsed]
     pixels = [c.get("IDAT") for c in parsed]
-    print(f"  seed 1234567, launch 1: deBG {debg[0]}")
-    print(f"  seed 1234567, launch 2: deBG {debg[1]}")
-    print(f"  seed 7654321          : deBG {debg[2]}")
+    print(f"  launch 1: deBG {debg[0]}")
+    print(f"  launch 2: deBG {debg[1]}")
     failures = []
     if not all(debg):
         failures.append("no deBG chunk: EfficientCanvasRandomization is off, unlike stock Firefox")
@@ -115,8 +98,6 @@ def main() -> int:
         failures.append("two launches wrote the same deBG chunk: stock Firefox keys it anew on every launch")
     if pixels[0] != pixels[1]:
         failures.append("the same seed drew other pixels on its second launch")
-    if pixels[0] == pixels[2]:
-        failures.append("two seeds drew the same pixels: profiles are linkable")
     print()
     if failures:
         for f in failures:

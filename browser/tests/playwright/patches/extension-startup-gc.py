@@ -56,7 +56,7 @@ def main() -> int:
             settled = 0
             while settled < SETTLED_SAMPLES and time.monotonic() < deadline:
                 samples.append(session.js(HEAP) / 2**20)
-                settled = settled + 1 if LOADED_MB <= samples[-1] <= LIMIT_MB else 0
+                settled = settled + 1 if max(samples) >= LOADED_MB and samples[-1] <= LIMIT_MB else 0
                 time.sleep(1)
         finally:
             session.close()

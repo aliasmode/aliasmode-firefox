@@ -124,7 +124,7 @@ async def main() -> int:
         http.close()
         tls.close()
 
-    turn_url = f"https://{TURN_HOST}:443/"
+    turn_url = f"https://{TURN_HOST}/"
     checks = [
         ("the proxy was asked to CONNECT to the TURN server", f"{TURN_HOST}:443" in connects, connects),
         ("Playwright reported the TURN request finished, with its response",

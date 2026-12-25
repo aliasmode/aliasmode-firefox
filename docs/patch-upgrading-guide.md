@@ -430,7 +430,11 @@ but not on macOS, where release builds use CGL's GL 4.1. Firefox 159 exposes
 which is every macOS and x86_64 Linux WebGL2 context; on Windows, ANGLE decides
 per device. It also adds `EXT_clip_control` and `EXT_texture_mirror_clamp_to_edge`
 to both contexts on Linux desktop GL and on Windows (clip control from feature
-level 10_0), but not on macOS.
+level 10_0), but not on macOS. Firefox 160 draws WebGL on macOS with ANGLE's
+Metal backend (CGL stays for NVIDIA cards, the oldest models and macOS 11): an M1
+reads `ANGLE (Apple, ANGLE Metal Renderer: Apple M1), or similar`, with other
+limits, extensions and precisions than CGL's. The launchers still write a Mac's
+recording as CGL's; the AliasMode app writes the Metal values itself.
 The `stock-gpu-parity` guard finds them. It runs stock Firefox of the new version,
 stock Firefox of the release fpgen's model recorded, and Camoufox claiming the
 machine's GPU, and fails where the two stock releases differ and Camoufox does
