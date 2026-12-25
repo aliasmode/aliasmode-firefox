@@ -24,6 +24,10 @@ FONT = Path(__file__).resolve().parent / "assets" / "picture-emoji" / "AppleColo
 # The PostScript name, weight, width, italic, one width, file, number in the file, number of families, families, names.
 TABLE = "\t".join(["AppleColorEmoji", "900", "100", "0", "1", FONT.name, "0", "2", "Apple Color Emoji", "Zweite Familie",
                    "Name in the Table", "Ein Zweiter Name"]) + "\n"
+# The font of a family that does not exist: the same with another name, the first in the list.
+OTHER = "AnderColorEmoji.ttf"
+# The families that the page may use.
+FAMILIES = ["Apple Color Emoji", "Zweite Familie"]
 PAGE = b"<!doctype html><title>NAMES</title>"
 PROBE = """async () => {
   const x = document.createElement("canvas").getContext("2d", {willReadFrequently: true});
@@ -34,17 +38,21 @@ PROBE = """async () => {
     return columns;
   };
   const out = {normal: ink("32px 'Apple Color Emoji'"), bold: ink("bold 32px 'Apple Color Emoji'"), names: []};
-  out.family = ink("32px 'Zweite Familie'");
   const field = document.body.appendChild(document.createElement("input"));
   field.style = "font: 32px 'Apple Color Emoji'; padding: 0; border: 0";
   out.field = field.getBoundingClientRect().width;
+  const ascent = (family) => {
+    x.font = `32px ${family}`;
+    return x.measureText(" ").fontBoundingBoxAscent;
+  };
+  out.families = ["Apple Color Emoji", "Zweite Familie", "Keine Familie"].map((name) => ascent(`'${name}'`));
   for (const name of ["name in the table", "Ein Zweiter Name", "Apple Color Emoji", "AppleColorEmoji"])
     try { await new FontFace("probe", `local("${name}")`).load(); out.names.push(name); } catch (e) {}
   return out;
 }"""
 WANT = {
-    True: {"normal": 32, "bold": 32, "family": 32, "field": 640, "names": ["name in the table", "Ein Zweiter Name"]},
-    False: {"normal": 32, "bold": 33, "family": 0, "field": 700, "names": ["Apple Color Emoji", "AppleColorEmoji"]},
+    True: {"normal": 32, "bold": 32, "families": [32, 32, 28], "field": 640, "names": ["name in the table", "Ein Zweiter Name"]},
+    False: {"normal": 32, "bold": 33, "families": [32, 28, 28], "field": 700, "names": ["Apple Color Emoji", "AppleColorEmoji"]},
 }
 
 
@@ -60,6 +68,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+def copy_of_font(name: str) -> bytes:
+    """The font with the family name of its file; its widest glyph, says the font, is two em."""
+    font = FONT.read_bytes()
+    if name != FONT.name:
+        for encoding in ("ascii", "utf-16-be"):
+            font = font.replace("Apple".encode(encoding), name[:5].encode(encoding))
+    record = font.index(b"hhea")
+    place = int.from_bytes(font[record + 8:record + 12], "big") + 10
+    return font[:place] + (1600).to_bytes(2, "big") + font[place + 2:]
+
+
 def main() -> int:
     from camoufox.sync_api import Camoufox
 
@@ -68,15 +87,12 @@ def main() -> int:
     failures = 0
     for table, want in WANT.items():
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
-            font = bytearray(FONT.read_bytes())
-            record = font.index(b"hhea")  # its widest glyph, says the font, is two em
-            widest = int.from_bytes(font[record + 8:record + 12], "big") + 10
-            font[widest:widest + 2] = (1600).to_bytes(2, "big")
-            (Path(folder) / FONT.name).write_bytes(font)
+            for name in (FONT.name, OTHER):
+                (Path(folder) / name).write_bytes(copy_of_font(name))
             if table:
                 (Path(folder) / "mac-names.tsv").write_text(TABLE, encoding="utf-8", newline="\n")
             options = font_folder(Path(folder).resolve())
-            with Camoufox(**launch_kwargs(os="macos", canvas_noise=False, i_know_what_im_doing=True, **options)) as browser:
+            with Camoufox(**launch_kwargs(os="macos", fonts=FAMILIES, canvas_noise=False, i_know_what_im_doing=True, **options)) as browser:
                 page = browser.new_page()
                 page.goto(f"http://127.0.0.1:{server.server_port}/")
                 got = page.evaluate(PROBE)

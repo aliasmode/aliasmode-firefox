@@ -8,6 +8,9 @@ Firefox on a Mac keeps. The operations now correct a NaN where they make it, as
 the patch does for the other direction, and stores keep the bits as they are.
 tests/playwright/patches/claimed-processor-nan.py has the answers of stock Firefox.
 
+Whether a call can encode its video smoothly (mediaCapabilities.encodingInfo with
+type "webrtc") depends on the number of processors: now those the page is told.
+
 diff --git a/dom/base/DOMMatrix.cpp b/dom/base/DOMMatrix.cpp
 --- a/dom/base/DOMMatrix.cpp
 +++ b/dom/base/DOMMatrix.cpp
@@ -32,6 +35,40 @@ diff --git a/dom/base/DOMMatrix.cpp b/dom/base/DOMMatrix.cpp
  }
  
  void DOMMatrixReadOnly::ToFloat32Array(JSContext* aCx,
+diff --git a/dom/media/mediacapabilities/MediaCapabilities.cpp b/dom/media/mediacapabilities/MediaCapabilities.cpp
+--- a/dom/media/mediacapabilities/MediaCapabilities.cpp
++++ b/dom/media/mediacapabilities/MediaCapabilities.cpp
+@@ -9,6 +9,7 @@
+ #include "AllocationPolicy.h"
+ #include "DecoderTraits.h"
+ #include "MP4Decoder.h"
++#include "MaskConfig.hpp"
+ #include "MediaCapabilitiesValidation.h"
+ #include "MediaInfo.h"
+ #include "MediaRecorder.h"
+@@ -568,8 +569,10 @@ static bool IsSWEncodeSmooth(const CodecType aCodec,
+   const uint32_t pixels = pixelCount.value();
+   const uint32_t rfps =
+       std::max(1u, static_cast<uint32_t>(aConfig.mFramerate + 0.5));
+-  const uint32_t cores =
+-      std::max(1u, static_cast<uint32_t>(GetNumberOfProcessors()));
++  // AliasMode: the processors that the page is told.
++  const uint32_t cores = static_cast<uint32_t>(std::max<uint64_t>(
++      1, MaskConfig::GetUint64("navigator.hardwareConcurrency")
++             .value_or(GetNumberOfProcessors())));
+ 
+   // Single-threaded default. OpenH264 media.gmp.encoder.multithreaded exists,
+   // isn't hooked up to WebRTC and is buggy, at least for decode. Bug 2065570.
+diff --git a/dom/media/mediacapabilities/moz.build b/dom/media/mediacapabilities/moz.build
+--- a/dom/media/mediacapabilities/moz.build
++++ b/dom/media/mediacapabilities/moz.build
+@@ -13,4 +13,6 @@ UNIFIED_SOURCES += [
+ 
+ include("/ipc/chromium/chromium-config.mozbuild")
+ 
++LOCAL_INCLUDES += ["/camoucfg"]
++
+ FINAL_LIBRARY = "xul"
 diff --git a/js/src/jit/JitOptions.h b/js/src/jit/JitOptions.h
 --- a/js/src/jit/JitOptions.h
 +++ b/js/src/jit/JitOptions.h

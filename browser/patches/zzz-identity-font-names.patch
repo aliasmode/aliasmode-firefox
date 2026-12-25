@@ -760,7 +760,7 @@ diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFont
  
                  return MakeUnique<FacesData>();
                })
-@@ -2067,7 +2129,16 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
+@@ -2067,7 +2129,17 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
      const bool singleName = n == 1;
      faceList->Add(std::move(initData), singleName);
  
@@ -774,11 +774,12 @@ diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFont
 +            name, fontlist::LocalFaceRec::InitData(macKey, descriptor));
 +      }
 +      MOZ_POP_THREAD_SAFETY
-+    } else if (aInstance || IsNonVariableOrNamedInstance(aPattern)) {
++    } else if (!isHidden &&
++               (aInstance || IsNonVariableOrNamedInstance(aPattern))) {
        // map the psname, fullname ==> font family for local font lookups
        nsAutoCString psname, fullname;
        GetFaceNames(aPattern, aFamilyName, psname, fullname);
-@@ -2096,9 +2167,9 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
+@@ -2096,9 +2168,9 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
    };
  
    // Returns the number of families with FontVisibility::Base that were found.
@@ -791,7 +792,7 @@ diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFont
      size_t count = 0;
      if (NS_WARN_IF(!aFontSet)) {
        return count;
-@@ -2106,6 +2177,54 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
+@@ -2106,6 +2178,54 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
      FcChar8* lastFamilyName = (FcChar8*)"";
      RefPtr<gfxFontconfigFontFamily> fontFamily;
      nsAutoCString familyName;
@@ -846,7 +847,7 @@ diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFont
      for (int f = 0; f < aFontSet->nfont; f++) {
        FcPattern* pattern = aFontSet->fonts[f];
  
-@@ -2115,6 +2234,17 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
+@@ -2115,6 +2235,17 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
        if (FcPatternGetString(pattern, FC_FILE, 0, &path) != FcResultMatch) {
          continue;
        }
@@ -864,7 +865,7 @@ diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFont
        if (access(reinterpret_cast<const char*>(path), F_OK | R_OK) != 0) {
          continue;
        }
-@@ -2156,8 +2286,61 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
+@@ -2156,8 +2287,61 @@ void gfxFcPlatformFontList::InitSharedFontListForPlatform() {
        if (IsTrueTypeOrOpenTypeFont(clone)) {
          FcPatternDel(clone, FC_CHARSET);
        }
@@ -928,7 +929,7 @@ diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFont
        }
        MOZ_POP_THREAD_SAFETY
  
-@@ -2473,11 +2656,17 @@ bool gfxFcPlatformFontList::FindAndAddFamiliesLocked(
+@@ -2473,11 +2657,17 @@ bool gfxFcPlatformFontList::FindAndAddFamiliesLocked(
    nsAutoCString familyName(aFamily);
    ToLowerCase(familyName);
  
@@ -948,7 +949,7 @@ diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFont
        familyName.AssignLiteral("sans-serif");
        isDeprecatedGeneric = true;
      } else if (familyName.EqualsLiteral("mono")) {
-@@ -2498,6 +2687,12 @@ bool gfxFcPlatformFontList::FindAndAddFamiliesLocked(
+@@ -2498,6 +2688,12 @@ bool gfxFcPlatformFontList::FindAndAddFamiliesLocked(
      }
    }
  
