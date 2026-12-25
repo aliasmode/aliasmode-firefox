@@ -359,13 +359,13 @@ diff --git a/toolkit/components/windowwatcher/nsWindowWatcher.cpp b/toolkit/comp
 +  if (opener) {
 +    frame = opener->ClaimedPopupFrame(treeOwnerAsWin);
 +    const LayoutDeviceIntMargin openerFrame = opener->ClaimedFrame();
-+    frameSize =
-+        RoundedToInt(DesktopSize(frame.LeftRight(), frame.TopBottom()) /
-+                     treeOwnerAsWin->GetUnscaledCSSToDesktopScale());
++    frameSize = RoundedToInt(
++        DesktopSize(DesktopIntSize(frame.LeftRight(), frame.TopBottom())) /
++        treeOwnerAsWin->GetUnscaledCSSToDesktopScale());
 +    openerFrameSize =
 +        aSizeSpec.mIsPopup
-+            ? RoundedToInt(LayoutDeviceSize(openerFrame.LeftRight(),
-+                                            openerFrame.TopBottom()) /
++            ? RoundedToInt(LayoutDeviceSize(LayoutDeviceIntSize(
++                               openerFrame.LeftRight(), openerFrame.TopBottom())) /
 +                           treeOwnerAsWin->UnscaledDevicePixelsPerCSSPixel())
 +            : frameSize;
 +  }
