@@ -1,0 +1,19 @@
+name: avcodec test
+on: { push: { branches: [tmp/avcodec] } }
+permissions: { contents: read }
+jobs:
+  lib:
+    runs-on: ubuntu-24.04
+    env: { BUILD_TARGET: "linux,x86_64" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/build-host
+        with: { target: linux, arch: x86_64 }
+      - run: python3 -m ci.run_prepare
+      - working-directory: browser
+        run: |
+          ls ~/.mozbuild ~/.mozbuild/nasm; time bash scripts/build-avcodec.sh x86_64 bundle/avcodec
+          readelf -d bundle/avcodec/*.so | grep -E 'NEEDED|SONAME|RUNPATH'; objdump -T bundle/avcodec/*.so | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -3; readelf -lW bundle/avcodec/*.so | grep -E 'STACK|RELRO'
+          sha256sum bundle/avcodec/*.so; for a in arm64; do bash scripts/build-avcodec.sh $a bundle/avcodec-$a > /tmp/$a.log 2>&1 && ls -l bundle/avcodec-$a || tail -5 /tmp/$a.log; done
+      - uses: actions/upload-artifact@v4
+        with: { name: avcodec, path: browser/bundle/avcodec/ }
