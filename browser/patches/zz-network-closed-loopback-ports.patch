@@ -19,7 +19,7 @@ index dd21529222..58a9964e70 100644
  #include "nsIProtocolProxyService.h"
  #include "nsISocketTransport.h"
  #include "nsISocketTransportService.h"
-@@ -193,6 +196,23 @@ nsresult WebrtcTCPSocket::Open(
+@@ -193,6 +196,19 @@ nsresult WebrtcTCPSocket::Open(
    mLocalPort = aLocalPort;
    mProxyConfig = aProxyConfig;
  
@@ -28,11 +28,7 @@ index dd21529222..58a9964e70 100644
 +  // that refuses it, as a closed port does.
 +  nsCOMPtr<nsIPrincipal> initiator;
 +  if (mProxyConfig.isSome()) {
-+    auto principal = ipc::PrincipalInfoToPrincipal(
-+        mProxyConfig->loadInfoArgs().triggeringPrincipalInfo());
-+    if (principal.isOk()) {
-+      initiator = principal.unwrap();
-+    }
++    initiator = mProxyConfig->loadInfoArgs().triggeringPrincipal();
 +  }
 +  const int32_t connectPort =
 +      ClosedLoopbackPortFor(aHost, aPort, aUseTls, initiator);
@@ -43,7 +39,7 @@ index dd21529222..58a9964e70 100644
    if (!mProxyConfig.isSome()) {
      OpenWithoutHttpProxy(nullptr);
      return NS_OK;
-@@ -315,6 +335,10 @@ void WebrtcTCPSocket::OpenWithoutHttpProxy(nsIProxyInfo* aSocksProxyInfo) {
+@@ -315,6 +331,10 @@ void WebrtcTCPSocket::OpenWithoutHttpProxy(nsIProxyInfo* aSocksProxyInfo) {
  
    int32_t port = NS_GetRealPort(mURI);
  

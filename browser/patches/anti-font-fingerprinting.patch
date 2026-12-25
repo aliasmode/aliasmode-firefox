@@ -18,19 +18,20 @@ index 8250ac8f6d..eb153b69f7 100644
  bool OffscreenCanvas::IsChrome() const {
    if (NS_IsMainThread()) {
      nsCOMPtr<nsPIDOMWindowInner> win = do_QueryInterface(GetRelevantGlobal());
-diff --git a/dom/workers/WorkerPrivate.h b/dom/workers/WorkerPrivate.h
-index 4a2be53538..57f89b7fc3 100644
---- a/dom/workers/WorkerPrivate.h
-+++ b/dom/workers/WorkerPrivate.h
-@@ -1162,8 +1162,6 @@ class WorkerPrivate final
+diff --git a/dom/workers/WorkerPrivate.cpp b/dom/workers/WorkerPrivate.cpp
+--- a/dom/workers/WorkerPrivate.cpp
++++ b/dom/workers/WorkerPrivate.cpp
+@@ -7244,6 +7244,10 @@ Maybe<FontVisibility> WorkerFontVisibilityProvider::MaybeInheritFontVisibility()
  
-   void WorkerScriptLoaded();
+ void WorkerFontVisibilityProvider::UserFontSetUpdated(gfxUserFontEntry*) {}
  
--  Document* GetDocument() const;
--
-   void MemoryPressure();
++// Camoufox: a worker has no document; gfxFontGroup takes the context from the
++// worker itself.
++Document* WorkerFontVisibilityProvider::GetDocument() const { return nullptr; }
++
+ // -----------------------------------------------------------------------------
+ // AutoSyncLoopHolder
  
-   void UpdateContextOptions(const JS::ContextOptions& aContextOptions);
 diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList.cpp
 index cabecffc5c..849b3af462 100644
 --- a/gfx/thebes/gfxPlatformFontList.cpp

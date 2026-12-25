@@ -2,7 +2,7 @@ diff --git a/dom/base/nsContentUtils.cpp b/dom/base/nsContentUtils.cpp
 index a8f545f133..f041906937 100644
 --- a/dom/base/nsContentUtils.cpp
 +++ b/dom/base/nsContentUtils.cpp
-@@ -10465,6 +10465,20 @@ Result<bool, nsresult> nsContentUtils::SynthesizeMouseEvent(
+@@ -10800,6 +10800,20 @@ Result<bool, nsresult> nsContentUtils::SynthesizeMouseEvent(
    } else if (aType.EqualsLiteral("drop")) {
      msg = eDrop;
      isPWDragEventMessage = true;
@@ -15,7 +15,7 @@ index a8f545f133..f041906937 100644
 +      return Err(NS_ERROR_FAILURE);
 +    }
 +    nsresult rv = session->FireDragEventAtSource(
-+        eDrag, GetWidgetModifiers(aMouseEventData.mModifiers));
++        eDrag, GetWidgetModifiers(aMouseEventData.mModifiers), aRefPoint);
 +    if (NS_FAILED(rv)) {
 +      return Err(rv);
 +    }

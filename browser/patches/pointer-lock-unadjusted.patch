@@ -39,8 +39,8 @@ index 11bd7ad..1d48acb 100644
 +// LockNativePointer(Unadjusted) are no-ops there.
 +static bool SupportsUnadjustedMovement(nsIWidget* aWidget,
 +                                       Document* aDocument) {
-+  auto os = NavigatorManager::GetSpoofedOS(
-+      RoverfoxStorageManager::UserContextId(aDocument));
++  auto os = dom::NavigatorManager::GetSpoofedOS(
++      dom::RoverfoxStorageManager::UserContextId(aDocument));
 +  if (os == MaskConfig::SpoofedOS::None) {
 +    os = MaskConfig::HostOS();
 +  }

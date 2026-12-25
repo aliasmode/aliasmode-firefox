@@ -299,7 +299,7 @@ index 11d8df1ad6..c7ff35601c 100644
 +      const auto groups = MaskConfig::GetStringList("mediaDevices:webcamGroups");
 +      for (uint32_t i = 0; i < n; ++i) {
 +        aDevices->EmplaceBack(new MediaDevice(
-+            this, aMediaSource, pick(labels, i, FakeVideoName()),
++            this, aMediaSource, pick(labels, i, u"Default Video Device"_ns),
 +            rawId("cam", i), pick(groups, i, rawId("video-group", i)),
 +            IsScary::No, OsPromptable::No));
 +      }
