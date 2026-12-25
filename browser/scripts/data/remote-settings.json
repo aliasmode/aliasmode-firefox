@@ -3,6 +3,7 @@
   "collections": {
     "bounce-tracking-protection-exceptions": 0,
     "fingerprinting-protection-overrides": 376,
+    "ml-model-allow-deny-list": 6,
     "partitioning-exempt-urls": 8,
     "query-stripping": 3,
     "tracking-protection-lists": 36,

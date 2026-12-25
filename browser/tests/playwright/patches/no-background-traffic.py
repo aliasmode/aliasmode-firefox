@@ -1,5 +1,5 @@
 """
-An idle browser sends nothing, and Push connects only when a page subscribes.
+An idle browser sends nothing; Push and the model server wait for a page to ask.
 
 Firefox's background services (Remote Settings, Push, connectivity and captive
 portal probes, Safe Browsing, region lookup, new tab feeds) make requests no
@@ -15,7 +15,10 @@ What PASS means:
     * the proxy works: a navigation reaches it, so silence means something;
     * a fresh profile left idle, with plugin updates off, sends nothing else;
     * pushManager.subscribe() still opens a connection to the push server, so
-      Push is on demand rather than off.
+      Push is on demand rather than off;
+    * SpeechRecognition.available() still asks the model server, as stock does.
+      That needs the bundled list of allowed servers (scripts/remote_settings.py):
+      without it every language is "unavailable" where stock says "downloadable".
 
     python browser/tests/playwright/patches/no-background-traffic.py
 """
@@ -35,6 +38,7 @@ from helpers import resolve_binary  # noqa: E402
 IDLE_SECONDS = 60
 CONTROL_HOST = "control.camoufox.test"
 PUSH_HOST = "push.camoufox.test"
+MODEL_HOST = "model-hub.mozilla.org"
 SUBSCRIBE_SECONDS = 20
 
 
@@ -123,11 +127,19 @@ def main() -> int:
             time.sleep(0.2)
         after_subscribe = [seen for seen in proxy.seen if PUSH_HOST in seen]
 
+        ask = "lang => SpeechRecognition.available({ langs: [lang], processLocally: true })"
+        page.evaluate(ask, "xx-XX")
+        no_model = [seen for seen in proxy.seen if MODEL_HOST in seen]
+        page.evaluate(ask, "en-US")
+        has_model = [seen for seen in proxy.seen if MODEL_HOST in seen]
+
     checks = [
         ("the proxy sees a navigation", bool(control), control),
         (f"idle for {IDLE_SECONDS} s: no request", not idle, idle),
         ("no push connection before a page subscribes", not before_subscribe, before_subscribe),
         ("a subscription connects to the push server", bool(after_subscribe), after_subscribe),
+        ("no request for a language without a speech model", not no_model, no_model),
+        ("available() asks the model server for English", bool(has_model), has_model),
     ]
     passed = True
     for label, ok, got in checks:

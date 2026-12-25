@@ -24,6 +24,9 @@ SERVER = 'https://firefox.settings.services.mozilla.com/v1'
 COLLECTIONS = (
     'bounce-tracking-protection-exceptions',
     'fingerprinting-protection-overrides',
+    # The model servers Firefox may use: without them SpeechRecognition.available()
+    # says "unavailable" for every language.
+    'ml-model-allow-deny-list',
     'partitioning-exempt-urls',
     'query-stripping',
     'tracking-protection-lists',

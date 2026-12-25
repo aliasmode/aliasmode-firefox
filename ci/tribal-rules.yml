@@ -950,6 +950,7 @@ rules:
       - "toolkit/components/url-classifier/UrlClassifierRemoteSettingsService.sys.mjs: the moz-sbrs update scheme reads its lists through RemoteSettings, so the build's dumps can supply them"
       - "dom/push/PushServiceWebSocket.sys.mjs _queueRequest: a registration opens the socket itself, so the startup connection is not needed for pushManager.subscribe()"
       - "measured 2026-11-06 on the changeset of tracking-protection-lists: 36 of 446 records, 2.82 MB, apply to Firefox 159"
+      - "toolkit/components/ml/content/ModelHub.sys.mjs allowedURL: a server on no list is refused, so without ml-model-allow-deny-list SpeechRecognition.available() said unavailable where stock 163.0b7 says downloadable (measured 2026-12-25)"
     rationale: >-
       Remote Settings, Push, connectivity and captive-portal probes, Safe
       Browsing, region lookup and new tab feeds send requests no page asked
