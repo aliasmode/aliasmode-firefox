@@ -325,8 +325,8 @@ index 36364dd15a..6cc8bc85e8 100644
 +    return R_WOULDBLOCK;
 +  }
 +
-+  // A name is asked for on the IPv4 socket alone, as at an IPv4 exit, and one
-+  // that no DNS has fails at once.
++  // A name is asked for on the IPv4 socket alone, which stands for the family of
++  // the exit, and one that no DNS has fails at once.
 +  if (byName &&
 +      (my_addr_.ip_version != NR_IPV4 || !IsInternetName(to->fqdn))) {
 +    return R_REJECTED;
@@ -371,7 +371,7 @@ index 36364dd15a..6cc8bc85e8 100644
 +  if (nr_transport_addr_get_port(&my_addr_, &port) ||
 +      nr_str_port_to_transport_addr(config_->GetExitAddress().c_str(), nullptr,
 +                                    port, IPPROTO_UDP, &seen) ||
-+      seen.ip_version != my_addr_.ip_version) {
++      (!byName && seen.ip_version != my_addr_.ip_version)) {
 +    return 0;
 +  }
 +  // The request's cookie and ID, and the port and the address xored with them.

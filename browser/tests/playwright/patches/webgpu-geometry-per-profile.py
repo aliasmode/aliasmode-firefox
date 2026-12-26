@@ -187,10 +187,12 @@ class Page(http.server.BaseHTTPRequestHandler):
 def probe(url, seed):
     from playwright.sync_api import sync_playwright
 
-    env = {**os.environ, "CAMOU_CONFIG_1": json.dumps({"aliasmode:canvasSeed": seed} if seed else {})}
+    # Firefox reads these prefs once, before Playwright's own arrive.
     prefs = {"dom.webgpu.enabled": True, "gfx.webgpu.ignore-blocklist": True}
+    env = {**os.environ, "CAMOU_PREFS_1": json.dumps(prefs),
+           "CAMOU_CONFIG_1": json.dumps({"aliasmode:canvasSeed": seed} if seed else {})}
     with sync_playwright() as p:
-        browser = p.firefox.launch(executable_path=str(resolve_binary()), headless=True, env=env, firefox_user_prefs=prefs)
+        browser = p.firefox.launch(executable_path=str(resolve_binary()), headless=True, env=env)
         try:
             page = browser.new_page()
             page.goto(url)

@@ -6,7 +6,12 @@ an `error` event for it unless `voices:fakeCompletion` was set, and even then it
 fired `start` and `end` in the same instant. A real voice never errors on a plain
 utterance, and its `end` arrives after the text has been spoken. Both were tells.
 
-The host's own speech backend must not matter either. On a Linux host where
+A listed voice that this computer has too speaks through it, so it can be heard:
+a profile of this computer's own system can carry a list of its system's stock
+voices in place of the packs its owner installed, which every profile of the
+computer would show.
+
+The host's own speech backend must not matter otherwise. On a Linux host where
 speech-dispatcher cannot start, Firefox broadcasts a voices error, and every
 page used to error its queued utterances. A spoofed Windows identity's voices
 do not depend on the host's daemon, so the guard runs with it unreachable.
@@ -23,6 +28,8 @@ What PASS means:
       speech-dispatcher's;
     * `end` arrives about as long after `start` as the text takes to say at
       ~150 words per minute (about 1.8s here), not in the same tick;
+    * a listed voice that this computer has is spoken by it, and one it has but
+      cannot speak, as without a sound device, like any other listed voice;
     * the first page that asks finds the whole list at every `voiceschanged`:
       two of them on Windows, one on macOS and Linux. On a Windows host the
       first one came with an empty list for a macOS or Linux identity.
@@ -75,20 +82,23 @@ EVENTS = """async () => {
 }"""
 
 
-async def speak(claimed, text=TEXT, uri=None, probe=PROBE):
+async def speak(claimed, text=TEXT, uri=None, probe=PROBE, **launch):
     from camoufox.async_api import AsyncCamoufox
 
     # An unreachable speech-dispatcher socket: the host backend fails to start,
     # as it does on a machine without the daemon.
     env = {**os.environ, "SPEECHD_ADDRESS": "unix_socket:/nonexistent/speechd.sock"}
     async with AsyncCamoufox(headless=True, os=claimed, env=env, i_know_what_im_doing=True,
-                             executable_path=str(resolve_binary())) as browser:
+                             executable_path=str(resolve_binary()), **launch) as browser:
         page = await browser.new_page()
         await page.goto("about:blank")
         return await page.evaluate(probe, [text, uri])
 
 
 WINDOWS_BOUNDARIES = ["sentence@0+22", "word@0+3", "word@4+3", "word@8+2", "word@11+2", "word@14+3", "word@18+4"]
+# Voices that Firefox itself brings for tests stand for those of this computer (synth/test/nsFakeSynthServices.cpp).
+# Bob is done at once and tells no words. Cecilia refuses to speak.
+HOST_VOICES = {"urn:moz-tts:fake:bob": ("Bob Marley", []), "urn:moz-tts:fake:cecilia": ("Cecilia Bartoli", WINDOWS_BOUNDARIES)}
 # Stock Firefox 158 on Windows 11 (Microsoft David, rate 1): sentences end at . ! ?, a word's
 # charLength leaves out trailing punctuation, and "3.14" is four spoken words at one index.
 STOCK_TEXT = "don't stop-now, 3.14 ok. Fine"
@@ -149,6 +159,14 @@ async def main() -> int:
         spoken = got["events"][-1][1] - got["events"][0][1]
         if not 1500 <= spoken <= 4000:
             failures.append(f"claiming {claimed}: end came {spoken}ms after start, expected about 1800ms")
+    listed = [{"lang": "en-US", "name": name, "voiceUri": uri, "isDefault": False, "isLocalService": True}
+              for uri, (name, _) in HOST_VOICES.items()]
+    for uri, (_, between) in HOST_VOICES.items():
+        got = await speak("windows", uri=uri, config={"voices": listed, "voices:blockIfNotDefined": True},
+                          firefox_user_prefs={"media.webspeech.synth.test": True})
+        print(f"  windows  {uri}: {got}")
+        if got["voices"] != len(listed) or [kind for kind, _ in got["events"]] != ["start", *between, "end"]:
+            failures.append(f"{uri}, a voice of this computer: expected {['start', *between, 'end']} from {len(listed)} voices, got {got}")
     got = await speak("windows", STOCK_TEXT)
     print(f"  windows  {got}")
     kinds = [kind for kind, _ in got.get("events", [])]
