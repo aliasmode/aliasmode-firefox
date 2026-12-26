@@ -1,0 +1,224 @@
+diff --git a/dom/canvas/WebGLProgram.cpp b/dom/canvas/WebGLProgram.cpp
+--- a/dom/canvas/WebGLProgram.cpp
++++ b/dom/canvas/WebGLProgram.cpp
+@@ -7,6 +7,7 @@
+ #include <algorithm>
+ 
+ #include "GLContext.h"
++#include "MaskConfig.hpp"
+ #include "WebGLBuffer.h"
+ #include "WebGLContext.h"
+ #include "WebGLFormats.h"
+@@ -1191,16 +1192,18 @@ bool WebGLProgram::UseProgram() const {
+ bool WebGLProgram::ValidateProgram() const {
+   gl::GLContext* gl = mContext->gl;
+ 
+-#ifdef XP_MACOSX
+   // See bug 593867 for NVIDIA and bug 657201 for ATI. The latter is confirmed
+   // with Mac OS 10.6.7.
+-  if (gl->WorkAroundDriverBugs()) {
++  // AliasMode: so every program is valid on a Mac, also one that is not linked.
++  // The identity's system decides. ANGLE, which draws on Macs since Firefox
++  // 160, does not crash.
++  if (MaskConfig::PageOS() == MaskConfig::SpoofedOS::MacOS &&
++      gl->WorkAroundDriverBugs()) {
+     mContext->GenerateWarning(
+         "Implemented as a no-op on"
+         " Mac to work around crashes.");
+     return true;
+   }
+-#endif
+ 
+   gl->fValidateProgram(mGLName);
+   GLint ok = 0;
+diff --git a/dom/fs/shared/FileSystemHelpers.cpp b/dom/fs/shared/FileSystemHelpers.cpp
+--- a/dom/fs/shared/FileSystemHelpers.cpp
++++ b/dom/fs/shared/FileSystemHelpers.cpp
+@@ -4,15 +4,18 @@
+ 
+ #include "FileSystemHelpers.h"
+ 
++#include "MaskConfig.hpp"
+ #include "nsString.h"
+ 
+ namespace mozilla::dom::fs {
+ 
+ bool IsValidName(const mozilla::dom::fs::Name& aName) {
++  // AliasMode: Windows refuses a backslash, by the identity's system here. The
++  // name is only a value in a database, no file on this computer has it.
++  const bool windows =
++      MaskConfig::PageOS() == MaskConfig::SpoofedOS::Windows;
+   return !(aName.IsVoid() || aName.Length() == 0 ||
+-#ifdef XP_WIN
+-           aName.FindChar('\\') != kNotFound ||
+-#endif
++           (windows && aName.FindChar('\\') != kNotFound) ||
+            aName.FindChar('/') != kNotFound || aName.EqualsLiteral(".") ||
+            aName.EqualsLiteral(".."));
+ }
+diff --git a/dom/fs/shared/moz.build b/dom/fs/shared/moz.build
+--- a/dom/fs/shared/moz.build
++++ b/dom/fs/shared/moz.build
+@@ -13,8 +13,13 @@ EXPORTS.mozilla.dom.fs += [
+     "ManagedMozPromiseRequestHolder.h",
+ ]
+ 
+-UNIFIED_SOURCES += [
++# AliasMode: not unified, since MaskConfig.hpp brings in windows.h on Windows.
++SOURCES += [
+     "FileSystemHelpers.cpp",
++]
++LOCAL_INCLUDES += ["/camoucfg"]
++
++UNIFIED_SOURCES += [
+     "FileSystemLog.cpp",
+     "IPCRejectReporter.cpp",
+ ]
+diff --git a/netwerk/base/AddressRules.cpp b/netwerk/base/AddressRules.cpp
+new file mode 100644
+--- /dev/null
++++ b/netwerk/base/AddressRules.cpp
+@@ -0,0 +1,27 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++#include "AddressRules.h"
++
++#include "MaskConfig.hpp"
++#include "nsXULAppAPI.h"
++
++namespace mozilla::net {
++
++static bool HasRulesOf(MaskConfig::SpoofedOS aOS) {
++  return aOS == (XRE_IsContentProcess() ? MaskConfig::PageOS()
++                                        : MaskConfig::HostOS());
++}
++
++bool HasDriveAddresses() {
++  static const bool has = HasRulesOf(MaskConfig::SpoofedOS::Windows);
++  return has;
++}
++
++bool HasGioAddresses() {
++  static const bool has = HasRulesOf(MaskConfig::SpoofedOS::Linux);
++  return has;
++}
++
++}  // namespace mozilla::net
+diff --git a/netwerk/base/AddressRules.h b/netwerk/base/AddressRules.h
+new file mode 100644
+--- /dev/null
++++ b/netwerk/base/AddressRules.h
+@@ -0,0 +1,22 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++#ifndef AddressRules_h__
++#define AddressRules_h__
++
++namespace mozilla::net {
++
++// AliasMode: two rules for addresses exist on one system only. A page gets the
++// rules of the identity's system. The parent process opens files of this
++// computer and keeps its own.
++
++// Windows: "file:///c:" names a drive and becomes "file:///c:/".
++bool HasDriveAddresses();
++
++// Linux: smb: and sftp: have a host, in small letters as in http:.
++bool HasGioAddresses();
++
++}  // namespace mozilla::net
++
++#endif  // AddressRules_h__
+diff --git a/netwerk/base/moz.build b/netwerk/base/moz.build
+--- a/netwerk/base/moz.build
++++ b/netwerk/base/moz.build
+@@ -266,6 +266,7 @@ if CONFIG["MOZ_ENTERPRISE"]:
+ 
+ # AliasMode: not unified, since MaskConfig.hpp brings in windows.h on Windows.
+ SOURCES += [
++    "AddressRules.cpp",
+     "ClosedLoopbackPorts.cpp",
+ ]
+ 
+diff --git a/netwerk/base/nsNetUtil.cpp b/netwerk/base/nsNetUtil.cpp
+--- a/netwerk/base/nsNetUtil.cpp
++++ b/netwerk/base/nsNetUtil.cpp
+@@ -6,6 +6,7 @@
+ #include "nsNetUtil.h"
+ 
+ #include "../mime/nsMIMEHeaderParamImpl.h"
++#include "AddressRules.h"
+ #include "DecoderDoctorDiagnostics.h"
+ #include "DefaultURI.h"
+ #include "HttpLog.h"
+@@ -2023,14 +2024,13 @@ nsresult NS_NewURI(nsIURI** aURI, const nsACString& aSpec,
+   }
+ #endif
+ 
+-#ifdef MOZ_WIDGET_GTK
+-  if (scheme.EqualsLiteral("smb") || scheme.EqualsLiteral("sftp")) {
++  if ((scheme.EqualsLiteral("smb") || scheme.EqualsLiteral("sftp")) &&
++      mozilla::net::HasGioAddresses()) {
+     return NS_MutateURI(new nsStandardURL::Mutator())
+         .Apply(&nsIStandardURLMutator::Init, nsIStandardURL::URLTYPE_STANDARD,
+                -1, aSpec, aCharset, aBaseURI, nullptr)
+         .Finalize(aURI);
+   }
+-#endif
+ 
+   if (scheme.EqualsLiteral("android")) {
+     return NS_MutateURI(NS_STANDARDURLMUTATOR_CONTRACTID)
+diff --git a/netwerk/base/nsURLParsers.cpp b/netwerk/base/nsURLParsers.cpp
+--- a/netwerk/base/nsURLParsers.cpp
++++ b/netwerk/base/nsURLParsers.cpp
+@@ -6,6 +6,7 @@
+ 
+ #include <string.h>
+ 
++#include "AddressRules.h"
+ #include "mozilla/RangedPtr.h"
+ #include "mozilla/TextUtils.h"
+ #include "nsCRTGlue.h"
+@@ -444,7 +445,6 @@ void nsNoAuthURLParser::ParseAfterScheme(const char* spec, int32_t specLen,
+   SET_RESULT(path, pos, specLen - pos);
+ }
+ 
+-#if defined(XP_WIN)
+ NS_IMETHODIMP
+ nsNoAuthURLParser::ParseFilePath(const char* filepath, int32_t filepathLen,
+                                  uint32_t* directoryPos, int32_t* directoryLen,
+@@ -459,7 +459,7 @@ nsNoAuthURLParser::ParseFilePath(const char* filepath, int32_t filepathLen,
+ 
+   // look for a filepath consisting of only a drive number, which may or
+   // may not have a leading slash.
+-  if (filepathLen > 1 && filepathLen < 4) {
++  if (filepathLen > 1 && filepathLen < 4 && mozilla::net::HasDriveAddresses()) {
+     const char* end = filepath + filepathLen;
+     const char* p = filepath;
+     if (*p == '/') p++;
+@@ -477,7 +477,6 @@ nsNoAuthURLParser::ParseFilePath(const char* filepath, int32_t filepathLen,
+                                         directoryLen, basenamePos, basenameLen,
+                                         extensionPos, extensionLen);
+ }
+-#endif
+ 
+ //----------------------------------------------------------------------------
+ // nsAuthURLParser implementation
+diff --git a/netwerk/base/nsURLParsers.h b/netwerk/base/nsURLParsers.h
+--- a/netwerk/base/nsURLParsers.h
++++ b/netwerk/base/nsURLParsers.h
+@@ -80,10 +80,8 @@ class nsNoAuthURLParser final : public nsBaseURLParser {
+  public:
+   NS_DECL_THREADSAFE_ISUPPORTS
+ 
+-#if defined(XP_WIN)
+   NS_IMETHOD ParseFilePath(const char*, int32_t, uint32_t*, int32_t*, uint32_t*,
+                            int32_t*, uint32_t*, int32_t*) override;
+-#endif
+ 
+   NS_IMETHOD ParseAuthority(const char* auth, int32_t authLen,
+                             uint32_t* usernamePos, int32_t* usernameLen,

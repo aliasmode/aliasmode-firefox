@@ -94,6 +94,7 @@ upstream patches because their context is the fully patched tree.
 | `zzz-identity-font-numbers.patch` | `navigator.platform` (font metrics, simulated bold and glyph boxes by the rules of the claimed OS; needs `zzz-identity-font-names.patch`) |
 | `zzz-identity-fonts-fallback.patch` | `navigator.platform` (fallback fonts per script and character as on the claimed OS; needs `zzz-identity-font-names.patch`) |
 | `zzz-identity-window-frame.patch` | `navigator.platform` (the invisible border of a Windows window in `outerWidth`, `screenX` and the rest; needs `zz-window-menu-bar.patch`) |
+| `zzz-identity-names-and-addresses.patch` | `navigator.platform` (which file names a page may use in its private file system, "file:///c:" and the hosts of smb: and sftp:, and what WebGL calls a valid program: Firefox compiles each for one system. Adds `netwerk/base/AddressRules.{h,cpp}`; the parent process keeps the rules of this computer; needs `zz-network-closed-loopback-ports.patch` for `/camoucfg` in `netwerk/base/moz.build`) |
 | `zzz-identity-access-key.patch` | `navigator.platform` (`accessKeyLabel`) |
 | `zzz-identity-command-key.patch` | `navigator.platform` (the user's command key is the one of the claimed OS in key, mouse and touch events) |
 
