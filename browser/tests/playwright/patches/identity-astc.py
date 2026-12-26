@@ -8,8 +8,8 @@ the decoded pixels.
 
 Checks (headless) that a macOS identity uploads and draws an ASTC block, as
 plain values and as sRGB, whole and cut at an edge, in WebGL 1 and 2, and in
-WebGL 2 also from a buffer, into storage and as two layers; and that the calls
-which stock refuses for ASTC stay refused. The colors are those of stock
+WebGL 2 also from a buffer, into storage, as two layers and as a volume; and
+that the calls which stock refuses for ASTC stay refused. The colors are those of stock
 Firefox 163 on an Apple chip. On Linux the driver hides its own ASTC, so the
 decoder draws there; on Windows it draws unless the card has the format.
 
@@ -93,22 +93,26 @@ PROBE = """([kind, format, block]) => {
   gl.bufferData(gl.PIXEL_UNPACK_BUFFER, join(none, one, none), gl.STATIC_DRAW);
   seen.buffer = [after(() => gl.compressedTexImage2D(T, 0, format, 8, 4, 0, 32, 16)), read(8, 4)];
   gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
-  // Layers 0 and 1, of which the second has the picture.
-  fresh(gl.TEXTURE_2D_ARRAY);
-  const at = after(() => gl.compressedTexImage3D(gl.TEXTURE_2D_ARRAY, 0, format, 8, 4, 2, 0, join(none, none, one, none)));
-  const layers = gl.createProgram();
-  for (const [type, source] of [
-    [gl.VERTEX_SHADER, `#version 300 es
-      in vec2 p; out vec2 u; void main() { u = p * .5 + .5; gl_Position = vec4(p, 0., 1.); }`],
-    [gl.FRAGMENT_SHADER, `#version 300 es
-      precision highp float; precision highp sampler2DArray; in vec2 u; uniform sampler2DArray s; out vec4 c;
-      void main() { c = texture(s, vec3(u, 1.)); }`],
+  // Two images, of which the second has the picture.
+  for (const [name, target, sampler, z] of [
+    ['layer', gl.TEXTURE_2D_ARRAY, 'sampler2DArray', '1.'], ['volume', gl.TEXTURE_3D, 'sampler3D', '.75'],
   ]) {
-    const shader = gl.createShader(type);
-    gl.shaderSource(shader, source); gl.compileShader(shader); gl.attachShader(layers, shader);
+    fresh(target);
+    const at = after(() => gl.compressedTexImage3D(target, 0, format, 8, 4, 2, 0, join(none, none, one, none)));
+    const second = gl.createProgram();
+    for (const [type, source] of [
+      [gl.VERTEX_SHADER, `#version 300 es
+        in vec2 p; out vec2 u; void main() { u = p * .5 + .5; gl_Position = vec4(p, 0., 1.); }`],
+      [gl.FRAGMENT_SHADER, `#version 300 es
+        precision highp float; precision highp ${sampler}; in vec2 u; uniform ${sampler} s; out vec4 c;
+        void main() { c = texture(s, vec3(u, ${z})); }`],
+    ]) {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, source); gl.compileShader(shader); gl.attachShader(second, shader);
+    }
+    gl.bindAttribLocation(second, 0, 'p'); gl.linkProgram(second); gl.useProgram(second);
+    seen[name] = [at, read(8, 4)];
   }
-  gl.bindAttribLocation(layers, 0, 'p'); gl.linkProgram(layers); gl.useProgram(layers);
-  seen.layer = [at, read(8, 4)];
   return seen;
 }"""
 
@@ -145,8 +149,11 @@ def main() -> int:
                     failures.append(f"{kind} {name}: profiles {seen['profiles']}")
                 if seen.get("refused") != REFUSED:
                     failures.append(f"{kind} {name}: refused {seen.get('refused')}")
-                for case in ("whole", "edge", "empty", "stored", "buffer", "layer"):
+                for case in ("whole", "edge", "empty", "stored", "buffer", "layer", "volume"):
                     if case not in seen:
+                        continue
+                    if case == "volume" and "hdr" not in seen["profiles"]:
+                        # Only the second profile has volumes.
                         continue
                     error, drawn = seen[case]
                     size = (3, 2) if case == "edge" else (8, 4)

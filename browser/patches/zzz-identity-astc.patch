@@ -182,7 +182,18 @@ diff --git a/dom/canvas/WebGLTextureUpload.cpp b/dom/canvas/WebGLTextureUpload.c
    gl::GLContext::LocalErrorScope errorScope(*gl);
  
    if (IsTarget3D(target)) {
-@@ -1325,11 +1402,35 @@ void WebGLTexture::CompressedTexImage(bool sub, GLenum imageTarget,
+@@ -756,9 +833,7 @@ static bool ValidateCompressedTexImageRestrictions(
+ 
+   switch (format->compression->family) {
+     case webgl::CompressionFamily::ASTC:
+-      if (target == LOCAL_GL_TEXTURE_3D &&
+-          !webgl->gl->IsExtensionSupported(
+-              gl::GLContext::KHR_texture_compression_astc_hdr)) {
++      if (target == LOCAL_GL_TEXTURE_3D && !webgl->Limits().astcHdr) {
+         webgl->ErrorInvalidOperation("TEXTURE_3D requires ASTC's hdr profile.");
+         return false;
+       }
+@@ -1325,11 +1400,35 @@ void WebGLTexture::CompressedTexImage(bool sub, GLenum imageTarget,
      }
    }
  
@@ -224,7 +235,7 @@ diff --git a/dom/canvas/WebGLTextureUpload.cpp b/dom/canvas/WebGLTextureUpload.c
 diff --git a/dom/canvas/moz.build b/dom/canvas/moz.build
 --- a/dom/canvas/moz.build
 +++ b/dom/canvas/moz.build
-@@ -104,6 +104,11 @@ SOURCES += [
+@@ -104,6 +104,13 @@ SOURCES += [
  ]
  
  # WebGL Sources
@@ -232,6 +243,8 @@ diff --git a/dom/canvas/moz.build b/dom/canvas/moz.build
 +SOURCES += [
 +    "AstcDecoder.cpp",
 +]
++# Chromium has the same file, and compiles it without this warning.
++SOURCES["AstcDecoder.cpp"].flags += ["-Wno-implicit-int-conversion"]
 +
  UNIFIED_SOURCES += [
      "CacheInvalidator.cpp",
