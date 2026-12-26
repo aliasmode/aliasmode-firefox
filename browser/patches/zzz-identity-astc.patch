@@ -1,0 +1,238 @@
+AliasMode: the ASTC textures of a claimed Mac work on every card.
+
+Apple's chips have WEBGL_compressed_texture_astc, and most cards of other
+computers do not. The extension followed the identity's list, but the upload
+failed and the texture stayed black. Such a card now gets the decoded pixels
+(dom/canvas/AstcDecoder.h).
+Builds on webgl-spoofing.patch and webgl-stated-limits.patch.
+
+diff --git a/dom/canvas/WebGLContext.h b/dom/canvas/WebGLContext.h
+--- a/dom/canvas/WebGLContext.h
++++ b/dom/canvas/WebGLContext.h
+@@ -990,6 +990,10 @@ class WebGLContext : public VRefCounted, public SupportsWeakPtr {
+ 
+   bool IsExtensionSupported(WebGLExtensionID) const;
+ 
++  // The identity's card has ASTC and this one has not, so WebGLTextureUpload.cpp
++  // decodes it.
++  bool DecodesAstc() const;
++
+   // -------------------------------------------------------------------------
+   // WebGL 2 specifics (implemented in WebGL2Context.cpp)
+  public:
+diff --git a/dom/canvas/WebGLContextValidate.cpp b/dom/canvas/WebGLContextValidate.cpp
+--- a/dom/canvas/WebGLContextValidate.cpp
++++ b/dom/canvas/WebGLContextValidate.cpp
+@@ -232,8 +232,12 @@ static webgl::Limits MakeLimits(const WebGLContext& webgl) {
+ 
+   if (limits.supportedExtensions
+           [WebGLExtensionID::WEBGL_compressed_texture_astc]) {
+-    limits.astcHdr = gl.IsExtensionSupported(
+-        gl::GLContext::KHR_texture_compression_astc_hdr);
++    // Apple's chips have both profiles. Mesa's cards have only the first.
++    limits.astcHdr =
++        webgl.DecodesAstc()
++            ? MaskConfig::ClaimedOS() == MaskConfig::SpoofedOS::MacOS
++            : gl.IsExtensionSupported(
++                  gl::GLContext::KHR_texture_compression_astc_hdr);
+   }
+ 
+   if (webgl.IsWebGL2() ||
+@@ -261,6 +265,18 @@ static webgl::Limits MakeLimits(const WebGLContext& webgl) {
+   return limits;
+ }
+ 
++bool WebGLContext::DecodesAstc() const {
++  if (gl->IsExtensionSupported(
++          gl::GLContext::KHR_texture_compression_astc_ldr)) {
++    return false;
++  }
++  const auto names =
++      MaskConfig::GetStringList(IsWebGL2() ? "webGl2:supportedExtensions"
++                                           : "webGl:supportedExtensions");
++  return std::find(names.begin(), names.end(),
++                   "WEBGL_compressed_texture_astc") != names.end();
++}
++
+ bool WebGLContext::InitAndValidateGL(FailureReason* const out_failReason) {
+   MOZ_RELEASE_ASSERT(gl, "GFX: GL not initialized");
+ 
+diff --git a/dom/canvas/WebGLExtensions.cpp b/dom/canvas/WebGLExtensions.cpp
+--- a/dom/canvas/WebGLExtensions.cpp
++++ b/dom/canvas/WebGLExtensions.cpp
+@@ -203,7 +203,8 @@ bool WebGLExtensionCompressedTextureASTC::IsSupported(
+     const WebGLContext* webgl) {
+   gl::GLContext* gl = webgl->GL();
+   return gl->IsExtensionSupported(
+-      gl::GLContext::KHR_texture_compression_astc_ldr);
++             gl::GLContext::KHR_texture_compression_astc_ldr) ||
++         webgl->DecodesAstc();
+ }
+ 
+ // -
+diff --git a/dom/canvas/WebGLTextureUpload.cpp b/dom/canvas/WebGLTextureUpload.cpp
+--- a/dom/canvas/WebGLTextureUpload.cpp
++++ b/dom/canvas/WebGLTextureUpload.cpp
+@@ -7,6 +7,7 @@
+ #include <algorithm>
+ #include <bit>
+ 
++#include "AstcDecoder.h"
+ #include "CanvasUtils.h"
+ #include "ClientWebGLContext.h"
+ #include "GLBlitHelper.h"
+@@ -590,10 +591,72 @@ class UploadInitMemTracker {
+ //////////////////////////////////////////////////////////////////////////////////////////
+ // Actual calls
+ 
++// An ASTC format on a card that has none. The card keeps the decoded pixels.
++struct DecodedAstc {
++  uint8_t blockWidth;
++  uint8_t blockHeight;
++  bool srgb;
++  webgl::DriverUnpackInfo pixels;
++};
++
++static Maybe<DecodedAstc> AsDecodedAstc(gl::GLContext* gl, GLenum format) {
++  constexpr uint8_t kBlocks[][2] = {
++      {4, 4},  {5, 4},  {5, 5},  {6, 5},   {6, 6},   {8, 5},   {8, 6},
++      {8, 8},  {10, 5}, {10, 6}, {10, 8},  {10, 10}, {12, 10}, {12, 12}};
++  const bool srgb = format >= LOCAL_GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4_KHR;
++  const GLenum index =
++      format - (srgb ? LOCAL_GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4_KHR
++                     : LOCAL_GL_COMPRESSED_RGBA_ASTC_4x4_KHR);
++  if (index >= std::size(kBlocks) ||
++      gl->IsExtensionSupported(
++          gl::GLContext::KHR_texture_compression_astc_ldr)) {
++    return Nothing();
++  }
++  DecodedAstc ret{kBlocks[index][0], kBlocks[index][1], srgb,
++                  {LOCAL_GL_RGBA8, LOCAL_GL_RGBA, LOCAL_GL_UNSIGNED_BYTE}};
++  const bool isES2 = gl->IsGLES() && gl->Version() < 300;
++  if (srgb) {
++    ret.pixels.internalFormat =
++        isES2 ? LOCAL_GL_SRGB_ALPHA : LOCAL_GL_SRGB8_ALPHA8;
++  } else if (isES2) {
++    ret.pixels.internalFormat = LOCAL_GL_RGBA;
++  }
++  if (isES2) {
++    ret.pixels.unpackFormat = ret.pixels.internalFormat;
++  }
++  return Some(ret);
++}
++
++// Null without enough memory.
++static UniqueBuffer DecodeAstcImages(const DecodedAstc& astc, GLsizei width,
++                                     GLsizei height, GLsizei depth,
++                                     const void* data) {
++  const auto blocks = CheckedInt<size_t>((width + astc.blockWidth - 1) /
++                                         astc.blockWidth) *
++                      ((height + astc.blockHeight - 1) / astc.blockHeight);
++  const auto pixels = CheckedInt<size_t>(width) * height * 4;
++  const auto total = pixels * depth;
++  if (!total.isValid()) return {};
++  auto ret = UniqueBuffer::Take(malloc(std::max<size_t>(total.value(), 1)));
++  if (!ret) return {};
++  for (const auto z : IntegerRange(size_t(depth))) {
++    webgl::DecodeAstc(static_cast<const uint8_t*>(data) +
++                          z * blocks.value() * webgl::kAstcBlockBytes,
++                      width, height, astc.blockWidth, astc.blockHeight,
++                      astc.srgb,
++                      static_cast<uint8_t*>(ret.get()) + z * pixels.value());
++  }
++  return ret;
++}
++
+ static inline GLenum DoTexStorage(gl::GLContext* gl, TexTarget target,
+                                   GLsizei levels, GLenum sizedFormat,
+                                   GLsizei width, GLsizei height,
+                                   GLsizei depth) {
++  if (const auto astc = AsDecodedAstc(gl, sizedFormat)) {
++    sizedFormat = astc->pixels.internalFormat;
++  }
++
+   gl::GLContext::LocalErrorScope errorScope(*gl);
+ 
+   switch (target.get()) {
+@@ -679,6 +742,13 @@ static inline GLenum DoCompressedTexImage(gl::GLContext* gl,
+                                           GLenum internalFormat, GLsizei width,
+                                           GLsizei height, GLsizei depth,
+                                           GLsizei dataSize, const void* data) {
++  if (const auto astc = AsDecodedAstc(gl, internalFormat)) {
++    const auto pixels = DecodeAstcImages(*astc, width, height, depth, data);
++    if (!pixels) return LOCAL_GL_OUT_OF_MEMORY;
++    return DoTexImage(gl, target, level, &astc->pixels, width, height, depth,
++                      pixels.get());
++  }
++
+   const GLint border = 0;
+ 
+   gl::GLContext::LocalErrorScope errorScope(*gl);
+@@ -700,6 +770,13 @@ GLenum DoCompressedTexSubImage(gl::GLContext* gl, TexImageTarget target,
+                                GLint zOffset, GLsizei width, GLsizei height,
+                                GLsizei depth, GLenum sizedUnpackFormat,
+                                GLsizei dataSize, const void* data) {
++  if (const auto astc = AsDecodedAstc(gl, sizedUnpackFormat)) {
++    const auto pixels = DecodeAstcImages(*astc, width, height, depth, data);
++    if (!pixels) return LOCAL_GL_OUT_OF_MEMORY;
++    return DoTexSubImage(gl, target, level, xOffset, yOffset, zOffset, width,
++                         height, depth, astc->pixels.ToPacking(), pixels.get());
++  }
++
+   gl::GLContext::LocalErrorScope errorScope(*gl);
+ 
+   if (IsTarget3D(target)) {
+@@ -1325,11 +1402,35 @@ void WebGLTexture::CompressedTexImage(bool sub, GLenum imageTarget,
+     }
+   }
+ 
+-  const ScopedLazyBind bindPBO(mContext->gl, LOCAL_GL_PIXEL_UNPACK_BUFFER,
+-                               mContext->mBoundPixelUnpackBuffer);
++  // A decoded image needs its blocks here, not in the card's buffer.
++  UniqueBuffer blocks;
++  if (pboOffset && AsDecodedAstc(mContext->gl, formatEnum)) {
++    const auto& gl = mContext->gl;
++    const ScopedLazyBind bindPBO(gl, LOCAL_GL_PIXEL_UNPACK_BUFFER,
++                                 mContext->mBoundPixelUnpackBuffer);
++    blocks = UniqueBuffer::Take(malloc(std::max(imageSize, 1u)));
++    const void* const mapped =
++        blocks && imageSize
++            ? gl->fMapBufferRange(LOCAL_GL_PIXEL_UNPACK_BUFFER, *pboOffset,
++                                  imageSize, LOCAL_GL_MAP_READ_BIT)
++            : nullptr;
++    if (mapped) {
++      memcpy(blocks.get(), mapped, imageSize);
++      gl->fUnmapBuffer(LOCAL_GL_PIXEL_UNPACK_BUFFER);
++    } else if (imageSize) {
++      mContext->ErrorOutOfMemory("Ran out of memory during upload.");
++      return;
++    }
++  }
++
++  const ScopedLazyBind bindPBO(
++      mContext->gl, LOCAL_GL_PIXEL_UNPACK_BUFFER,
++      blocks ? nullptr : mContext->mBoundPixelUnpackBuffer.get());
+   GLenum error;
+   const void* ptr;
+-  if (pboOffset) {
++  if (blocks) {
++    ptr = blocks.get();
++  } else if (pboOffset) {
+     ptr = reinterpret_cast<const void*>(*pboOffset);
+   } else {
+     ptr = reinterpret_cast<const void*>(src.begin().get());
+diff --git a/dom/canvas/moz.build b/dom/canvas/moz.build
+--- a/dom/canvas/moz.build
++++ b/dom/canvas/moz.build
+@@ -104,6 +104,11 @@ SOURCES += [
+ ]
+ 
+ # WebGL Sources
++# A unit of its own, because its short names would meet others.
++SOURCES += [
++    "AstcDecoder.cpp",
++]
++
+ UNIFIED_SOURCES += [
+     "CacheInvalidator.cpp",
+     "ClientWebGLContext.cpp",

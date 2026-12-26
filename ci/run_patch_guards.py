@@ -53,6 +53,7 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
         "fingerprint-setter-seal",
         "geolocation-permission",
         "identity-names-and-addresses",
+        "identity-astc",
         "identity-pow",
         "ipv4-only-network",
         "locale-explicit-names",
