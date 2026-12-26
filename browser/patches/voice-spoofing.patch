@@ -117,7 +117,7 @@ index e046255..cd61df4 100644
  already_AddRefed<nsSynthVoiceRegistry>
  nsSynthVoiceRegistry::GetInstanceForService() {
    RefPtr<nsSynthVoiceRegistry> registry = GetInstance();
-@@ -302,6 +384,16 @@ nsSynthVoiceRegistry::AddVoice(nsISpeechService* aService,
+@@ -302,6 +384,18 @@ nsSynthVoiceRegistry::AddVoice(nsISpeechService* aService,
      return NS_ERROR_NOT_AVAILABLE;
    }
  
@@ -128,13 +128,15 @@ index e046255..cd61df4 100644
 +  // native voice under a fingerprint claiming macOS or Windows
 +  // (daijro/camoufox#731).
 +  if (MaskConfig::SpoofsVoices()) {
++    // A listed voice that this computer has too speaks through it (SpeakImpl).
++    mHostVoices.InsertOrUpdate(aUri, aService);
 +    return NS_OK;
 +  }
 +
    return AddVoiceImpl(aService, aUri, aName, aLang, aLocalService,
                        aQueuesUtterances);
  }
-@@ -354,6 +446,13 @@ nsSynthVoiceRegistry::RemoveVoice(nsISpeechService* aService,
+@@ -354,6 +448,13 @@ nsSynthVoiceRegistry::RemoveVoice(nsISpeechService* aService,
  
  NS_IMETHODIMP
  nsSynthVoiceRegistry::NotifyVoicesChanged() {
@@ -148,7 +150,7 @@ index e046255..cd61df4 100644
    if (XRE_IsParentProcess()) {
      nsTArray<SpeechSynthesisParent*> ssplist;
      GetAllSpeechSynthActors(ssplist);
-@@ -374,6 +473,16 @@ nsSynthVoiceRegistry::NotifyVoicesChanged() {
+@@ -374,6 +475,16 @@ nsSynthVoiceRegistry::NotifyVoicesChanged() {
  
  NS_IMETHODIMP
  nsSynthVoiceRegistry::NotifyVoicesError(const nsAString& aError) {
@@ -165,7 +167,7 @@ index e046255..cd61df4 100644
    if (XRE_IsParentProcess()) {
      nsTArray<SpeechSynthesisParent*> ssplist;
      GetAllSpeechSynthActors(ssplist);
-@@ -766,6 +875,503 @@ void nsSynthVoiceRegistry::SetIsSpeaking(bool aIsSpeaking) {
+@@ -766,6 +877,503 @@ void nsSynthVoiceRegistry::SetIsSpeaking(bool aIsSpeaking) {
    }
  }
  
@@ -669,16 +671,22 @@ index e046255..cd61df4 100644
  void nsSynthVoiceRegistry::SpeakImpl(VoiceData* aVoice, nsSpeechTask* aTask,
                                       const nsAString& aText,
                                       const float& aVolume, const float& aRate,
-@@ -776,6 +1382,35 @@ void nsSynthVoiceRegistry::SpeakImpl(VoiceData* aVoice, nsSpeechTask* aTask,
+@@ -776,6 +1384,41 @@ void nsSynthVoiceRegistry::SpeakImpl(VoiceData* aVoice, nsSpeechTask* aTask,
         NS_ConvertUTF16toUTF8(aText).get(),
         NS_ConvertUTF16toUTF8(aVoice->mUri).get(), aRate, aPitch));
  
-+  // Only a spoofed voice has no service here (AddSpoofedVoices). It has no
-+  // engine behind it: speak it silently for as long as the text takes at ~150
-+  // words per minute, so start and end arrive when they would from a real
-+  // voice.
++  // Only a spoofed voice has no service here (AddSpoofedVoices). When this
++  // computer has the voice too, that one speaks. Any other has no engine behind
++  // it, and neither has a computer without a sound device: speak it silently for
++  // as long as the text takes at ~150 words per minute, so start and end arrive
++  // when they would from a real voice.
 +  if (!aVoice->mService) {
 +    aTask->Init();
++    nsCOMPtr<nsISpeechService> host = mHostVoices.Get(aVoice->mUri);
++    if (host && NS_SUCCEEDED(host->Speak(aText, aVoice->mUri, aVolume, aRate,
++                                         aPitch, aTask))) {
++      return;
++    }
 +    if (MaskConfig::GetSpoofedOS() == MaskConfig::SpoofedOS::Windows) {
 +      SpeakLikeSapi(aTask, aText, aRate);
 +      return;
@@ -709,7 +717,15 @@ diff --git a/dom/media/webspeech/synth/nsSynthVoiceRegistry.h b/dom/media/webspe
 index 6605d69..061cfe6 100644
 --- a/dom/media/webspeech/synth/nsSynthVoiceRegistry.h
 +++ b/dom/media/webspeech/synth/nsSynthVoiceRegistry.h
-@@ -72,6 +72,8 @@ class nsSynthVoiceRegistry final : public nsISynthVoiceRegistry {
+@@ -6,6 +6,7 @@
+ #define DOM_MEDIA_WEBSPEECH_SYNTH_NSSYNTHVOICEREGISTRY_H_
+ 
+ #include "nsISynthVoiceRegistry.h"
++#include "nsInterfaceHashtable.h"
+ #include "nsRefPtrHashtable.h"
+ #include "nsTArray.h"
+ 
+@@ -72,6 +73,8 @@ class nsSynthVoiceRegistry final : public nsISynthVoiceRegistry {
  
    bool FindVoiceByLang(const nsAString& aLang, VoiceData** aRetval);
  
@@ -718,3 +734,14 @@ index 6605d69..061cfe6 100644
    nsresult AddVoiceImpl(nsISpeechService* aService, const nsAString& aUri,
                          const nsAString& aName, const nsAString& aLang,
                          bool aLocalService, bool aQueuesUtterances);
+@@ -85,6 +88,10 @@ class nsSynthVoiceRegistry final : public nsISynthVoiceRegistry {
+ 
+   nsRefPtrHashtable<nsStringHashKey, VoiceData> mUriVoiceMap;
+ 
++  // The services of this computer's own voices, by voice URI, while the
++  // identity's list replaces them.
++  nsInterfaceHashtable<nsStringHashKey, nsISpeechService> mHostVoices;
++
+   RefPtr<SpeechSynthesisChild> mSpeechSynthChild;
+ 
+   bool mUseGlobalQueue;
