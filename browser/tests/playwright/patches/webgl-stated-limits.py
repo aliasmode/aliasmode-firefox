@@ -8,7 +8,9 @@ the stated GPU's on every host, because the host can stand in for them: a
 driver clamps a viewport, and a renderbuffer takes the nearest count the host
 has. Before, a Windows identity on a Mac or on Linux llvmpipe read MAX_SAMPLES
 4 and the counts [4] or [4, 2] next to a Direct3D renderer, where every card
-lists [8, 4, 2, 1] or more.
+lists [8, 4, 2, 1] or more. A program that uses more than the stated GPU has
+does not link, with the log of ANGLE: before, a Windows identity on Linux linked
+17 textures and 13 uniform blocks next to limits of 16 and 12.
 
 Checks (headless), on launches that state a GeForce GTX 980 on Linux (32
 samples, sizes of 32768), an Apple M1 on macOS (4 samples, sizes of 8192) and a
@@ -16,8 +18,9 @@ GeForce GTX 980 on Windows (8 samples): RGBA8 lists every power of two from MAX_
 down to 2, or to 1 with Direct3D; each count allocates and reads back, on the
 renderbuffer and on its framebuffer, and one above the largest fails; one
 sample draws two shades and more draw edges; MAX_VIEWPORT_DIMS and the vertex
-vectors read as stated, four components to a vector; and storage at a reported
-size succeeds while one above it fails.
+vectors read as stated, four components to a vector; storage at a reported
+size succeeds while one above it fails; and on the Windows launch, whose limits
+every host reaches, a program links and a buffer binds at a limit and not above.
 
     python browser/tests/playwright/patches/webgl-stated-limits.py
 """
@@ -31,6 +34,15 @@ from helpers import launch_kwargs  # noqa: E402
 
 MAX_SAMPLES, MAX_RENDERBUFFER_SIZE, MAX_TEXTURE_SIZE = 0x8D57, 0x84E8, 0x0D33
 MAX_VIEWPORT_DIMS, MAX_VERTEX_UNIFORM_VECTORS, MAX_VERTEX_UNIFORM_COMPONENTS = 0x0D3A, 0x8DFB, 0x8B4A
+MAX_UNIFORM_BUFFER_BINDINGS = 0x8A2F
+# What a program may use with Direct3D 11 (the block size is a Mac's), and the log of ANGLE for one more.
+PROGRAMS = {
+    "MAX_VERTEX_TEXTURE_IMAGE_UNITS": (0x8B4C, 16, "VERTEX shader texture image units count exceeds MAX_VERTEX_TEXTURE_IMAGE_UNITS(16)\n"),
+    "MAX_TEXTURE_IMAGE_UNITS": (0x8872, 16, "FRAGMENT shader texture image units count exceeds MAX_TEXTURE_IMAGE_UNITS(16)\n"),
+    "MAX_VERTEX_UNIFORM_BLOCKS": (0x8A2B, 12, "VERTEX shader uniform block count exceeds GL_MAX_VERTEX_UNIFORM_BUFFERS (12)\n"),
+    "MAX_FRAGMENT_UNIFORM_BLOCKS": (0x8A2D, 12, "FRAGMENT shader uniform block count exceeds GL_MAX_FRAGMENT_UNIFORM_BUFFERS (12)\n"),
+    "MAX_UNIFORM_BLOCK_SIZE": (0x8A30, 16384, "Size of uniform block B in VERTEX shader exceeds GL_MAX_UNIFORM_BLOCK_SIZE (16384)\n"),
+}
 INVALID_VALUE, INVALID_OPERATION = 0x0501, 0x0502
 
 PROBE = """() => {
@@ -80,6 +92,31 @@ PROBE = """() => {
     const limit = gl.getParameter(gl[name]);
     out[name] = { limit, at: allocate(limit), above: allocate(limit + 1) };
   }
+
+  const link = (vertex, fragment) => {
+    const program = gl.createProgram();
+    gl.attachShader(program, make(gl.VERTEX_SHADER, '#version 300 es\\n' + vertex));
+    gl.attachShader(program, make(gl.FRAGMENT_SHADER, '#version 300 es\\nprecision highp float;' + fragment));
+    gl.linkProgram(program);
+    return [gl.getProgramParameter(program, gl.LINK_STATUS), gl.getProgramInfoLog(program)];
+  };
+  const list = (n, text, between) => Array.from({ length: n }, (_, i) => text(i)).join(between);
+  const textures = (n) => [list(n, i => `uniform sampler2D s${i};`, ''), list(n, i => `texture(s${i}, vec2(0.0))`, '+')];
+  const blocks = (n) => [list(n, i => `uniform B${i} { vec4 b${i}; };`, ''), list(n, i => `b${i}`, '+')];
+  const block = (size) => [`uniform B { vec4 b[${Math.ceil(size / 16)}]; };`, 'b[gl_VertexID]'];
+  const inVertex = ([uniforms, sum]) => link(`${uniforms} void main() { gl_Position = ${sum}; }`, 'out vec4 c; void main() { c = vec4(1.0); }');
+  const inFragment = ([uniforms, sum]) => link('void main() { gl_Position = vec4(0.0); }', `${uniforms} out vec4 c; void main() { c = ${sum}; }`);
+  out.programs = {};
+  for (const [name, use] of [
+    ['MAX_VERTEX_TEXTURE_IMAGE_UNITS', n => inVertex(textures(n))], ['MAX_TEXTURE_IMAGE_UNITS', n => inFragment(textures(n))],
+    ['MAX_VERTEX_UNIFORM_BLOCKS', n => inVertex(blocks(n))], ['MAX_FRAGMENT_UNIFORM_BLOCKS', n => inFragment(blocks(n))],
+    ['MAX_UNIFORM_BLOCK_SIZE', n => inVertex(block(n))]]) {
+    const limit = gl.getParameter(gl[name]);
+    out.programs[name] = [limit, use(limit)[0], ...use(limit + 1)];
+  }
+  const bind = (index) => error(() => gl.bindBufferBase(gl.UNIFORM_BUFFER, index, gl.createBuffer()));
+  const bindings = gl.getParameter(gl.MAX_UNIFORM_BUFFER_BINDINGS);
+  out.bindings = [bindings, bind(bindings - 1), bind(bindings)];
   return JSON.stringify(out);
 }"""
 
@@ -95,7 +132,8 @@ def stated(samples, size, viewport, vectors):
 LAUNCHES = (
     ("GeForce GTX 980 (Linux)", "linux", stated(32, 32768, 32768, 4096), 2, False),
     ("Apple M1", "macos", stated(4, 8192, 16384, 1024), 2, True),
-    ("GeForce GTX 980 (Windows)", "windows", stated(8, 16384, 32767, 4095), 1, False),
+    ("GeForce GTX 980 (Windows)", "windows", stated(8, 16384, 32767, 4095) | {MAX_UNIFORM_BUFFER_BINDINGS: 24}
+     | {pname: limit for pname, limit, _ in PROGRAMS.values()}, 1, False),
 )
 ERRORS = {"MAX_SAMPLES": INVALID_OPERATION, "MAX_RENDERBUFFER_SIZE": INVALID_VALUE, "MAX_TEXTURE_SIZE": INVALID_VALUE}
 PNAMES = {"MAX_SAMPLES": MAX_SAMPLES, "MAX_RENDERBUFFER_SIZE": MAX_RENDERBUFFER_SIZE, "MAX_TEXTURE_SIZE": MAX_TEXTURE_SIZE}
@@ -136,6 +174,14 @@ def check(label, limits, smallest, every_host, got):
         errors.append(f"{label} MAX_VIEWPORT_DIMS: {got['viewport']}, stated {limits[MAX_VIEWPORT_DIMS]}")
     if got["vectors"] != [vectors, vectors * 4]:
         errors.append(f"{label} vertex vectors and components: {got['vectors']}, stated {[vectors, vectors * 4]}")
+
+    if MAX_UNIFORM_BUFFER_BINDINGS in limits:
+        for name, (_, limit, log) in PROGRAMS.items():
+            print(f"  {label} {name}: {got['programs'][name]}")
+            if got["programs"][name] != [limit, True, False, log]:
+                errors.append(f"{label} {name}: {got['programs'][name]}, that GPU gives {[limit, True, False, log]}")
+        if got["bindings"] != [24, 0, INVALID_VALUE]:
+            errors.append(f"{label} MAX_UNIFORM_BUFFER_BINDINGS: {got['bindings']}")
     return errors
 
 

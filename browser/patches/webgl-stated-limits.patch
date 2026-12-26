@@ -171,7 +171,7 @@ diff --git a/dom/canvas/WebGL2ContextState.cpp b/dom/canvas/WebGL2ContextState.c
 diff --git a/dom/canvas/WebGLContext.h b/dom/canvas/WebGLContext.h
 --- a/dom/canvas/WebGLContext.h
 +++ b/dom/canvas/WebGLContext.h
-@@ -943,6 +943,12 @@ class WebGLContext : public VRefCounted, public SupportsWeakPtr {
+@@ -943,8 +943,24 @@ class WebGLContext : public VRefCounted, public SupportsWeakPtr {
  
   protected:
    uint32_t mGLMaxRenderbufferSize = 0;
@@ -181,9 +181,21 @@ diff --git a/dom/canvas/WebGLContext.h b/dom/canvas/WebGLContext.h
 +  uint32_t mStatedMaxSamples = 0;
 +  // The count that a renderbuffer of the stated GPU gets for `samples`.
 +  uint32_t StatedSamples(uint32_t samples) const;
++  // What one program may use on the stated GPU (webgl-stated-limits).
++  struct {
++    uint32_t vertexTextures = UINT32_MAX;
++    uint32_t fragmentTextures = UINT32_MAX;
++    uint32_t vertexBlocks = UINT32_MAX;
++    uint32_t fragmentBlocks = UINT32_MAX;
++    uint32_t combinedBlocks = UINT32_MAX;
++    uint32_t blockSize = UINT32_MAX;
++  } mStatedProgramLimits;
  
   public:
++  const auto& StatedProgramLimits() const { return mStatedProgramLimits; }
    const auto& Limits() const { return *mLimits; }
+   auto MaxVertexAttribs() const { return mLimits->maxVertexAttribs; }
+   auto GLMaxTextureUnits() const { return mLimits->maxTexUnits; }
 diff --git a/dom/canvas/WebGLContextValidate.cpp b/dom/canvas/WebGLContextValidate.cpp
 --- a/dom/canvas/WebGLContextValidate.cpp
 +++ b/dom/canvas/WebGLContextValidate.cpp
@@ -195,7 +207,7 @@ diff --git a/dom/canvas/WebGLContextValidate.cpp b/dom/canvas/WebGLContextValida
  #include "WebGLBuffer.h"
  #include "WebGLContext.h"
  #include "WebGLFormats.h"
-@@ -474,6 +475,60 @@ bool WebGLContext::InitAndValidateGL(FailureReason* const out_failReason) {
+@@ -474,6 +475,71 @@ bool WebGLContext::InitAndValidateGL(FailureReason* const out_failReason) {
      }
    }
  
@@ -235,6 +247,10 @@ diff --git a/dom/canvas/WebGLContextValidate.cpp b/dom/canvas/WebGLContextValida
 +             &mGLMaxFragmentTextureImageUnits);
 +    restrict(LOCAL_GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS,
 +             &mGLMaxVertexTextureImageUnits);
++    restrict(LOCAL_GL_MAX_TEXTURE_IMAGE_UNITS,
++             &mStatedProgramLimits.fragmentTextures);
++    restrict(LOCAL_GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS,
++             &mStatedProgramLimits.vertexTextures);
 +    restrict(LOCAL_GL_MAX_VERTEX_UNIFORM_VECTORS, &mGLMaxVertexUniformVectors);
 +    restrict(LOCAL_GL_MAX_FRAGMENT_UNIFORM_VECTORS,
 +             &mGLMaxFragmentUniformVectors);
@@ -244,6 +260,13 @@ diff --git a/dom/canvas/WebGLContextValidate.cpp b/dom/canvas/WebGLContextValida
 +      restrict(LOCAL_GL_MAX_3D_TEXTURE_SIZE, &limits.maxTex3dSize);
 +      restrict(LOCAL_GL_MAX_ARRAY_TEXTURE_LAYERS, &limits.maxTexArrayLayers);
 +      restrict(LOCAL_GL_MAX_DRAW_BUFFERS, &limits.maxColorDrawBuffers);
++      restrict(LOCAL_GL_MAX_UNIFORM_BUFFER_BINDINGS,
++               &limits.maxUniformBufferBindings);
++      auto& program = mStatedProgramLimits;
++      restrict(LOCAL_GL_MAX_VERTEX_UNIFORM_BLOCKS, &program.vertexBlocks);
++      restrict(LOCAL_GL_MAX_FRAGMENT_UNIFORM_BLOCKS, &program.fragmentBlocks);
++      restrict(LOCAL_GL_MAX_COMBINED_UNIFORM_BLOCKS, &program.combinedBlocks);
++      restrict(LOCAL_GL_MAX_UNIFORM_BLOCK_SIZE, &program.blockSize);
 +      const auto samples = stated(LOCAL_GL_MAX_SAMPLES);
 +      if (samples > 0 &&
 +          (MaskConfig::ClaimedOS() != MaskConfig::SpoofedOS::None ||
@@ -375,3 +398,89 @@ diff --git a/gfx/gl/moz.build b/gfx/gl/moz.build
  SOURCE_HEADERS += [
      "GLDebugUtils.h",
  ]
+diff --git a/dom/canvas/WebGLProgram.cpp b/dom/canvas/WebGLProgram.cpp
+--- a/dom/canvas/WebGLProgram.cpp
++++ b/dom/canvas/WebGLProgram.cpp
+@@ -1059,11 +1059,82 @@ uint8_t ElemTypeComponents(const GLenum elemType) {
+   }
+ }
+ 
++// The texture units that a shader takes, as ANGLE counts them.
++static uint32_t TextureUnits(const std::vector<sh::ShaderVariable>& vars) {
++  uint32_t units = 0;
++  for (const auto& var : vars) {
++    if (!var.active) continue;
++    units += var.getArraySizeProduct() *
++             (var.isStruct() ? TextureUnits(var.fields)
++                             : uint32_t(SamplerBaseType(var.type).isSome()));
++  }
++  return units;
++}
++
++// The driver counts against this computer's limits, which can be above those
++// of the stated GPU (webgl-stated-limits). The texts are those of ANGLE, on
++// which Firefox draws on Windows and macOS.
++static std::string AboveStatedLimits(const WebGLContext& webgl,
++                                     const WebGLShader& vert,
++                                     const WebGLShader& frag,
++                                     const webgl::LinkActiveInfo& active) {
++  const auto& stated = webgl.StatedProgramLimits();
++  if (TextureUnits(vert.CompileResults()->mUniforms) > stated.vertexTextures) {
++    return fmt::format(
++        "VERTEX shader texture image units count exceeds "
++        "MAX_VERTEX_TEXTURE_IMAGE_UNITS({})\n",
++        stated.vertexTextures);
++  }
++  if (TextureUnits(frag.CompileResults()->mUniforms) >
++      stated.fragmentTextures) {
++    return fmt::format(
++        "FRAGMENT shader texture image units count exceeds "
++        "MAX_TEXTURE_IMAGE_UNITS({})\n",
++        stated.fragmentTextures);
++  }
++  uint32_t combined = 0;
++  for (const bool inVertex : {true, false}) {
++    const char* const stage = inVertex ? "VERTEX" : "FRAGMENT";
++    const auto limit = inVertex ? stated.vertexBlocks : stated.fragmentBlocks;
++    uint32_t blocks = 0;
++    for (const auto& block : active.activeUniformBlocks) {
++      if (!(inVertex ? block.referencedByVertexShader
++                     : block.referencedByFragmentShader)) {
++        continue;
++      }
++      if (++blocks > limit) {
++        return fmt::format(
++            "{0} shader uniform block count exceeds "
++            "GL_MAX_{0}_UNIFORM_BUFFERS ({1})\n",
++            stage, limit);
++      }
++      if (block.dataSize > stated.blockSize) {
++        return fmt::format(
++            "Size of uniform block {} in {} shader exceeds "
++            "GL_MAX_UNIFORM_BLOCK_SIZE ({})\n",
++            block.name, stage, stated.blockSize);
++      }
++    }
++    combined += blocks;
++  }
++  if (combined > stated.combinedBlocks) {
++    return fmt::format(
++        "The sum of the number of active uniform blocks exceeds "
++        "MAX_COMBINED_UNIFORM_BLOCKS ({}).\n",
++        stated.combinedBlocks);
++  }
++  return {};
++}
++
+ bool WebGLProgram::ValidateAfterTentativeLink(
+     std::string* const out_linkLog) const {
+   const auto& linkInfo = mMostRecentLinkInfo;
+   const auto& gl = mContext->gl;
+ 
++  *out_linkLog =
++      AboveStatedLimits(*mContext, *mVertShader, *mFragShader, linkInfo->active);
++  if (!out_linkLog->empty()) return false;
++
+   // Check for overlapping attrib locations.
+   {
+     std::unordered_map<uint32_t, const std::string&> nameByLoc;
