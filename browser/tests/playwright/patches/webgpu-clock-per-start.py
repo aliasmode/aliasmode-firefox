@@ -46,11 +46,12 @@ READ = """async () => {
         }
         encoder.resolveQuerySet(querySet, 0, count, results, offset);
         encoder.copyBufferToBuffer(results, offset, read, 0, size);
+        const before = performance.timeOrigin + performance.now();
         device.queue.submit([encoder.finish()]);
         await read.mapAsync(GPUMapMode.READ);
         const at = performance.timeOrigin + performance.now();
         const values = Array.from(new BigUint64Array(read.getMappedRange()), (value) => Number(value) / 1e6);
-        return {at, first: values[0], last: values[count - 3], unwritten: values.slice(-2),
+        return {before, at, first: values[0], last: values[count - 3], unwritten: values.slice(-2),
                 ordered: values.slice(0, -2).every((value, i, all) => !i || value >= all[i - 1])};
     };
     await stamps();
@@ -110,10 +111,12 @@ def main() -> int:
             continue
         one, two = run["one"], run["two"]
         starts[name] = one["at"] - one["last"]
-        passed, counted = two["at"] - one["at"], two["last"] - one["last"]
-        print(f"  {name}: counts from {starts[name]:.0f}, {counted:.1f} ms in {passed:.1f} ms")
-        if abs(passed - counted) > 60:
-            failures.append(f"{name}: the clock counted {counted:.1f} ms in {passed:.1f} ms")
+        # Each stamp lies between the page's times before and after its call, however busy the computer is.
+        counted, least, most = two["last"] - one["last"], two["before"] - one["at"], two["at"] - one["before"]
+        between = f"{counted:.1f} ms in {least:.1f} to {most:.1f} ms"
+        print(f"  {name}: counts from {starts[name]:.0f}, {between}")
+        if not least - 5 <= counted <= most + 5:
+            failures.append(f"{name}: the clock counted {between}")
         for stamps in (one, two):
             if not stamps["ordered"] or stamps["last"] - stamps["first"] > 5000:
                 failures.append(f"{name}: stamps of one call are out of order or far apart: {stamps}")
