@@ -626,3 +626,75 @@ index ab57be9ba9..2e64ce85f6 100644
  dictionary WindowPostMessageOptions : StructuredSerializeOptions {
    USVString targetOrigin = "/";
  };
+diff --git a/dom/canvas/WebGLContextGL.cpp b/dom/canvas/WebGLContextGL.cpp
+--- a/dom/canvas/WebGLContextGL.cpp
++++ b/dom/canvas/WebGLContextGL.cpp
+@@ -125,8 +125,9 @@ void WebGLContext::BlendEquationSeparate(Maybe<GLuint> i, GLenum modeRGB,
+   }
+ 
+   if (i) {
+-    MOZ_RELEASE_ASSERT(
+-        IsExtensionEnabled(WebGLExtensionID::OES_draw_buffers_indexed));
++    // AliasMode: an identity can list an extension that this card lacks
++    // (ClientWebGLContext::IsSupported). Its functions then do nothing.
++    if (!IsExtensionEnabled(WebGLExtensionID::OES_draw_buffers_indexed)) return;
+     const auto limit = MaxValidDrawBuffers();
+     if (*i >= limit) {
+       ErrorInvalidValue("`index` (%u) must be < %s (%u)", *i,
+@@ -206,8 +207,8 @@ void WebGLContext::BlendFuncSeparate(Maybe<GLuint> i, GLenum srcRGB,
+     return;
+ 
+   if (i) {
+-    MOZ_RELEASE_ASSERT(
+-        IsExtensionEnabled(WebGLExtensionID::OES_draw_buffers_indexed));
++    // AliasMode: as in BlendEquationSeparate.
++    if (!IsExtensionEnabled(WebGLExtensionID::OES_draw_buffers_indexed)) return;
+     const auto limit = MaxValidDrawBuffers();
+     if (*i >= limit) {
+       ErrorInvalidValue("`index` (%u) must be < %s (%u)", *i,
+@@ -1614,8 +1615,8 @@ void WebGLContext::PolygonOffsetClampEXT(const GLfloat factor,
+                                          const GLfloat clamp) {
+   const FuncScope funcScope(*this, "polygonOffsetClampEXT");
+   if (IsContextLost()) return;
+-  MOZ_RELEASE_ASSERT(
+-      IsExtensionEnabled(WebGLExtensionID::EXT_polygon_offset_clamp));
++  // AliasMode: as in BlendEquationSeparate.
++  if (!IsExtensionEnabled(WebGLExtensionID::EXT_polygon_offset_clamp)) return;
+ 
+   gl->fPolygonOffsetClamp(factor, units, clamp);
+ }
+@@ -1623,8 +1624,8 @@ void WebGLContext::PolygonOffsetClampEXT(const GLfloat factor,
+ void WebGLContext::ProvokingVertex(const webgl::ProvokingVertex mode) const {
+   const FuncScope funcScope(*this, "provokingVertex");
+   if (IsContextLost()) return;
+-  MOZ_RELEASE_ASSERT(
+-      IsExtensionEnabled(WebGLExtensionID::WEBGL_provoking_vertex));
++  // AliasMode: as in BlendEquationSeparate.
++  if (!IsExtensionEnabled(WebGLExtensionID::WEBGL_provoking_vertex)) return;
+ 
+   gl->fProvokingVertex(UnderlyingValue(mode));
+ }
+@@ -1639,7 +1640,8 @@ void WebGLContext::SampleCoverage(GLclampf value, WebGLboolean invert) {
+ void WebGLContext::ClipControlEXT(const GLenum origin, const GLenum depth) {
+   const FuncScope funcScope(*this, "clipControlEXT");
+   if (IsContextLost()) return;
+-  MOZ_RELEASE_ASSERT(IsExtensionEnabled(WebGLExtensionID::EXT_clip_control));
++  // AliasMode: as in BlendEquationSeparate.
++  if (!IsExtensionEnabled(WebGLExtensionID::EXT_clip_control)) return;
+ 
+   if (origin != LOCAL_GL_LOWER_LEFT && origin != LOCAL_GL_UPPER_LEFT) {
+     ErrorInvalidEnumArg("origin", origin);
+diff --git a/dom/canvas/WebGLContextFramebufferOperations.cpp b/dom/canvas/WebGLContextFramebufferOperations.cpp
+--- a/dom/canvas/WebGLContextFramebufferOperations.cpp
++++ b/dom/canvas/WebGLContextFramebufferOperations.cpp
+@@ -126,8 +126,8 @@ void WebGLContext::ColorMask(const Maybe<GLuint> i, const uint8_t mask) {
+   if (IsContextLost()) return;
+ 
+   if (i) {
+-    MOZ_RELEASE_ASSERT(
+-        IsExtensionEnabled(WebGLExtensionID::OES_draw_buffers_indexed));
++    // AliasMode: as in BlendEquationSeparate.
++    if (!IsExtensionEnabled(WebGLExtensionID::OES_draw_buffers_indexed)) return;
+     const auto limit = MaxValidDrawBuffers();
+     if (*i >= limit) {
+       ErrorInvalidValue("`index` (%u) must be < %s (%u)", *i,
