@@ -81,7 +81,7 @@ diff --git a/dom/canvas/WebGLTextureUpload.cpp b/dom/canvas/WebGLTextureUpload.c
  #include "CanvasUtils.h"
  #include "ClientWebGLContext.h"
  #include "GLBlitHelper.h"
-@@ -590,10 +591,72 @@ class UploadInitMemTracker {
+@@ -590,10 +591,74 @@ class UploadInitMemTracker {
  //////////////////////////////////////////////////////////////////////////////////////////
  // Actual calls
  
@@ -130,7 +130,9 @@ diff --git a/dom/canvas/WebGLTextureUpload.cpp b/dom/canvas/WebGLTextureUpload.c
 +                      ((height + astc.blockHeight - 1) / astc.blockHeight);
 +  const auto pixels = CheckedInt<size_t>(width) * height * 4;
 +  const auto total = pixels * depth;
-+  if (!total.isValid()) return {};
++  // One full 2D image. The page's data are up to 36 times smaller.
++  constexpr size_t kMaxTotal = size_t(1) << 30;
++  if (!total.isValid() || total.value() > kMaxTotal) return {};
 +  auto ret = UniqueBuffer::Take(malloc(std::max<size_t>(total.value(), 1)));
 +  if (!ret) return {};
 +  for (const auto z : IntegerRange(size_t(depth))) {
@@ -154,7 +156,7 @@ diff --git a/dom/canvas/WebGLTextureUpload.cpp b/dom/canvas/WebGLTextureUpload.c
    gl::GLContext::LocalErrorScope errorScope(*gl);
  
    switch (target.get()) {
-@@ -679,6 +742,13 @@ static inline GLenum DoCompressedTexImage(gl::GLContext* gl,
+@@ -679,6 +744,13 @@ static inline GLenum DoCompressedTexImage(gl::GLContext* gl,
                                            GLenum internalFormat, GLsizei width,
                                            GLsizei height, GLsizei depth,
                                            GLsizei dataSize, const void* data) {
@@ -168,7 +170,7 @@ diff --git a/dom/canvas/WebGLTextureUpload.cpp b/dom/canvas/WebGLTextureUpload.c
    const GLint border = 0;
  
    gl::GLContext::LocalErrorScope errorScope(*gl);
-@@ -700,6 +770,13 @@ GLenum DoCompressedTexSubImage(gl::GLContext* gl, TexImageTarget target,
+@@ -700,6 +772,13 @@ GLenum DoCompressedTexSubImage(gl::GLContext* gl, TexImageTarget target,
                                 GLint zOffset, GLsizei width, GLsizei height,
                                 GLsizei depth, GLenum sizedUnpackFormat,
                                 GLsizei dataSize, const void* data) {
@@ -182,7 +184,7 @@ diff --git a/dom/canvas/WebGLTextureUpload.cpp b/dom/canvas/WebGLTextureUpload.c
    gl::GLContext::LocalErrorScope errorScope(*gl);
  
    if (IsTarget3D(target)) {
-@@ -756,9 +833,7 @@ static bool ValidateCompressedTexImageRestrictions(
+@@ -756,9 +835,7 @@ static bool ValidateCompressedTexImageRestrictions(
  
    switch (format->compression->family) {
      case webgl::CompressionFamily::ASTC:
@@ -193,7 +195,7 @@ diff --git a/dom/canvas/WebGLTextureUpload.cpp b/dom/canvas/WebGLTextureUpload.c
          webgl->ErrorInvalidOperation("TEXTURE_3D requires ASTC's hdr profile.");
          return false;
        }
-@@ -1325,11 +1400,35 @@ void WebGLTexture::CompressedTexImage(bool sub, GLenum imageTarget,
+@@ -1325,11 +1402,35 @@ void WebGLTexture::CompressedTexImage(bool sub, GLenum imageTarget,
      }
    }
  
