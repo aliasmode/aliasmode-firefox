@@ -14,6 +14,8 @@ RFC 1929 credentials and a launch-level SOCKS5 proxy:
       address, the same in the candidate, the SDP and getStats(), and gathering
       ends long before it does for a server that never answers;
     * a special-use STUN name gives none;
+    * behind an exit with an IPv6 address a STUN server given by name gives one
+      srflx with that address, as on a computer with an IPv6 line;
     * so it is on a top-level blob: page the proxied page opened with noopener,
       which no document loaded over HTTP leads back to, and on about:blank and
       data: pages, whose documents loaded nothing through the proxy;
@@ -35,9 +37,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from helpers import own_address, resolve_binary  # noqa: E402
 
-SPOOFED_IP = "203.0.113.9"
+SPOOFED_IP, SPOOFED_IP6 = "203.0.113.9", "2001:db8:5::7"
 STUN_ADDR = ("9.9.9.9", 3478)
-STUN_NAME = "stun.relay.test"
+STUN_NAME, INTERNET_NAME = "stun.relay.test", "stun.services.mozilla.com"  # asked by nobody
 PAGE = b"<!doctype html><title>proxied</title><body>"
 TURN_TCP = f"turn:{STUN_ADDR[0]}:{STUN_ADDR[1]}?transport=tcp"
 CREDENTIALS = ("guard-user", "guard-password")
@@ -239,6 +241,11 @@ async def main() -> int:
         await page.goto("http://parity.test/")
         seen["launch proxy, a loaded page"] = await page.evaluate(GATHER, stun_url)
 
+    async with AsyncCamoufox(config={"webrtc:ipv6": SPOOFED_IP6}, **launch) as browser:
+        ipv6_exit = "HTTP proxy, an exit with an IPv6 address"
+        seen[ipv6_exit] = await (await page_behind(browser, http_url)).evaluate(
+            GATHER, f"stun:{INTERNET_NAME}:{STUN_ADDR[1]}")
+
     # No webrtc:ipv4 here, which would hide the address behind its own replacement.
     machine = own_address()
     capture_prefs = {"media.navigator.streams.fake": True, "media.navigator.permission.disabled": True,
@@ -256,9 +263,10 @@ async def main() -> int:
 
     checks = [("the blob: page is one", blob_url.startswith("blob:"), blob_url)]
     for label, gather in seen.items():
+        address = SPOOFED_IP6 if label == ipv6_exit else SPOOFED_IP
         checks += [
             (f"{label}: the one srflx carries the identity's address, in the SDP and getStats() too",
-             len(gather["srflx"]) == 1 and gather["srflx"][0].startswith(f"{SPOOFED_IP}:")
+             len(gather["srflx"]) == 1 and gather["srflx"][0].startswith(f"{address}:")
              and gather["sdp"] == gather["srflx"] and gather["stats"] == gather["srflx"],
              f"{gather['srflx']} sdp {gather['sdp']} stats {gather['stats']}"),
             (f"{label}: gathering ends well before an unanswered STUN server's",
