@@ -1629,6 +1629,12 @@ def launch_options(
         # Windows 11), 17 px: only Windows' build reads a system metric.
         overlay = firefox_user_prefs.get('ui.useOverlayScrollbars')
         firefox_user_prefs.setdefault('widget.non-native-theme.scrollbar.style', 5 if overlay else 4)
+    elif target_os != _host_os_key():
+        # Math.pow is the C library's on every system: 1 computes it as glibc
+        # does, 2 as macOS does on an Apple chip (zzz-identity-pow.patch).
+        firefox_user_prefs.setdefault(
+            'javascript.options.pow_library', 1 if target_os == 'lin' else 2
+        )
 
     # Per-character font fallback, LINUX ONLY. Gecko's GlobalFontFallback walks
     # the shared font list for a family whose charmap covers the character; in a

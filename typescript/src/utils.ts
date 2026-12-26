@@ -2039,6 +2039,14 @@ export async function launchOptions({
 			"widget.non-native-theme.scrollbar.style",
 			overlay ? 5 : 4,
 		);
+	} else if (targetOs !== utilsDeps.hostOsKey()) {
+		// Math.pow is the C library's on every system: 1 computes it as glibc
+		// does, 2 as macOS does on an Apple chip (zzz-identity-pow.patch).
+		setInto(
+			firefox_user_prefs,
+			"javascript.options.pow_library",
+			targetOs === "lin" ? 1 : 2,
+		);
 	}
 
 	// Per-character font fallback, LINUX ONLY: with async fallback on, the

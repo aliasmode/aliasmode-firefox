@@ -1,0 +1,73 @@
+AliasMode: Math.pow has the last bit of the claimed macOS or Linux.
+
+Math.pow is the C library's, and every system's rounds about one result in a
+thousand another way. windows-crt-math.patch gives an identity of Windows its
+own; javascript.options.pow_library now does so for macOS and Linux
+(js/src/builtin/IdentityPow.h), on Windows too.
+Builds on windows-crt-math.patch.
+
+diff --git a/js/src/builtin/Math.cpp b/js/src/builtin/Math.cpp
+--- a/js/src/builtin/Math.cpp
++++ b/js/src/builtin/Math.cpp
+@@ -24,6 +24,7 @@
+ #  include <android/api-level.h>
+ #endif
+ 
++#include "builtin/IdentityPow.h"
+ #include "builtin/UcrtMath.h"
+ #include "jit/InlinableNatives.h"
+ #include "jit/JitOptions.h"
+@@ -98,6 +99,14 @@ static MOZ_ALWAYS_INLINE double pow_libm_or_fdlibm(double x, double y) {
+   if (UseUcrtMath()) {
+     return ucrt_pow(x, y);
+   }
++#endif
++#ifdef JS_IDENTITY_POW
++  switch (JS::Prefs::pow_library()) {
++    case 1:
++      return GlibcPow(x, y);
++    case 2:
++      return ApplePow(x, y);
++  }
+ #endif
+   // Every other platform's libm pow already produces the consensus value
+   // for the inputs the math fingerprint samples, so we keep the faster
+diff --git a/js/src/builtin/moz.build b/js/src/builtin/moz.build
+--- a/js/src/builtin/moz.build
++++ b/js/src/builtin/moz.build
+@@ -63,6 +63,17 @@ if CONFIG["OS_ARCH"] != "WINNT" and CONFIG["HAVE_64BIT_BUILD"]:
+     SOURCES["UcrtMathPow.c"].flags += ["-ffp-contract=off"]
+     SOURCES["UcrtMathTrig.c"].flags += ["-ffp-contract=off"]
+ 
++# Math.pow of glibc and of macOS for builds that present as Linux or macOS
++# elsewhere (IdentityPow.h). No FP contraction, as above; the pragma in the file
++# says it to clang-cl.
++if CONFIG["HAVE_64BIT_BUILD"]:
++    DEFINES["JS_IDENTITY_POW"] = True
++    SOURCES += [
++        "IdentityPow.cpp",
++    ]
++    if CONFIG["CC_TYPE"] != "clang-cl":
++        SOURCES["IdentityPow.cpp"].flags += ["-ffp-contract=off"]
++
+ selfhosted_inputs = [
+     "../../public/friend/ErrorNumbers.msg",
+     # ProfilingCategoryList.h is being indirectly included, and it must be passed
+diff --git a/modules/libpref/init/StaticPrefList.yaml b/modules/libpref/init/StaticPrefList.yaml
+--- a/modules/libpref/init/StaticPrefList.yaml
++++ b/modules/libpref/init/StaticPrefList.yaml
+@@ -10764,6 +10764,14 @@
+   mirror: always
+   set_spidermonkey_pref: always
+ 
++# Whose C library Math.pow computes as, to the last bit: 0 this system's, 1 glibc's,
++# 2 the one of macOS on an Apple chip. No effect on 32-bit builds.
++- name: javascript.options.pow_library
++  type: uint32_t
++  value: 0
++  mirror: always
++  set_spidermonkey_pref: always
++
+ # Attempt to dispatch multiple microtasks without doing a full
+ # setup and teardown between each task.
+ - name: javascript.options.batch_microtask_execution

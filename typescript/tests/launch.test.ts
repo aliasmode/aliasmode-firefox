@@ -527,7 +527,11 @@ describe("test_launch_environment: prefs", () => {
 	// test_windows_identity.py
 	describe("a Windows identity on another host behaves as Windows", () => {
 		const STYLE = "widget.non-native-theme.scrollbar.style";
-		const onHost = async (host: "lin" | "win", u: string, extra = {}) => {
+		const onHost = async (
+			host: "lin" | "win" | "mac",
+			u: string,
+			extra = {},
+		) => {
 			deps.hostOsKey = () => host;
 			let config: Record<string, any> = {};
 			deps.getEnvVars = ((c: Record<string, any>) => {
@@ -583,6 +587,20 @@ describe("test_launch_environment: prefs", () => {
 				expect("input:windowsKeyboard" in config).toBe(false);
 				expect("middlemouse.paste" in prefs).toBe(false);
 				expect(STYLE in prefs).toBe(false);
+			}
+		});
+		it("computes Math.pow as the identity's own system", async () => {
+			for (const [host, u, library] of [
+				["lin", MAC_UA, 2],
+				["win", MAC_UA, 2],
+				["win", LINUX_UA, 1],
+				["mac", LINUX_UA, 1],
+				["lin", LINUX_UA, undefined],
+				["mac", MAC_UA, undefined],
+				["lin", WIN_UA, undefined],
+			] as const) {
+				const { prefs } = await onHost(host, u);
+				expect(prefs["javascript.options.pow_library"]).toBe(library);
 			}
 		});
 		it("caller values win", async () => {

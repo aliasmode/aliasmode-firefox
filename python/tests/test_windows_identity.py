@@ -7,7 +7,8 @@ windows-keyboard guard), the scrollbar width, and four behaviour prefs
 fullscreen transition, the spot checks below). The other behaviour prefs are
 Firefox 158's Windows defaults, read from all.js, firefox.js and
 StaticPrefList.yaml, not measured. On a Windows host the build already behaves
-that way, and a macOS or Linux identity is left as it is.
+that way, and a macOS or Linux identity on another system gets only that
+system's Math.pow.
 """
 
 import pytest
@@ -47,9 +48,19 @@ def test_windows_identity_gets_windows_crt_math(launch):
 
 
 @pytest.mark.parametrize("ua", [MAC_UA, LIN_UA])
-def test_other_identities_keep_host_math(launch, ua):
+def test_other_identities_do_not_get_windows_math(launch, ua):
     _, prefs = launch(ua)
     assert "javascript.options.use_ucrt_math" not in prefs
+
+
+@pytest.mark.parametrize("host, ua, library", [
+    ("lin", MAC_UA, 2), ("win", MAC_UA, 2), ("win", LIN_UA, 1), ("mac", LIN_UA, 1),
+    ("lin", LIN_UA, None), ("mac", MAC_UA, None), ("lin", WIN_UA, None), ("win", WIN_UA, None),
+])
+def test_an_identity_on_another_system_gets_its_own_pow(launch, monkeypatch, host, ua, library):
+    monkeypatch.setattr(utils, "_host_os_key", lambda: host)
+    _, prefs = launch(ua)
+    assert prefs.get("javascript.options.pow_library") == library
 
 
 def test_windows_identity_on_windows_host_is_left_alone(launch, monkeypatch):
