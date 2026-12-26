@@ -5,7 +5,7 @@ Needs MaskConfig::NextEphemeralPort (additions/camoucfg/MaskConfig.hpp).
 diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp
 --- a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp
 +++ b/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp
-@@ -3695,12 +3695,12 @@ nsresult PeerConnectionImpl::SanitizeSDPForIPLeak(std::string& sdp) {
+@@ -3756,12 +3756,12 @@ nsresult PeerConnectionImpl::SanitizeSDPForIPLeak(std::string& sdp) {
  // ephemeral range of the OS the context presents; Linux's when no platform is
  // configured.
  static uint16_t RandomEphemeralPort(uint32_t aUserContextId) {
