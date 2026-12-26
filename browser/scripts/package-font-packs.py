@@ -20,9 +20,9 @@ for every processor). Most files of the r4 set are those of Windows Server 2022
 (another Segoe UI Emoji, Candara, Consolas), and it has no Cascadia Code,
 Cascadia Mono, Sans Serif Collection or SimSun-ExtG, which Windows 11 24H2 has.
 
-Windows and Linux, revision 3: Firefox's own emoji font. Firefox has it in its
-package on those systems and not on macOS, where a page of a Windows or Linux
-identity missed the family "Twemoji Mozilla".
+Windows, revision 3: Firefox's own emoji font, which the Linux set has already.
+Firefox has it in its package on those systems and not on macOS, where a page of a
+Windows identity missed the family "Twemoji Mozilla".
 
 macOS, revision 3: every font file a macOS 15 installs (--macos,
 /System/Library/Fonts of a macos-15-intel runner), without two large ones: Apple
@@ -78,7 +78,7 @@ from package import ascii_file_names
 
 # aliasmode-runtime-152.0.4-beta.30-r4: the last tree that kept the fonts in git.
 SOURCE_REF = 'ab1519b7caef2c32c83c59f5028745ae71bb9478'
-PACK_REVISIONS = {'windows': '3', 'macos': '3', 'linux': '3'}
+PACK_REVISIONS = {'windows': '3', 'macos': '3', 'linux': '2'}
 MACOS_TABLES = [os.path.join(os.path.dirname(os.path.abspath(__file__)), name) for name in ('mac-fonts.tsv', 'mac-names.tsv')]
 TWEMOJI = ('https://raw.githubusercontent.com/mozilla-firefox/firefox/FIREFOX_159_0_RELEASE/browser/fonts/TwemojiMozilla.ttf',
            '6d90152ee0d29e82fe2a87793af5aa4b7ad13e6538360889e141e81ed299ee8e')
@@ -288,6 +288,9 @@ def with_twemoji(files):
 
 
 def write_pack(path, files):
+    # The app counts the files after it unpacked them: one name twice makes the pack useless.
+    if len(dict(files)) != len(files):
+        raise SystemExit(f'{path}: two files have the same name')
     with zipfile.ZipFile(path, 'w') as pack:
         for name, data in files:
             info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
@@ -323,7 +326,7 @@ def main():
                 'macosSource': args.macos_source, 'windowsSource': args.windows_source, 'packs': {}}
     for os_name, revision in PACK_REVISIONS.items():
         files = (macos_files(args.ref, args.macos) if os_name == 'macos'
-                 else with_twemoji(windows_files(args.windows) if os_name == 'windows' else font_files(args.ref, os_name)))
+                 else with_twemoji(windows_files(args.windows)) if os_name == 'windows' else font_files(args.ref, os_name))
         name = f'aliasmode-fonts-{os_name}-{revision}.zip'
         path = os.path.join(args.out, name)
         write_pack(path, files)

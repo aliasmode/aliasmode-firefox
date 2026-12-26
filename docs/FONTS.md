@@ -26,7 +26,7 @@ the files of that OS, Linux from the set of the 152.0.4-beta.30 r4 packages, the
 fonts the app's font lists were made for.
 
 A pack must draw every family the app reports for its OS (invariant 1 below).
-Revision 3 changed all three packs:
+Revision 3 changed the Windows and the macOS pack; the Linux pack stays at 2:
 
 - The macOS pack holds every font file of a current macOS 15, copied by the build
   workflow's `macos-fonts` job on a `macos-15-intel` runner; the manifest
@@ -58,9 +58,9 @@ Revision 3 changed all three packs:
   Cascadia Code, Sans Serif Collection and SimSun-ExtG were missing. Locally:
   `make font-packs windows_fonts=<folder> windows_fonts_source=<Windows version>`
   beside the macOS arguments.
-- The Windows and Linux packs hold Firefox's `TwemojiMozilla.ttf`. Firefox does
-  not ship it on macOS, so a page of a Windows or Linux identity on a Mac missed
-  that family.
+- The Windows pack holds Firefox's `TwemojiMozilla.ttf`, which the Linux set had
+  already. Firefox does not ship it on macOS, so a page of a Windows identity on a
+  Mac missed that family.
 
 An identity of another OS also gets that OS's names for fonts, numbers of a font
 and fallback order from the engine (`zzz-identity-*.patch`), so the pack is read
