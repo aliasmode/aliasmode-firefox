@@ -1,0 +1,223 @@
+AliasMode: WebGPU does not tell a page when the computer was started.
+
+The clock of a graphics card counts from the start of the computer, and any page
+can read it with `timestamp-query`, without a permission. The time of day minus
+that clock is one moment, to the millisecond, for all profiles on the computer
+until it is started again. In each start of the browser with a profile the clock
+counts as if the computer had run for another time, from 3 minutes to 3 days.
+Stock already runs a small shader over the results to turn the steps of a clock
+into nanoseconds; it adds the difference, in whole steps, so nothing else about
+the results changes. A card whose steps are nanoseconds runs it for this only.
+
+diff --git a/dom/webgpu/ipc/WebGPUParent.cpp b/dom/webgpu/ipc/WebGPUParent.cpp
+--- a/dom/webgpu/ipc/WebGPUParent.cpp
++++ b/dom/webgpu/ipc/WebGPUParent.cpp
+@@ -457,6 +457,9 @@ WebGPUParent::WebGPUParent(const dom::ContentParentId& aContentId)
+   const auto amounts = gfx::profile_raster::VertexPlacement();
+   ffi::wgpu_server_set_vertex_placement(float(amounts[0]), float(amounts[1]),
+                                         float(amounts[2]), float(amounts[3]));
++  // AliasMode: the clock of the GPU does not tell when the computer was started.
++  const auto& age = gfx::profile_raster::ComputerAge();
++  ffi::wgpu_server_set_computer_age(age[0], age[1]);
+ 
+   mTimer.Start(base::TimeDelta::FromMilliseconds(POLL_TIME_MS), this,
+                &WebGPUParent::MaintainDevices);
+diff --git a/gfx/2d/ProfileRaster.cpp b/gfx/2d/ProfileRaster.cpp
+--- a/gfx/2d/ProfileRaster.cpp
++++ b/gfx/2d/ProfileRaster.cpp
+@@ -9,6 +9,8 @@
+ #include <utility>
+ 
+ #include "MaskConfig.hpp"
++#include "base/time.h"
++#include "mozilla/RandomNum.h"
+ 
+ namespace mozilla::gfx::profile_raster {
+ 
+@@ -126,4 +128,22 @@ Array<double, 4> VertexPlacement() {
+   return amounts;
+ }
+ 
++const Array<int64_t, 2>& ComputerAge() {
++  static const Array<int64_t, 2> age = [] {
++    Array<int64_t, 2> ages{};
++    if (!MaskConfig::GetJson().empty()) {
++      constexpr uint64_t minute = 60'000'000'000;
++      ages[0] = int64_t(3 * minute + RandomUint64OrDie() % (4317 * minute));
++#ifdef XP_WIN
++      // TimeTicks begin again every 49 days there.
++      ages[1] = ages[0] - int64_t(GetTickCount64()) * 1'000'000;
++#else
++      ages[1] = ages[0] - base::TimeTicks::Now().ToInternalValue() * 1000;
++#endif
++    }
++    return ages;
++  }();
++  return age;
++}
++
+ }  // namespace mozilla::gfx::profile_raster
+diff --git a/gfx/2d/ProfileRaster.h b/gfx/2d/ProfileRaster.h
+--- a/gfx/2d/ProfileRaster.h
++++ b/gfx/2d/ProfileRaster.h
+@@ -55,6 +55,11 @@ const Array<float, 8>& CoverWave(bool aPath);
+ // vertex adds to it. WebGLShader.cpp has the rule. All zero without a seed.
+ Array<double, 4> VertexPlacement();
+ 
++// How long the computer has run for, as a page may know it: another time from 3
++// minutes to 3 days in each start of the browser. In nanoseconds, with what it is
++// more than the real one. Both zero without a profile.
++const Array<int64_t, 2>& ComputerAge();
++
+ }  // namespace mozilla::gfx::profile_raster
+ 
+ #endif  // MOZILLA_GFX_PROFILERASTER_H_
+diff --git a/gfx/wgpu_bindings/src/server.rs b/gfx/wgpu_bindings/src/server.rs
+--- a/gfx/wgpu_bindings/src/server.rs
++++ b/gfx/wgpu_bindings/src/server.rs
+@@ -396,6 +396,14 @@ pub extern "C" fn wgpu_server_set_vertex_placement(
+     wgc::vertex_placement::set_vertex_placement([move_x, move_y, more_x, more_y]);
+ }
+ 
++/// AliasMode: sets how long the computer has run for as timestamps show it, and
++/// what that is more than the real time, in nanoseconds. To be called before a
++/// page has a device.
++#[no_mangle]
++pub extern "C" fn wgpu_server_set_computer_age(shown: i64, more: i64) {
++    wgc::set_computer_age(shown, more);
++}
++
+ /// # Safety
+ ///
+ /// This function is unsafe because improper use may lead to memory
+diff --git a/third_party/rust/wgpu-core/src/lib.rs b/third_party/rust/wgpu-core/src/lib.rs
+--- a/third_party/rust/wgpu-core/src/lib.rs
++++ b/third_party/rust/wgpu-core/src/lib.rs
+@@ -99,6 +99,7 @@ mod weak_vec;
+ mod scratch;
+ pub mod validation;
+ 
++pub use timestamp_normalization::set_computer_age;
+ pub use validation::{map_storage_format_from_naga, map_storage_format_to_naga};
+ 
+ pub use hal::{api, MAX_BIND_GROUPS, MAX_COLOR_ATTACHMENTS, MAX_VERTEX_BUFFERS};
+diff --git a/third_party/rust/wgpu-core/src/timestamp_normalization/mod.rs b/third_party/rust/wgpu-core/src/timestamp_normalization/mod.rs
+--- a/third_party/rust/wgpu-core/src/timestamp_normalization/mod.rs
++++ b/third_party/rust/wgpu-core/src/timestamp_normalization/mod.rs
+@@ -28,6 +28,7 @@
+ //! denominator. This gives us the normalized timestamp.
+ 
+ use core::num::NonZeroU64;
++use core::sync::atomic::{AtomicI64, Ordering};
+ 
+ use alloc::{boxed::Box, string::String, sync::Arc};
+ 
+@@ -45,6 +46,18 @@ use crate::{
+ pub const TIMESTAMP_NORMALIZATION_BUFFER_USES: wgt::BufferUses =
+     wgt::BufferUses::STORAGE_READ_WRITE;
+ 
++/// AliasMode: see [`set_computer_age`].
++static COMPUTER_AGE: [AtomicI64; 2] = [const { AtomicI64::new(0) }; 2];
++
++/// AliasMode: the clock of a GPU counts from the start of the computer, so the
++/// timestamps tell a page when that was: one moment for all profiles on it. This
++/// lets them count as if the computer had run for `shown` nanoseconds by now,
++/// which is `more` than it has. To be called before the first device exists.
++pub fn set_computer_age(shown: i64, more: i64) {
++    COMPUTER_AGE[0].store(shown, Ordering::Relaxed);
++    COMPUTER_AGE[1].store(more, Ordering::Relaxed);
++}
++
+ struct InternalState {
+     temporary_bind_group_layout: Box<dyn hal::DynBindGroupLayout>,
+     pipeline_layout: Box<dyn hal::DynPipelineLayout>,
+@@ -104,7 +117,8 @@ impl TimestampNormalizer {
+                 return Ok(Self { state: None });
+             }
+ 
+-            if timestamp_period == 1.0 {
++            let [shown, more] = [0, 1].map(|i| COMPUTER_AGE[i].load(Ordering::Relaxed));
++            if timestamp_period == 1.0 && shown == 0 {
+                 // If the period is 1, we don't need to do anything to them.
+                 return Ok(Self { state: None });
+             }
+@@ -203,11 +217,26 @@ impl TimestampNormalizer {
+                     TimestampNormalizerInitError::PipelineLayout(device.handle_hal_error(e))
+                 })?;
+ 
+-            let (multiplier, shift) = compute_timestamp_period(timestamp_period);
++            let (multiplier, shift) = if timestamp_period == 1.0 {
++                (1, 0)
++            } else {
++                compute_timestamp_period(timestamp_period)
++            };
+ 
+-            let mut constants = HashMap::with_capacity(2);
++            let mut constants = HashMap::with_capacity(7);
+             constants.insert(String::from("TIMESTAMP_PERIOD_MULTIPLY"), multiplier as f64);
+             constants.insert(String::from("TIMESTAMP_PERIOD_SHIFT"), shift as f64);
++            // A GPU whose clock has a period of 1 still counts in steps, of 32 ns or
++            // of 125/3 ns. A multiple of both leaves the timestamps on them.
++            for (name, nanoseconds) in [
++                ("MORE", more),
++                ("SHOWN", shown),
++                ("LITTLE", shown & 0x3fff_ffff),
++            ] {
++                let ticks = (nanoseconds as f64 / timestamp_period as f64) as i64 / 4000 * 4000;
++                constants.insert(alloc::format!("{name}_LOW"), ticks as u32 as f64);
++                constants.insert(alloc::format!("{name}_HIGH"), (ticks >> 32) as u32 as f64);
++            }
+ 
+             let pipeline_desc = hal::ComputePipelineDescriptor {
+                 label: hal_label(
+diff --git a/third_party/rust/wgpu-core/src/timestamp_normalization/timestamp_normalization.wgsl b/third_party/rust/wgpu-core/src/timestamp_normalization/timestamp_normalization.wgsl
+--- a/third_party/rust/wgpu-core/src/timestamp_normalization/timestamp_normalization.wgsl
++++ b/third_party/rust/wgpu-core/src/timestamp_normalization/timestamp_normalization.wgsl
+@@ -14,6 +14,38 @@
+ override TIMESTAMP_PERIOD_MULTIPLY: u32 = 1;
+ override TIMESTAMP_PERIOD_SHIFT: u32 = 0;
+ 
++// AliasMode: what the clock shows more than it counts, in its own steps: see
++// `set_computer_age` in the `mod.rs` file. All 0 leaves it as it is.
++override MORE_LOW: u32 = 0;
++override MORE_HIGH: u32 = 0;
++override SHOWN_LOW: u32 = 0;
++override SHOWN_HIGH: u32 = 0;
++override LITTLE_LOW: u32 = 0;
++override LITTLE_HIGH: u32 = 0;
++
++fn u64_add(a: Uint64, low: u32, high: u32) -> Uint64 {
++    let sum = a.low + low;
++    return Uint64(sum, a.high + high + u32(sum < low));
++}
++
++fn as_shown(stamp: Uint64) -> Uint64 {
++    // Nothing wrote this query, or the GPU could not.
++    if stamp.low == stamp.high && (stamp.low == 0 || stamp.low == 0xFFFFFFFF) {
++        return stamp;
++    }
++    // A clock that tells the time of day is set from the one of the computer. It
++    // stays within the second.
++    if stamp.high >= 0x10000000 {
++        return u64_add(stamp, LITTLE_LOW, LITTLE_HIGH);
++    }
++    let moved = u64_add(stamp, MORE_LOW, MORE_HIGH);
++    // Below 0: this clock began to count later than the computer.
++    if moved.high >= 0x80000000 {
++        return u64_add(stamp, SHOWN_LOW, SHOWN_HIGH);
++    }
++    return moved;
++}
++
+ @group(0) @binding(0)
+ var<storage, read_write> timestamps: array<Uint64>;
+ 
+@@ -32,7 +64,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
+ 
+     let index = id.x + im.timestamp_offset;
+ 
+-    let input_value = timestamps[index];
++    let input_value = as_shown(timestamps[index]);
+ 
+     let tmp1 = u64_mul_u32(input_value, TIMESTAMP_PERIOD_MULTIPLY);
+     let tmp2 = shift_right_96(tmp1, TIMESTAMP_PERIOD_SHIFT);
