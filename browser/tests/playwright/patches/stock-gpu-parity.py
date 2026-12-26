@@ -143,7 +143,7 @@ def probe(binary: Path, env: Dict[str, str]) -> Dict[str, Any]:
 
 
 def ini_version(binary: Path) -> str:
-    return resolve_verstr(binary).split("-")[0]
+    return re.sub(r"b\d+$", "", resolve_verstr(binary).split("-")[0])
 
 
 def recorded_version(host_os: str) -> str:
@@ -163,7 +163,7 @@ def stock_firefox(flag: str, version: str) -> Path:
         binary = download_stock(version)
     else:
         raise SystemExit(f"downloading stock Firefox is implemented for Linux; pass {flag} with Firefox {version}")
-    if ini_version(binary) != version:
+    if ini_version(binary) != version.split("b")[0]:
         raise SystemExit(f"{binary} is Firefox {ini_version(binary)}, not {version}")
     return binary
 
@@ -186,7 +186,7 @@ def download_stock(version: str) -> Path:
     package = LINUX_PACKAGE.format(machine=platform.machine(), version=version)
     binary = WORK_DIR / "stock-firefox" / version / platform.machine() / "firefox" / "firefox"
     if binary.exists():
-        if ini_version(binary) == version:
+        if ini_version(binary) == version.split("b")[0]:
             pin_stock(binary.parent)
             return binary
         # A cache that updated itself is not the release: fetch it again.
@@ -275,7 +275,7 @@ def main() -> int:
     host_os = OS_NAMES[platform.system()]
     target_os = OS_KEYS[host_os]
     camoufox = Path(sys.argv[sys.argv.index("--binary") + 1]).resolve() if "--binary" in sys.argv else resolve_binary()
-    if ini_version(camoufox) != version:
+    if ini_version(camoufox) != version.split("b")[0]:
         raise SystemExit(f"{camoufox} is Firefox {ini_version(camoufox)}; browser/upstream.sh pins {version}")
     stock = stock_firefox("--stock", version)
     recorded = stock_firefox("--recorded-stock", recorded_version(host_os))

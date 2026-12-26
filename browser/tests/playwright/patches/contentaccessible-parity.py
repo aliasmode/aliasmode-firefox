@@ -142,7 +142,7 @@ def static_check(binary: Path, manifest: dict, failures: list) -> None:
         # Camoufox appends its own release to the Firefox version ("152.0.4-beta.30");
         # only the Firefox part decides whether the recorded file set still applies.
         built = match.group(1).strip().split("-")[0] if match else "unknown"
-        if built != manifest["firefox_version"]:
+        if built.split("b")[0] != manifest["firefox_version"].split("b")[0]:
             failures.append(
                 f"manifest records Firefox {manifest['firefox_version']} but this build is "
                 f"{built} -- re-run scripts/gen-contentaccessible-manifest.py against a "

@@ -1,0 +1,72 @@
+name: Test a finished Linux build
+on: { push: { branches: [tmp/ff163-tests] } }
+permissions: { contents: read, actions: read }
+env:
+  PYTHON_VERSION: "3.12"
+  RUN: "51918512502"
+  CI_WORK_DIR: ${{ github.workspace }}/.ci-work
+  CI_RESULTS_DIR: ${{ github.workspace }}/.ci-work/results
+  GITHUB_TOKEN: ${{ github.token }}
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    outputs: { version: "${{ steps.v.outputs.browser_version }}", tag: "${{ steps.v.outputs.playwright_tag }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r ci/requirements.txt
+      - id: v
+        run: python3 -m ci.versions
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -euo pipefail; mkdir -p dl pack/bin; gh run download "$RUN" -n AliasModeBuilds-linux-x86_64 -D dl; z=$(find dl -name 'aliasmode-*lin*.zip' | head -1); ls -l "$z"; unzip -q "$z" -d pack/bin; ls pack/bin | head -60
+          make -C browser stage-fonts || true
+          [ -e pack/bin/addons/UBO/manifest.json ] || python3 browser/scripts/fetch-ubo.py stage pack/bin
+          tar -C pack -cf - bin | zstd -3 -T0 -o camoufox-dist.tar.zst
+      - uses: actions/upload-artifact@v4
+        with: { name: camoufox-dist, path: camoufox-dist.tar.zst, retention-days: 2 }
+  guards:
+    needs: browser
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy: { fail-fast: false, matrix: { leg: [spoofing, automation, parity] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-browser
+      - run: pip install -e python
+      - uses: ./.github/actions/fpgen-model
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p .ci-work/font-packs; cd .ci-work/font-packs
+          gh run download 51759125557 -R "$GITHUB_REPOSITORY" -n AliasModeFontPacks -D packs; ls packs
+          for s in windows macos linux; do z=$(ls packs/aliasmode-fonts-$s-*.zip 2>/dev/null | sort | tail -1); [ -n "$z" ] && unzip -q -o "$z" -d $s; done; rm -r packs; ls
+          echo "ALIASMODE_FONT_PACKS=$PWD" >> "$GITHUB_ENV"
+      - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends xdotool x11-xkb-utils libegl1 libgles2 libgl1-mesa-dri
+      - run: xvfb-run -a python3 -m ci.run_patch_guards --group "${{ matrix.leg }}" --binary "$CAMOUFOX_BINARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "results-guards-${{ matrix.leg }}", path: .ci-work/results/, include-hidden-files: true, if-no-files-found: warn }
+  playwright:
+    needs: browser
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy: { fail-fast: false, matrix: { shard: ["1/6", "2/6", "3/6", "4/6", "5/6", "6/6"] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-browser
+      - run: xvfb-run -a python3 -m ci.run_playwright --shard "${{ matrix.shard }}" --binary "$CAMOUFOX_BINARY" --browser-version "${{ needs.browser.outputs.version }}" --playwright-tag "${{ needs.browser.outputs.tag }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "results-playwright-${{ strategy.job-index }}", path: .ci-work/results/, include-hidden-files: true, if-no-files-found: warn }
+  native:
+    needs: browser
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-browser
+      - run: pip install -e python
+      - uses: ./.github/actions/fpgen-model
+      - run: xvfb-run -a python3 -m ci.run_native --subset browser --binary "$CAMOUFOX_BINARY" --rounds 4 --browsers 3
