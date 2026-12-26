@@ -58,5 +58,18 @@ worker are kept out of the page's load group so that they are not one
 Init scripts do not run again. The document is as it was left, and so are the
 worlds the driver made in it.
 
-Tests: `driven-cross-site-frames.py` and `driven-bfcache.py` in
-`browser/tests/playwright/patches/`.
+## Service workers
+
+Juggler stands between a request and Firefox's own interceptor, the page's
+service worker, which is asked first. Without routes a request that the worker
+lets pass goes on as in stock Firefox. With routes they come next
+(`interceptAfterServiceWorkerResets` in `playwright/0-playwright.patch`).
+
+A page load that goes on unchanged keeps its worker: Playwright's own patch
+dropped it there, and a page then had an active registration in its scope and no
+controller, which a page in stock Firefox has only after a forced reload. A load
+that a route sends to another address has no worker, nor has a page whose worker
+failed.
+
+Tests: `driven-cross-site-frames.py`, `driven-bfcache.py` and
+`driven-service-worker.py` in `browser/tests/playwright/patches/`.

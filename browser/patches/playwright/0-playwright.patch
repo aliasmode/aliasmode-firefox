@@ -2167,10 +2167,10 @@ index 6e44c6b581..03618fff61 100644
    const Encoding* reloadEncoding =
        aLoadState->GetReloadEncodingAndSource(&reloadEncodingSource);
 diff --git a/netwerk/protocol/http/InterceptedHttpChannel.cpp b/netwerk/protocol/http/InterceptedHttpChannel.cpp
-index 1ffb95f200..fea06e884e 100644
+index 1ffb95f200..647c225cbe 100644
 --- a/netwerk/protocol/http/InterceptedHttpChannel.cpp
 +++ b/netwerk/protocol/http/InterceptedHttpChannel.cpp
-@@ -738,10 +738,33 @@ NS_IMPL_ISUPPORTS(ResetInterceptionHeaderVisitor, nsIHttpHeaderVisitor)
+@@ -738,10 +738,36 @@ NS_IMPL_ISUPPORTS(ResetInterceptionHeaderVisitor, nsIHttpHeaderVisitor)
  
  }  // anonymous namespace
  
@@ -2185,7 +2185,9 @@ index 1ffb95f200..fea06e884e 100644
 +  if (aURI) {
 +    mURI = aURI;
 +  }
-+  return ResetInterception(true);
++  // The service worker that Firefox chose for this page keeps it when the
++  // request goes on unchanged, as in a browser that nobody drives.
++  return ResetInterception(aURI || mServiceWorkerFailed);
 +}
 +
  NS_IMETHODIMP
@@ -2194,6 +2196,7 @@ index 1ffb95f200..fea06e884e 100644
                     this, aBypass ? "true" : "false"));
 +  if (mInterceptAfterServiceWorkerResets) {
 +    mInterceptAfterServiceWorkerResets = false;
++    mServiceWorkerFailed = aBypass;
 +    nsCOMPtr<nsINetworkInterceptController> controller;
 +    GetCallback(controller);
 +    if (!controller)
@@ -2204,7 +2207,7 @@ index 1ffb95f200..fea06e884e 100644
    if (mCanceled) {
      return mStatus;
    }
-@@ -1166,11 +1189,18 @@ InterceptedHttpChannel::OnStartRequest(nsIRequest* aRequest) {
+@@ -1166,11 +1192,18 @@ InterceptedHttpChannel::OnStartRequest(nsIRequest* aRequest) {
    }
    mHasProgressSink = !!mProgressSink;
  
@@ -2224,16 +2227,19 @@ index 1ffb95f200..fea06e884e 100644
    if (mPump && mLoadFlags & LOAD_CALL_CONTENT_SNIFFERS) {
      RefPtr<nsInputStreamPump> pump(mPump);
 diff --git a/netwerk/protocol/http/InterceptedHttpChannel.h b/netwerk/protocol/http/InterceptedHttpChannel.h
-index 401fd2d321..b011177773 100644
+index 401fd2d321..1118ca10aa 100644
 --- a/netwerk/protocol/http/InterceptedHttpChannel.h
 +++ b/netwerk/protocol/http/InterceptedHttpChannel.h
-@@ -91,6 +91,11 @@ class InterceptedHttpChannel final
+@@ -91,6 +91,14 @@ class InterceptedHttpChannel final
    Atomic<bool> mCallingStatusAndProgress;
    bool mInterceptionReset{false};
  
 +  // ----- Playwright begin -----
 +  // After resetInterception is called, this request will call into interceptors again.
 +  bool mInterceptAfterServiceWorkerResets{false};
++  // The service worker did not let the request pass but failed: Firefox then
++  // loads the page without it.
++  bool mServiceWorkerFailed{false};
 +  // ----- Playwright end -------
 +
    /**

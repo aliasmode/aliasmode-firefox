@@ -423,8 +423,10 @@ class NetworkRequest {
 
     if (serviceWorker) {
       const interceptedChannel = intercepted.QueryInterface(Ci.nsIInterceptedChannel);
-      // If service worker will not actually intercept the request, we want to be called again.
-      interceptedChannel.interceptAfterServiceWorkerResets();
+      // If the service worker lets the request pass, the caller's routes come next. Without routes
+      // Firefox goes on by itself, as it does for every page load.
+      if (this._shouldIntercept())
+        interceptedChannel.interceptAfterServiceWorkerResets();
       serviceWorker.channelIntercepted(intercepted);
       return;
     }

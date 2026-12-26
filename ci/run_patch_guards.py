@@ -141,6 +141,7 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
         "driven-move-coalescing",
         "driven-move-device-pixels",
         "driven-right-click-order",
+        "driven-service-worker",
         "driven-wheel-notches",
         "emoji-fallback-font-faces",
         "enterprise-policies",
