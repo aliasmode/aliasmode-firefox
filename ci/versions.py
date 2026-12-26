@@ -89,7 +89,12 @@ def pins(limit: int = 10) -> List[Tuple[str, str]]:
     """[(playwright tag, firefox version)], newest first, with a fallback."""
     try:
         out = []
-        for tag in released_tags()[:limit]:
+        # Suites at or above pythonlib's ceiling are never run. They must not use
+        # up the places of the list either: ten of them hid the one below it.
+        ceiling = client_ceiling()
+        tags = released_tags()
+        allowed = [t for t in tags if not ceiling or parse_version(t[1:]) < ceiling]
+        for tag in (allowed or tags)[:limit]:
             firefox = firefox_pinned_by(tag)
             if firefox:
                 out.append((tag, firefox))

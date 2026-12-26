@@ -864,6 +864,21 @@ def test_version_resolution_honours_pythonlibs_playwright_ceiling():
     )
 
 
+def test_ten_suites_above_the_ceiling_do_not_hide_the_one_below_it(monkeypatch):
+    """`pins()` looks at ten tags only.
+
+    With ten releases above the ceiling the newest suite that we may run was not
+    among them, and the resolver took the newest one of all.
+    """
+    from ci import versions
+
+    tags = [f"v1.{minor}.0" for minor in range(73, 60, -1)]
+    monkeypatch.setattr(versions, "released_tags", lambda limit=40: tags)
+    monkeypatch.setattr(versions, "firefox_pinned_by", lambda tag: f"{int(tag.split('.')[1]) + 91}.0")
+    monkeypatch.setattr(versions, "client_ceiling", lambda: (1, 63, 0))
+    assert versions.resolve(browser_version="163.0")["playwright_tag"] == "v1.62.0"
+
+
 def test_pythonlib_still_pins_a_playwright_ceiling():
     """The filter above is only as real as the pin it reads.
 
