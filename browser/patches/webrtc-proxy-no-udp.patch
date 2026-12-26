@@ -155,22 +155,7 @@ index a2dea680d5..9d27e775d3 100644
  
    return result;
  }
-@@ -3707,10 +3753,12 @@ nsresult PeerConnectionImpl::SanitizeSDPForIPLeak(std::string& sdp) {
- 
-   // ipv4
-   const char* ipv4Pattern = "(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)";
--  processedSdp = replaceIPAddresses(processedSdp, ipv4Pattern, ipv4, ipv6);
-+  processedSdp = replaceIPAddresses(processedSdp, ipv4Pattern, ipv4, ipv6,
-+                                    mProxiedAddresses);
-   // ipv6 - comprehensive pattern handles all formats including compressed (::1, fe80::, etc.)
-   const char* ipv6Pattern = "(?:(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){1,7}:|(?:[0-9A-Fa-f]{1,4}:){1,6}:[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){1,5}(?::[0-9A-Fa-f]{1,4}){1,2}|(?:[0-9A-Fa-f]{1,4}:){1,4}(?::[0-9A-Fa-f]{1,4}){1,3}|(?:[0-9A-Fa-f]{1,4}:){1,3}(?::[0-9A-Fa-f]{1,4}){1,4}|(?:[0-9A-Fa-f]{1,4}:){1,2}(?::[0-9A-Fa-f]{1,4}){1,5}|[0-9A-Fa-f]{1,4}:(?::[0-9A-Fa-f]{1,4}){1,6}|:(?::[0-9A-Fa-f]{1,4}){1,7}|::)";
--  processedSdp = replaceIPAddresses(processedSdp, ipv6Pattern, ipv4, ipv6);
-+  processedSdp = replaceIPAddresses(processedSdp, ipv6Pattern, ipv4, ipv6,
-+                                    mProxiedAddresses);
- 
-   if (processedSdp != originalSdp) {
-     sdp = processedSdp;
-@@ -4132,7 +4180,13 @@ void PeerConnectionImpl::OnCandidateFound(const std::string& aTransportId,
+@@ -4112,7 +4158,13 @@ void PeerConnectionImpl::OnCandidateFound(const std::string& aTransportId,
    if (mStunAddrsRequest && !aCandidateInfo.mMDNSAddress.empty()) {
      MOZ_ASSERT(!aCandidateInfo.mActualAddress.empty());
  
@@ -185,7 +170,7 @@ index a2dea680d5..9d27e775d3 100644
        auto itor = mRegisteredMDNSHostnames.find(aCandidateInfo.mMDNSAddress);
  
        // We'll see the address twice if we're generating both UDP and TCP
-@@ -5168,7 +5222,10 @@ bool PeerConnectionImpl::GetPrefDefaultAddressOnly() const {
+@@ -5148,7 +5200,10 @@ bool PeerConnectionImpl::GetPrefDefaultAddressOnly() const {
        Preferences::GetBool("media.peerconnection.ice.default_address_only",
                             false) ||
        ShouldSpoofCandidateIP();
@@ -196,7 +181,7 @@ index a2dea680d5..9d27e775d3 100644
        !MediaManager::Get()->IsActivelyCapturingOrHasAPermission(winId);
    return default_address_only;
  }
-@@ -5176,6 +5233,12 @@ bool PeerConnectionImpl::GetPrefDefaultAddressOnly() const {
+@@ -5156,6 +5211,12 @@ bool PeerConnectionImpl::GetPrefDefaultAddressOnly() const {
  bool PeerConnectionImpl::GetPrefObfuscateHostAddresses() const {
    MOZ_ASSERT(NS_IsMainThread());
  
@@ -209,7 +194,7 @@ index a2dea680d5..9d27e775d3 100644
    uint64_t winId = mWindow->WindowID();
  
    bool obfuscate_host_addresses = Preferences::GetBool(
-@@ -5218,6 +5281,19 @@ void PeerConnectionImpl::AddIceCandidate(const std::string& aCandidate,
+@@ -5198,6 +5259,19 @@ void PeerConnectionImpl::AddIceCandidate(const std::string& aCandidate,
  
        if (nPeriods == 1 &&
            addr.rfind(".local") + dotLocalLength == addr.length()) {

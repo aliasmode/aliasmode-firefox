@@ -350,7 +350,7 @@ index 4728fffc4a..a2dea680d5 100644
    if (mForceIceTcp && std::string::npos != candidate.find(" UDP ")) {
      CSFLogWarn(LOGTAG, "Blocking local UDP candidate: %s", candidate.c_str());
      STAMP_TIMECARD(mTimeCard, "UDP Ice Candidate blocked");
-@@ -3483,9 +3541,335 @@ void PeerConnectionImpl::SendLocalIceCandidateToContent(
+@@ -3483,9 +3541,315 @@ void PeerConnectionImpl::SendLocalIceCandidateToContent(
      uint16_t level, const std::string& mid, const std::string& candidate,
      const std::string& ufrag) {
    STAMP_TIMECARD(mTimeCard, "Send Ice Candidate to content");
@@ -486,49 +486,29 @@ index 4728fffc4a..a2dea680d5 100644
 +  return result;
 +}
 +
++// Only these lines of a description hold an address. The pairs of digits of
++// a=fingerprint read like one of IPv6.
++static bool HoldsAddress(const std::string& aLine) {
++  for (const std::string_view start : {"a=candidate:", "a=rtcp:", "c=", "o="}) {
++    if (aLine.compare(0, start.size(), start) == 0) {
++      return true;
++    }
++  }
++  return false;
++}
++
 +nsresult PeerConnectionImpl::SanitizeSDPForIPLeak(std::string& sdp) {
 +  if (!ShouldSpoofCandidateIP()) {
 +    return NS_OK;
 +  }
 +
-+  const auto ipv4 = SpoofIP(false);
-+  const auto ipv6 = SpoofIP(true);
-+
-+  // process the SDP line by line to handle candidate lines
-+  std::istringstream iss(sdp);
-+  std::ostringstream oss;
-+  std::string line;
-+
-+  while (std::getline(iss, line)) {
-+    // process candidates and other lines that might contain IPs
-+    if (line.compare(0, 12, "a=candidate:") == 0) {
-+      std::string processed = SpoofCandidateIP(line);
-+      if (processed != line) {
-+        line = processed;
-+      }
-+    }
-+    // add line back with proper line ending
-+    if (line.empty() || (line.back() != '\r' && line.back() != '\n')) {
-+      oss << line << "\r\n";
-+    } else {
-+      oss << line;
-+    }
++  std::string result;
++  for (size_t start = 0, end; start < sdp.size(); start = end) {
++    end = std::min(sdp.find('\n', start), sdp.size() - 1) + 1;
++    const std::string line = sdp.substr(start, end - start);
++    result += HoldsAddress(line) ? SpoofCandidateIP(line) : line;
 +  }
-+  // process the entire SDP for any remaining IP addresses
-+  std::string processedSdp = oss.str();
-+  std::string originalSdp = processedSdp;
-+
-+  // ipv4
-+  const char* ipv4Pattern = "(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)";
-+  processedSdp = replaceIPAddresses(processedSdp, ipv4Pattern, ipv4, ipv6);
-+  // ipv6 - comprehensive pattern handles all formats including compressed (::1, fe80::, etc.)
-+  const char* ipv6Pattern = "(?:(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){1,7}:|(?:[0-9A-Fa-f]{1,4}:){1,6}:[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){1,5}(?::[0-9A-Fa-f]{1,4}){1,2}|(?:[0-9A-Fa-f]{1,4}:){1,4}(?::[0-9A-Fa-f]{1,4}){1,3}|(?:[0-9A-Fa-f]{1,4}:){1,3}(?::[0-9A-Fa-f]{1,4}){1,4}|(?:[0-9A-Fa-f]{1,4}:){1,2}(?::[0-9A-Fa-f]{1,4}){1,5}|[0-9A-Fa-f]{1,4}:(?::[0-9A-Fa-f]{1,4}){1,6}|:(?::[0-9A-Fa-f]{1,4}){1,7}|::)";
-+  processedSdp = replaceIPAddresses(processedSdp, ipv6Pattern, ipv4, ipv6);
-+
-+  if (processedSdp != originalSdp) {
-+    sdp = processedSdp;
-+  }
-+
++  sdp = std::move(result);
 +  return NS_OK;
 +}
 +
@@ -688,7 +668,7 @@ index 4728fffc4a..a2dea680d5 100644
                                ObString(ufrag.c_str()), rv);
  }
  
-@@ -3617,6 +4001,46 @@ void PeerConnectionImpl::IceConnectionStateChange(
+@@ -3617,6 +3981,46 @@ void PeerConnectionImpl::IceConnectionStateChange(
    // 12. If connectionIceConnectionStateChanged is true, fire an event
    //     named iceconnectionstatechange at connection.
    if (connectionIceConnectionStateChanged) {
@@ -735,7 +715,7 @@ index 4728fffc4a..a2dea680d5 100644
      pcObserver->OnStateChange(PCObserverStateType::IceConnectionState, rv);
    }
  
-@@ -3804,6 +4228,12 @@ void PeerConnectionImpl::IceGatheringStateChange(
+@@ -3804,6 +4208,12 @@ void PeerConnectionImpl::IceGatheringStateChange(
      return;
    }
  
@@ -748,7 +728,7 @@ index 4728fffc4a..a2dea680d5 100644
    // Set transport.[[IceGathererState]] to gathering.
    // or
    // Set transport.[[IceGathererState]] to complete.
-@@ -3916,11 +4346,27 @@ void PeerConnectionImpl::UpdateDefaultCandidate(
+@@ -3916,11 +4326,27 @@ void PeerConnectionImpl::UpdateDefaultCandidate(
      const std::string& defaultRtcpAddr, uint16_t defaultRtcpPort,
      const std::string& transportId) {
    CSFLogDebug(LOGTAG, "%s", __FUNCTION__);
@@ -778,7 +758,7 @@ index 4728fffc4a..a2dea680d5 100644
          transportId);
    }
  }
-@@ -4421,14 +4867,35 @@ bool PeerConnectionImpl::ShouldForceProxy() const {
+@@ -4421,14 +4847,35 @@ bool PeerConnectionImpl::ShouldForceProxy() const {
    // Ok, we're supposed to be proxy_only, but only if a proxy is configured.
    // Let's just see if the document was loaded via a proxy.
  
@@ -821,7 +801,7 @@ index 4728fffc4a..a2dea680d5 100644
  }
  
  void PeerConnectionImpl::EnsureTransports(const JsepSession& aSession) {
-@@ -4697,8 +5164,10 @@ bool PeerConnectionImpl::GetPrefDefaultAddressOnly() const {
+@@ -4697,8 +5144,10 @@ bool PeerConnectionImpl::GetPrefDefaultAddressOnly() const {
  
    uint64_t winId = mWindow->WindowID();
  

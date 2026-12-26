@@ -100,7 +100,7 @@ index b879c99a5b..9ddc1670a8 100644
  // *****
  // Helper functions to determine if IPs should be masked or not
  // *****
-@@ -3813,7 +3875,8 @@ void PeerConnectionImpl::MaybeFabricateHostCandidates() {
+@@ -3791,7 +3853,8 @@ void PeerConnectionImpl::MaybeFabricateHostCandidates() {
    // STUN server had received nothing. A
    // machine whose UDP is blocked gathers host candidates only, so that is
    // what the page gets; a srflx comes only from a STUN answer.
@@ -110,7 +110,7 @@ index b879c99a5b..9ddc1670a8 100644
      return;
    }
  
-@@ -5598,8 +5661,10 @@ std::unique_ptr<NrSocketProxyConfig> PeerConnectionImpl::GetProxyConfig()
+@@ -5576,8 +5639,10 @@ std::unique_ptr<NrSocketProxyConfig> PeerConnectionImpl::GetProxyConfig()
    net::LoadInfoArgs loadInfoArgs;
    MOZ_ALWAYS_SUCCEEDS(
        mozilla::ipc::LoadInfoToLoadInfoArgs(loadInfo, &loadInfoArgs));

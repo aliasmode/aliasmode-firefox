@@ -16,7 +16,9 @@ What PASS means:
     * two contexts in one browser each see their own IP in a srflx candidate;
     * the launch-level `webrtc:ipv4` still reaches a plain new_page();
     * every candidate arrives before end-of-candidates;
-    * a STUN server that never answers gets no srflx.
+    * a STUN server that never answers gets no srflx;
+    * a description keeps its line ends and its fingerprint, whose pairs of
+      digits read like an address of IPv6: such a call ended in an error.
 
     python browser/tests/playwright/patches/webrtc-context-ip.py
 """
@@ -56,6 +58,20 @@ PROBE = """async (stun) => {
   return srflx;
 }"""
 
+# The lines of a description that change when the page sets it, or the error.
+DESCRIBE = """async () => {
+  const pc = new RTCPeerConnection();
+  pc.createDataChannel('probe');
+  const lines = (sdp) => sdp.split('\\r\\n').filter((line) => !line.startsWith('c='));
+  const { type, sdp } = await pc.createOffer();
+  try {
+    await pc.setLocalDescription({ type, sdp: sdp.replace('c=IN IP4 0.0.0.0', 'c=IN IP4 198.51.100.7') });
+  } catch (error) { return [String(error)]; }
+  const set = lines(pc.localDescription.sdp);
+  pc.close();
+  return lines(sdp).filter((line) => !set.includes(line));
+}"""
+
 
 async def srflx_ips(page, stun: str) -> list:
     await page.goto("about:blank")
@@ -81,16 +97,22 @@ async def main() -> int:
         for ip in CONTEXT_IPS:
             context = await AsyncNewContext(browser, os="linux", webrtc_ip=ip)
             checks.append((f"context {ip}", [ip], await srflx_ips(await context.new_page(), stun)))
+    for key, ip in (("webrtc:ipv4", LAUNCH_IP), ("webrtc:ipv6", "2001:db8::7")):
+        async with AsyncCamoufox(headless=True, os="linux", config={key: ip}, i_know_what_im_doing=True,
+                                 executable_path=str(resolve_binary())) as browser:
+            page = await browser.new_page()
+            await page.goto("about:blank")
+            checks.append((f"changed lines of a description with {key}", [], await page.evaluate(DESCRIBE)))
     answering.close()
     silent.close()
 
     passed = True
     for label, expected, got in checks:
         if got == expected:
-            print(f"  PASS {label}: srflx {got}")
+            print(f"  PASS {label}: {got}")
         else:
             passed = False
-            print(f"  FAIL {label}: srflx {got}, expected {expected!r}")
+            print(f"  FAIL {label}: {got}, expected {expected!r}")
     return 0 if passed else 1
 
 

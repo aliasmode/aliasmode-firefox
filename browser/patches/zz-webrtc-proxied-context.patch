@@ -44,7 +44,7 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
 index f2b647c364..c74c8161de 100644
 --- a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp
 +++ b/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp
-@@ -4813,6 +4813,14 @@ bool PeerConnectionImpl::ShouldForceProxy() const {
+@@ -4899,6 +4899,14 @@ bool PeerConnectionImpl::ShouldForceProxy() const {
    // Ok, we're supposed to be proxy_only, but only if a proxy is configured.
    // Let's just see if the document was loaded via a proxy.
  
