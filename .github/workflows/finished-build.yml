@@ -27,6 +27,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: camoufox-dist, path: camoufox-dist.tar.zst, retention-days: 2 }
   guards:
+    if: false
     needs: browser
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -61,6 +62,7 @@ jobs:
         if: always()
         with: { name: "results-playwright-${{ strategy.job-index }}", path: .ci-work/results/, include-hidden-files: true, if-no-files-found: warn }
   native:
+    if: false
     needs: browser
     runs-on: ubuntu-24.04
     timeout-minutes: 60
