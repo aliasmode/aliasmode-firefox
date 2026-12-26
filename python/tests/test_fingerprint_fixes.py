@@ -268,6 +268,8 @@ class TestSetMediaDevicesDefaults:
                 # distinct within a kind (macOS names a webcam and its mic alike)
                 assert len(set(mics)) == len(mics)
                 assert len(set(cams)) == len(cams)
+                # a computer with an infrared camera has a normal one too
+                assert not cams or any("IR Camera" not in c for c in cams)
 
     def test_respects_user_set_media_devices(self):
         c = {"mediaDevices:webcams": 5}
