@@ -39,7 +39,8 @@ PAGE = b"""<!doctype html><html><body style="margin:0;width:1200px;height:800px"
 SEEN = "() => JSON.parse(document.body.dataset.seen || '[]')"
 SWEEP = [(40 + i * 3, 40 + i) for i in range(120)]
 STILL = (300, 150)
-REPEATS = 20
+# Moves of one frame arrive as one, and about one in five has no movement: fewer moves can have none by chance.
+REPEATS = 60
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
