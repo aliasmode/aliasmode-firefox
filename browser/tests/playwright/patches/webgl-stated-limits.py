@@ -12,10 +12,11 @@ lists [8, 4, 2, 1] or more. A program that uses more than the stated GPU has
 does not link, with the log of ANGLE: before, a Windows identity on Linux linked
 17 textures and 13 uniform blocks next to limits of 16 and 12.
 
-Three values that only the driver of the host decided follow the claimed OS
-too: a new context has 32-bit stencil masks with ANGLE (Mesa: 8 bits), Direct3D
-has four views, and Microsoft's software renderer keeps antialiasing for a card
-of another OS.
+Values that only the driver of the host decided follow the claimed OS too: a new
+context has 32-bit stencil masks with ANGLE (Mesa: 8 bits), Direct3D has four
+views, Microsoft's software renderer keeps antialiasing for a card of another
+OS, and ANGLE states 5, 6 and 5 bits for RGB565 and reads RGB8 as RGBA (desktop
+OpenGL: 8 bits each, and RGB).
 
 Checks (headless), on launches that state a GeForce GTX 980 on Linux (32
 samples, sizes of 32768), an Apple M1 on macOS (4 samples, sizes of 8192) and a
@@ -26,8 +27,8 @@ sample draws two shades and more draw edges; MAX_VIEWPORT_DIMS and the vertex
 vectors read as stated, four components to a vector; storage at a reported
 size succeeds while one above it fails; and on the Windows launch, whose limits
 every host reaches, a program links and a buffer binds at a limit and not above.
-A Windows or macOS launch on another OS starts with that OS's stencil masks and
-reads back the masks a page sets.
+A Windows or macOS launch on another OS starts with that OS's stencil masks,
+reads back the masks a page sets, and has ANGLE's colour bits and read format.
 
     python browser/tests/playwright/patches/webgl-stated-limits.py
 """
@@ -50,7 +51,7 @@ PROGRAMS = {
     "MAX_FRAGMENT_UNIFORM_BLOCKS": (0x8A2D, 12, "FRAGMENT shader uniform block count exceeds GL_MAX_FRAGMENT_UNIFORM_BUFFERS (12)\n"),
     "MAX_UNIFORM_BLOCK_SIZE": (0x8A30, 16384, "Size of uniform block B in VERTEX shader exceeds GL_MAX_UNIFORM_BLOCK_SIZE (16384)\n"),
 }
-INVALID_VALUE, INVALID_OPERATION = 0x0501, 0x0502
+INVALID_VALUE, INVALID_OPERATION, RGBA = 0x0501, 0x0502, 0x1908
 HOST = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
 
 PROBE = """() => {
@@ -64,6 +65,14 @@ PROBE = """() => {
   const start = { masks: masks(), antialias: gl.getContextAttributes().antialias, views: views && gl.getParameter(views.MAX_VIEWS_OVR) };
   gl.stencilMask(15); gl.stencilFunc(gl.ALWAYS, 0, 60);
   start.set = masks();
+  gl.bindRenderbuffer(gl.RENDERBUFFER, gl.createRenderbuffer());
+  gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGB565, 4, 4);
+  start.bits = ['RED', 'GREEN', 'BLUE', 'ALPHA'].map(c => gl.getRenderbufferParameter(gl.RENDERBUFFER, gl[`RENDERBUFFER_${c}_SIZE`]));
+  gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
+  gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGB8, 4, 4);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, gl.getParameter(gl.RENDERBUFFER_BINDING));
+  start.read = gl.getParameter(gl.IMPLEMENTATION_COLOR_READ_FORMAT);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   const p = gl.createProgram();
   gl.attachShader(p, make(gl.VERTEX_SHADER, `#version 300 es
     void main() { gl_Position = vec4(vec2[3](vec2(-0.9, -0.8), vec2(0.8, -0.7), vec2(0.1, 0.9))[gl_VertexID], 0.0, 1.0); }`));
@@ -166,6 +175,8 @@ def check(label, os_name, limits, smallest, every_host, got):
             errors.append(f"{label}: a canvas is not antialiased")
         if os_name != "linux" and start["masks"] != [0xFFFFFFFF] * 4:
             errors.append(f"{label}: a new context has the stencil masks {start['masks']}")
+        if os_name != "linux" and [*start["bits"], start["read"]] != [5, 6, 5, 0, RGBA]:
+            errors.append(f"{label}: RGB565 has {start['bits']} bits and RGB8 reads as {start['read']:#x}")
         if os_name == "windows" and start["views"] != 4:
             errors.append(f"{label} MAX_VIEWS_OVR: {start['views']}, Direct3D has 4")
     for name, pname in PNAMES.items():

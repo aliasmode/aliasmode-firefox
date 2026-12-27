@@ -298,16 +298,18 @@ diff --git a/dom/canvas/WebGLContextValidate.cpp b/dom/canvas/WebGLContextValida
 diff --git a/dom/canvas/WebGLRenderbuffer.cpp b/dom/canvas/WebGLRenderbuffer.cpp
 --- a/dom/canvas/WebGLRenderbuffer.cpp
 +++ b/dom/canvas/WebGLRenderbuffer.cpp
-@@ -4,6 +4,8 @@
+@@ -4,7 +4,10 @@
  
  #include "WebGLRenderbuffer.h"
  
 +#include <algorithm>
 +
  #include "GLContext.h"
++#include "MaskConfig.hpp"
  #include "ScopedGLHelpers.h"
  #include "WebGLContext.h"
-@@ -166,7 +168,9 @@ void WebGLRenderbuffer::RenderbufferStorage(uint32_t samples,
+ #include "WebGLFormats.h"
+@@ -166,7 +169,9 @@ void WebGLRenderbuffer::RenderbufferStorage(uint32_t samples,
      return;
    }
  
@@ -318,7 +320,7 @@ diff --git a/dom/canvas/WebGLRenderbuffer.cpp b/dom/canvas/WebGLRenderbuffer.cpp
    if (samples > maxSamples) {
      mContext->ErrorInvalidOperation("`samples` is out of the valid range.");
      return;
-@@ -174,7 +178,14 @@ void WebGLRenderbuffer::RenderbufferStorage(uint32_t samples,
+@@ -174,7 +179,14 @@ void WebGLRenderbuffer::RenderbufferStorage(uint32_t samples,
  
    // Validation complete.
  
@@ -334,7 +336,7 @@ diff --git a/dom/canvas/WebGLRenderbuffer.cpp b/dom/canvas/WebGLRenderbuffer.cpp
    if (error) {
      mContext->GenerateWarning("Unexpected error %s", EnumString(error).c_str());
      Truncate();
-@@ -222,6 +233,10 @@ GLint WebGLRenderbuffer::GetRenderbufferParameter(RBParam pname) const {
+@@ -222,6 +234,10 @@ GLint WebGLRenderbuffer::GetRenderbufferParameter(RBParam pname) const {
        return 8;
  
      case LOCAL_GL_RENDERBUFFER_SAMPLES:
@@ -345,6 +347,31 @@ diff --git a/dom/canvas/WebGLRenderbuffer.cpp b/dom/canvas/WebGLRenderbuffer.cpp
      case LOCAL_GL_RENDERBUFFER_WIDTH:
      case LOCAL_GL_RENDERBUFFER_HEIGHT:
      case LOCAL_GL_RENDERBUFFER_RED_SIZE:
+@@ -229,6 +245,24 @@ GLint WebGLRenderbuffer::GetRenderbufferParameter(RBParam pname) const {
+     case LOCAL_GL_RENDERBUFFER_BLUE_SIZE:
+     case LOCAL_GL_RENDERBUFFER_ALPHA_SIZE:
+     case LOCAL_GL_RENDERBUFFER_DEPTH_SIZE: {
++      // ANGLE states the bits of the format, as FRAMEBUFFER_ATTACHMENT_RED_SIZE
++      // does on every host. Desktop OpenGL stores 16-bit colours in 32 bits and
++      // states those.
++      if (const auto claimed = MaskConfig::ClaimedOS();
++          mImageInfo.mFormat && (claimed == MaskConfig::SpoofedOS::Windows ||
++                                 claimed == MaskConfig::SpoofedOS::MacOS)) {
++        const auto& format = *mImageInfo.mFormat->format;
++        switch (pname.get()) {
++          case LOCAL_GL_RENDERBUFFER_RED_SIZE:
++            return format.r;
++          case LOCAL_GL_RENDERBUFFER_GREEN_SIZE:
++            return format.g;
++          case LOCAL_GL_RENDERBUFFER_BLUE_SIZE:
++            return format.b;
++          case LOCAL_GL_RENDERBUFFER_ALPHA_SIZE:
++            return format.a;
++        }
++      }
+       gl->fBindRenderbuffer(LOCAL_GL_RENDERBUFFER, mPrimaryRB);
+       GLint i = 0;
+       gl->fGetRenderbufferParameteriv(LOCAL_GL_RENDERBUFFER, pname.get(), &i);
 diff --git a/dom/canvas/WebGLContextState.cpp b/dom/canvas/WebGLContextState.cpp
 --- a/dom/canvas/WebGLContextState.cpp
 +++ b/dom/canvas/WebGLContextState.cpp
@@ -515,3 +542,31 @@ diff --git a/dom/canvas/WebGLProgram.cpp b/dom/canvas/WebGLProgram.cpp
    // Check for overlapping attrib locations.
    {
      std::unordered_map<uint32_t, const std::string&> nameByLoc;
+diff --git a/dom/canvas/WebGLContextGL.cpp b/dom/canvas/WebGLContextGL.cpp
+--- a/dom/canvas/WebGLContextGL.cpp
++++ b/dom/canvas/WebGLContextGL.cpp
+@@ -8,6 +8,7 @@
+ 
+ #include "CanvasUtils.h"
+ #include "GLContext.h"
++#include "MaskConfig.hpp"
+ #include "MozFramebuffer.h"
+ #include "WebGL2Context.h"
+ #include "WebGLBuffer.h"
+@@ -1047,6 +1048,16 @@ webgl::PackingInfo WebGLContext::ValidImplementationColorReadPI(
+     if (implPI.type == LOCAL_GL_HALF_FLOAT_OES) {
+       implPI.type = LOCAL_GL_HALF_FLOAT;
+     }
++    // ANGLE reads 8-bit colours without alpha, and sRGB ones, as RGBA. Desktop
++    // OpenGL reads them in their own format.
++    if (const auto claimed = MaskConfig::ClaimedOS();
++        (claimed == MaskConfig::SpoofedOS::Windows ||
++         claimed == MaskConfig::SpoofedOS::MacOS) &&
++        implPI.type == LOCAL_GL_UNSIGNED_BYTE &&
++        (implPI.format == LOCAL_GL_RGB ||
++         implPI.format == LOCAL_GL_SRGB_ALPHA)) {
++      implPI.format = LOCAL_GL_RGBA;
++    }
+     if (!ArePossiblePackEnums(implPI)) return defaultPI;
+     return implPI;
+   }();

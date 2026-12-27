@@ -225,3 +225,35 @@ diff --git a/dom/canvas/WebGLShader.cpp b/dom/canvas/WebGLShader.cpp
    gl->fShaderSource(mGLName, parts.size(), parts.data(), nullptr);
  
    gl->fCompileShader(mGLName);
+diff --git a/dom/canvas/WebGLContext.cpp b/dom/canvas/WebGLContext.cpp
+--- a/dom/canvas/WebGLContext.cpp
++++ b/dom/canvas/WebGLContext.cpp
+@@ -2611,6 +2611,10 @@ webgl::LinkActiveInfo GetLinkActiveInfo(
+ 
+     // -
+ 
++    // AliasMode: where each uniform of the driver stands in the page's list,
++    // which leaves out our webgl_Placement. A uniform block names its members
++    // by these indices, and ANGLE puts our uniform before them.
++    std::vector<uint32_t> listedAt;
+     {
+       const auto count = fnGetProgramui(LOCAL_GL_ACTIVE_UNIFORMS);
+       ret.activeUniforms.reserve(count);
+@@ -2650,6 +2654,7 @@ webgl::LinkActiveInfo GetLinkActiveInfo(
+       }
+ 
+       for (const auto i : IntegerRange(count)) {
++        listedAt.push_back(uint32_t(ret.activeUniforms.size()));
+         GLsizei lengthWithoutNull = 0;
+         GLint elemCount = 0;  // `size`
+         GLenum elemType = 0;  // `type`
+@@ -2755,6 +2760,9 @@ webgl::LinkActiveInfo GetLinkActiveInfo(
+           gl.fGetActiveUniformBlockiv(
+               prog, i, LOCAL_GL_UNIFORM_BLOCK_ACTIVE_UNIFORM_INDICES,
+               reinterpret_cast<GLint*>(info.activeUniformIndices.data()));
++          for (auto& index : info.activeUniformIndices) {
++            if (index < listedAt.size()) index = listedAt[index];
++          }
+ 
+           gl.fGetActiveUniformBlockiv(
+               prog, i, LOCAL_GL_UNIFORM_BLOCK_REFERENCED_BY_VERTEX_SHADER,

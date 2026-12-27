@@ -17,8 +17,9 @@ read into a pixel buffer. With a seed:
     of pixels apart is one picture, and so are two triangles in one call, in two
     calls and as one instance;
   - transform feedback captures gl_Position as the shader wrote it;
-  - the program lists only its own uniforms, and one that uses every uniform
-    vector the context states still links;
+  - the program lists only its own uniforms, a uniform block names its own
+    members (with ANGLE it named the next uniform of each), and a program that
+    uses every uniform vector the context states still links;
   - the scenes fingerprint pages draw, and one in perspective, read the same on a
     second launch and differently for another seed (no cross-profile link).
 
@@ -140,11 +141,15 @@ PROBE = """() => {
     gl.beginTransformFeedback(gl.TRIANGLES); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.endTransformFeedback();
     const got = new Float32Array(12); gl.getBufferSubData(gl.TRANSFORM_FEEDBACK_BUFFER, 0, got);
     out.captured = Array.from(got).filter((v, i) => v !== Math.fround([at[(i >> 2) * 2], at[(i >> 2) * 2 + 1], 0, 1][i % 4])).length;
+    const q = program(gl, 'in vec2 p; uniform vec2 shift; uniform One { vec4 a; vec4 b; }; uniform Two { vec4 c; }; void main() { gl_Position = vec4(p + shift, 0., 1.) + a + b + c; }',
+      'precision highp float; out vec4 o; void main() { o = vec4(1.); }');
+    out.members = Object.fromEntries(['One', 'Two'].map((name) => { const block = gl.getUniformBlockIndex(q, name);
+      return [name, Array.from(gl.getActiveUniformBlockParameter(q, block, gl.UNIFORM_BLOCK_ACTIVE_UNIFORM_INDICES), (i) => gl.getActiveUniform(q, i)?.name).sort()]; }));
     const most = gl.getParameter(gl.MAX_VERTEX_UNIFORM_VECTORS);
     try { program(gl, `in vec2 p; uniform vec4 all[${most}]; void main() { vec4 sum = vec4(0.); for (int i = 0; i < ${most}; i++) sum += all[i]; gl_Position = vec4(p, 0., 1.) + sum; }`,
       'precision highp float; out vec4 o; void main() { o = vec4(1.); }'); out.most = 'linked'; } catch (e) { out.most = String(e); } }
 
-  return out;
+  return JSON.stringify(out);
 }"""
 
 
@@ -168,7 +173,8 @@ def probe(options: dict) -> dict:
         try:
             page = browser.new_page()
             page.goto("data:text/html,<!doctype html><title>webgl</title>")
-            return page.evaluate(PROBE)
+            # In the page's world: Playwright's own cannot read a Uint32Array of the page.
+            return json.loads(page.evaluate("mw:" + PROBE))
         finally:
             browser.close()
 
@@ -176,7 +182,8 @@ def probe(options: dict) -> dict:
 def main() -> int:
     from camoufox.utils import launch_options
     host = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
-    options = launch_options(**launch_kwargs(os=host, config={"aliasmode:canvasSeed": 1234567}, i_know_what_im_doing=True))
+    options = launch_options(**launch_kwargs(os=host, config={"aliasmode:canvasSeed": 1234567}, i_know_what_im_doing=True,
+                                             main_world_eval=True))
     first, second = probe(options), probe(options)
     other, none = probe(with_seed(options, 7654321)), probe(with_seed(options, None))
     print(f"  seed 1234567: {json.dumps(first)}")
@@ -197,6 +204,8 @@ def main() -> int:
             failures.append(f"one shape at two places is two pictures (plain, anti-aliased): {run['moved']} px")
         if run["uniforms"] != ["shift"]:
             failures.append(f"the program lists other uniforms than its own: {run['uniforms']}")
+        if run["members"] != {"One": ["a", "b"], "Two": ["c"]}:
+            failures.append(f"a uniform block names uniforms that are not its members: {run['members']}")
         if run["captured"]:
             failures.append(f"{run['captured']} captured gl_Position values differ from what the shader wrote")
         if run["most"] != "linked":
