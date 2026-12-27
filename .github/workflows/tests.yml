@@ -1009,6 +1009,9 @@ jobs:
       # namespace, which Ubuntu's AppArmor denies to programs without a profile.
       - if: matrix.leg == 'spoofing'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # The WebGPU guards need a Vulkan driver.
+      - if: matrix.leg == 'spoofing'
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
       # AliasMode packages carry no font sets (ci/tribal-rules.yml:
       # aliasmode-font-packs): a guard whose identity is another OS's takes
       # that OS's pack, the one the app pins (firefox-fonts.ts).
