@@ -1102,18 +1102,20 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
      // The family's face list was already initialized, but if aLoadCmaps is
      // true we also want to eagerly load character maps. This is used when a
      // child process is doing SearchAllFontsForChar, to have the parent load
-@@ -2346,9 +2420,7 @@ void gfxPlatformFontList::MaybeRemoveCmap(gfxCharacterMap* aCharMap,
+@@ -2346,9 +2420,9 @@ void gfxPlatformFontList::MaybeRemoveCmap(gfxCharacterMap* aCharMap,
  // document's context presents, or None to resolve it as the host does. Chrome
  // documents are not reachable by the page and keep the host's: pointing the
  // browser's own UI at a family from another OS leaves it falling back to the
 -// default serif font (daijro/camoufox#695). So does a native identity: on macOS
 -// the real system font is -apple-system (SF Pro), which Helvetica does not
 -// match (measured 2026-09-14: ascent 16 vs 13, 537.6 vs 526.6 px).
-+// default serif font (daijro/camoufox#695). So does a native identity.
++// default serif font (daijro/camoufox#695). So does a macOS identity on a Mac.
++// The menu font of Windows is a setting of the user, which would be the same in
++// all profiles of the computer: a Windows identity shows the default font.
  static MaskConfig::SpoofedOS SystemUISpoofedOS(
      FontVisibilityProvider* aFontVisibilityProvider) {
    using MaskConfig::SpoofedOS;
-@@ -2381,6 +2453,102 @@ bool gfxPlatformFontList::IsLinuxIdentity(
+@@ -2379,6 +2453,104 @@ bool gfxPlatformFontList::IsLinuxIdentity(
           MaskConfig::SpoofedOS::Linux;
  }
  
@@ -1123,12 +1125,14 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
 +  const auto os = aFontVisibilityProvider
 +                      ? SystemUISpoofedOS(aFontVisibilityProvider)
 +                      : MaskConfig::SpoofedOS::None;
-+#ifdef MOZ_WIDGET_GTK
-+  if (os == MaskConfig::SpoofedOS::Linux) {
-+    return MaskConfig::SpoofedOS::None;
-+  }
++#if defined(MOZ_WIDGET_GTK)
++  constexpr auto kHost = MaskConfig::SpoofedOS::Linux;
++#elif defined(XP_WIN)
++  constexpr auto kHost = MaskConfig::SpoofedOS::Windows;
++#else
++  constexpr auto kHost = MaskConfig::SpoofedOS::MacOS;
 +#endif
-+  return os;
++  return os == kHost ? MaskConfig::SpoofedOS::None : os;
 +}
 +
 +/* static */
@@ -1216,7 +1220,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
  #ifdef MOZ_WIDGET_GTK
  // AliasMode: the keywords named "Ubuntu" on every host, a family most hosts do
  // not have (Ubuntu 24.04's own is "Ubuntu Sans") and no font list named: a page
-@@ -2417,9 +2585,16 @@ static void GetSystemUIFontFamilies(
+@@ -2415,9 +2587,16 @@ static void GetSystemUIFontFamilies(
      FontVisibilityProvider* aFontVisibilityProvider,
      [[maybe_unused]] nsAtom* aLangGroup, nsTArray<nsCString>& aFamilies) {
    switch (SystemUISpoofedOS(aFontVisibilityProvider)) {
@@ -1235,7 +1239,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
      case MaskConfig::SpoofedOS::Windows:
        *aFamilies.AppendElement() = "Segoe UI"_ns;
        return;
-@@ -2879,8 +3054,22 @@ FontFamily gfxPlatformFontList::GetDefaultFont(
+@@ -2877,8 +3056,22 @@ FontFamily gfxPlatformFontList::GetDefaultFont(
  FontFamily gfxPlatformFontList::GetDefaultFontLocked(
      FontVisibilityProvider* aFontVisibilityProvider,
      const gfxFontStyle* aStyle) {

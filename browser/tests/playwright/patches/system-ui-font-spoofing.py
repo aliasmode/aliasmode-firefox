@@ -4,6 +4,8 @@ Verify the system-ui font spoofing patch (system-ui-font-spoofing.patch).
 The patch reads navigator.platform from MaskConfig and returns the appropriate
 system font for GetSystemUIFontFamilies(): Helvetica for macOS, Segoe UI for
 Windows. Without it, Linux spoofing macOS resolves system-ui to "Sans" via GTK.
+A Windows identity on Windows showed the menu font of the user's settings, the
+same in all profiles of the computer; `ui.font.menu` stands for that setting.
 
 Usage:
     python browser/tests/playwright/patches/system-ui-font-spoofing.py
@@ -63,7 +65,8 @@ async def test_os(target_os: str) -> bool:
         print(f"  SKIP: no expected system-ui font for {target_os}")
         return True
 
-    async with launch_camoufox(os=target_os) as (page, config):
+    prefs = {"ui.font.menu": "Courier New"} if target_os == "windows" else {}
+    async with launch_camoufox(os=target_os, firefox_user_prefs=prefs) as (page, config):
         platform = config.get("navigator.platform", "unknown")
         result = await page.evaluate(MEASURE_TEXT_JS)
 

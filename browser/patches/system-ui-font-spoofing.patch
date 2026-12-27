@@ -10,7 +10,7 @@ index 42b2b42650..b0aac2e38a 100644
  #include "mozilla/gfx/2D.h"
  #include "mozilla/gfx/Logging.h"
  #include "mozilla/glean/GfxMetrics.h"
-@@ -2298,9 +2299,57 @@ void gfxPlatformFontList::MaybeRemoveCmap(gfxCharacterMap* aCharMap,
+@@ -2325,9 +2326,55 @@ void gfxPlatformFontList::MaybeRemoveCmap(gfxCharacterMap* aCharMap,
    }
  }
  
@@ -36,9 +36,7 @@ index 42b2b42650..b0aac2e38a 100644
 +#ifndef XP_MACOSX
 +    case SpoofedOS::MacOS:
 +#endif
-+#ifndef XP_WIN
 +    case SpoofedOS::Windows:
-+#endif
 +    case SpoofedOS::Linux:
 +      return os;
 +    default:
@@ -68,7 +66,7 @@ index 42b2b42650..b0aac2e38a 100644
    // TODO: On macOS, use CTCreateUIFontForLanguage or such thing (though the
    // code below ends up using [NSFont systemFontOfSize: 0.0].
    nsFont systemFont;
-@@ -2428,12 +2477,23 @@ gfxPlatformFontList::GetPrefFontsLangGroupLocked(
+@@ -2455,12 +2502,23 @@ gfxPlatformFontList::GetPrefFontsLangGroupLocked(
    }
  
    auto index = static_cast<size_t>(aGenericType);
@@ -94,7 +92,7 @@ index 42b2b42650..b0aac2e38a 100644
    }
    return prefFonts;
  }
-@@ -3028,6 +3088,11 @@ void gfxPlatformFontList::ClearLangGroupPrefFontsLocked() {
+@@ -3054,6 +3112,11 @@ void gfxPlatformFontList::ClearLangGroupPrefFontsLocked() {
        pref = nullptr;
      }
    }

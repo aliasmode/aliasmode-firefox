@@ -11,9 +11,9 @@ from typing import Optional
 
 
 @asynccontextmanager
-async def launch_camoufox(os: str = "macos", headless: bool = True):
+async def launch_camoufox(os: str = "macos", headless: bool = True, **options):
     """
-    Launch Camoufox with a random preset.
+    Launch Camoufox with a random preset, and with `options` for AsyncCamoufox.
 
     Yields (page, fingerprint_config) — the config dict lets tests check
     what values were sent to the browser.
@@ -27,6 +27,7 @@ async def launch_camoufox(os: str = "macos", headless: bool = True):
         headless=headless,
         os=os,
         executable_path=str(resolve_binary()),
+        **options,
     ) as browser:
         context = await browser.new_context(**fp["context_options"])
         await context.add_init_script(fp["init_script"])
