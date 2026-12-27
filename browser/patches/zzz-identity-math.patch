@@ -112,6 +112,29 @@ diff --git a/dom/svg/SVGMatrix.cpp b/dom/svg/SVGMatrix.cpp
    if (!std::isfinite(ta)) {
      aRv.ThrowInvalidAccessError("Invalid angle");
      return nullptr;
+diff --git a/dom/svg/SVGMotionSMILType.cpp b/dom/svg/SVGMotionSMILType.cpp
+--- a/dom/svg/SVGMotionSMILType.cpp
++++ b/dom/svg/SVGMotionSMILType.cpp
+@@ -8,6 +8,7 @@
+ 
+ #include <math.h>
+ 
++#include "ClaimedMath.h"
+ #include "gfx2DGlue.h"
+ #include "mozilla/SMILValue.h"
+ #include "mozilla/gfx/Point.h"
+@@ -215,8 +216,9 @@ inline static void GetAngleAndPointAtDistance(
+     aPoint = aPath->ComputePointAtLength(aDistance, &tangent);
+     // The tangent of a zero-length path is undefined, so rotate="auto" must not
+     // fall back to the angle of the position vector.
+-    float tangentAngle =
+-        aPath->ComputeLength() == 0.f ? 0.f : atan2(tangent.y, tangent.x);
++    float tangentAngle = aPath->ComputeLength() == 0.f
++                             ? 0.f
++                             : ClaimedMath::Atan2(tangent.y, tangent.x);
+     if (aRotateType == RotateType::Auto) {
+       aRotateAngle = tangentAngle;
+     } else {
 diff --git a/dom/svg/SVGTransform.cpp b/dom/svg/SVGTransform.cpp
 --- a/dom/svg/SVGTransform.cpp
 +++ b/dom/svg/SVGTransform.cpp
@@ -233,6 +256,28 @@ diff --git a/gfx/2d/Matrix.h b/gfx/2d/Matrix.h
  
      // sin(aTheta / 2) * cos(aTheta / 2)
      double sc = sinTheta / 2;
+diff --git a/layout/svg/SVGTextFrame.cpp b/layout/svg/SVGTextFrame.cpp
+--- a/layout/svg/SVGTextFrame.cpp
++++ b/layout/svg/SVGTextFrame.cpp
+@@ -12,6 +12,7 @@
+ #include <numbers>
+ #include <numeric>
+ 
++#include "ClaimedMath.h"
+ #include "DOMSVGPoint.h"
+ #include "SVGAnimatedNumberList.h"
+ #include "SVGContentUtils.h"
+@@ -5064,8 +5065,8 @@ void SVGTextFrame::DoTextPathLayout() {
+       } else {
+         pt = path->ComputePointAtLength(Float(midx), &tangent);
+       }
+-      Float rotation = vertical ? atan2f(-tangent.x, tangent.y)
+-                                : atan2f(tangent.y, tangent.x);
++      Float rotation = vertical ? ClaimedMath::Atan2(-tangent.x, tangent.y)
++                                : ClaimedMath::Atan2(tangent.y, tangent.x);
+       Point normal(-tangent.y, tangent.x);  // Unit vector normal to the point.
+       Point offsetFromPath = normal * (vertical ? -mPositions[i].mPosition.x
+                                                 : mPositions[i].mPosition.y);
 diff --git a/servo/components/style/color/convert.rs b/servo/components/style/color/convert.rs
 --- a/servo/components/style/color/convert.rs
 +++ b/servo/components/style/color/convert.rs

@@ -54,6 +54,8 @@ LISTS = r"""() => {
   const angle = (sum) => set("rotate", `calc(rem(${sum}, 4096deg))`);
   const color = (value) => { set("color", value); return getComputedStyle(box).color; };
   const canvas = document.createElement("canvas").getContext("2d");
+  svg.innerHTML = '<path id="line"/><text font-size="10"><textPath href="#line">i</textPath></text><g/>';
+  const [line, text, group] = svg.children;
   return {
     "sin": list(1, 400, () => width(`sin(${random(-8, 8)}) * ${2 ** 27}`)),
     "cos": list(5, 400, () => width(`cos(${random(-4e9, 4e9)}) * ${2 ** 27}`)),
@@ -70,6 +72,8 @@ LISTS = r"""() => {
     "DOMMatrix skew": list(55, 400, () => bits(new DOMMatrix().skewX(random(-89, 89)).c)),
     "canvas rotate": list(58, 400, () => { canvas.resetTransform(); canvas.rotate(random(-8, 8)); return plane(canvas.getTransform()); }),
     "SVGMatrix vector": list(60, 100, () => plane(svg.createSVGMatrix().rotateFromVector(random(-20, 20), random(-20, 20)))),
+    "text on a path": list(111, 400, () => { line.setAttribute("d", `M0 0 L${random(-90, 90)} ${random(-90, 90)}`); return bits(text.getRotationOfChar(0)); }),
+    "motion on a path": list(115, 60, () => { group.innerHTML = `<animateMotion path='M0 0 L${random(-90, 90)} ${random(-90, 90)}' rotate='auto' dur='1s' fill='freeze'/>`; svg.setCurrentTime(2); const m = group.getCTM(); return [bits(m.a), bits(m.b)]; }),
     "pointer": list(64, 200, () => { const e = new PointerEvent("pointermove", {tiltX: Math.round(random(-89, 89)), tiltY: Math.round(random(-89, 89))}); return [bits(e.altitudeAngle), bits(e.azimuthAngle)]; }),
   };
 }"""
@@ -90,6 +94,8 @@ STOCK = {
     "DOMMatrix skew": ("8e91efe93b71adec", "1dffe7b66f7495ad"),
     "canvas rotate": ("dc1f5865ad2130e4", "27f82e533a46cf86"),
     "SVGMatrix vector": ("92b842cb6c29edda", "81ed2ac6cfc2815b"),
+    "text on a path": ("dd4be5a0d9e17903", "3600ed9dd7522992"),
+    "motion on a path": ("67751c73a4a8dbc4", "cd41e1be1d50dae5"),
     "pointer": ("775af008c01ab84d", "5070fc410daf1975"),
 }
 HOST = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
