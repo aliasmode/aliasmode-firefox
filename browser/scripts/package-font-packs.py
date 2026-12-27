@@ -224,6 +224,8 @@ def with_new_pingfang(data, new):
         for table in font['cmap'].tables:
             if table.format != 14:
                 table.cmap = {c: glyph for c, glyph in table.cmap.items() if c in characters}
+        # Firefox makes a text field as wide as the widest letter allows.
+        font['hhea'].advanceWidthMax = face['hhea'].advanceWidthMax
         if name.startswith('.'):
             for number in ('ascent', 'descent', 'lineGap'):
                 setattr(font['hhea'], number, getattr(face['hhea'], number))
