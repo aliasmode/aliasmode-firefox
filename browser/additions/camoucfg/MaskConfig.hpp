@@ -518,20 +518,12 @@ inline bool SequentialEphemeralPorts(SpoofedOS aOS = GetSpoofedOS()) {
   return aOS == SpoofedOS::Windows;
 }
 
-inline constexpr bool HostSequentialEphemeralPorts() {
-#if defined(XP_WIN)
-  return true;
-#else
-  return false;
-#endif
-}
-
-// AliasMode: the first of aCount ports a kernel would give sockets bound one
-// after another, in aRange. At random, or in sequence: one counter per process
-// starts at a random point of the range, and now and then a port is skipped,
-// as other programs on the machine take some in between.
+// AliasMode: the port in aRange that a kernel would give the next socket. At
+// random, or in sequence: one counter per process starts at a random point of
+// the range, and now and then a port is skipped, as other programs on the
+// machine take some in between.
 inline uint16_t NextEphemeralPort(std::pair<uint16_t, uint16_t> aRange,
-                                  bool aSequential, uint32_t aCount = 1) {
+                                  bool aSequential) {
   const uint32_t span = uint32_t(aRange.second - aRange.first) + 1u;
   if (!aSequential) {
     return uint16_t(aRange.first + mozilla::RandomUint64OrDie() % span);
@@ -544,7 +536,7 @@ inline uint16_t NextEphemeralPort(std::pair<uint16_t, uint16_t> aRange,
         offset ? offset - 1 : uint32_t(mozilla::RandomUint64OrDie() % span);
     const uint32_t skip = mozilla::RandomUint64OrDie() % 8 == 0 ? 1 : 0;
     start = (start + skip) % span;
-    next = (start + aCount) % span + 1;
+    next = (start + 1) % span + 1;
     if (sNext.compare_exchange_weak(offset, next)) {
       return uint16_t(aRange.first + start);
     }
