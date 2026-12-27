@@ -207,7 +207,7 @@ diff --git a/dom/canvas/WebGLContextValidate.cpp b/dom/canvas/WebGLContextValida
  #include "WebGLBuffer.h"
  #include "WebGLContext.h"
  #include "WebGLFormats.h"
-@@ -474,6 +475,71 @@ bool WebGLContext::InitAndValidateGL(FailureReason* const out_failReason) {
+@@ -474,6 +475,87 @@ bool WebGLContext::InitAndValidateGL(FailureReason* const out_failReason) {
      }
    }
  
@@ -272,6 +272,22 @@ diff --git a/dom/canvas/WebGLContextValidate.cpp b/dom/canvas/WebGLContextValida
 +          (MaskConfig::ClaimedOS() != MaskConfig::SpoofedOS::None ||
 +           samples != gl->GetIntAs<GLint>(LOCAL_GL_MAX_SAMPLES))) {
 +        mStatedMaxSamples = uint32_t(samples);
++      }
++      // ANGLE draws four views on Direct3D, whatever the card.
++      if (MaskConfig::ClaimedOS() == MaskConfig::SpoofedOS::Windows) {
++        limits.maxMultiviewLayers = 4;
++      }
++    }
++    // Every driver starts with stencil masks of its own: all 32 bits with ANGLE
++    // and NVIDIA's OpenGL, 8 with Mesa.
++    if (const auto claimed = MaskConfig::ClaimedOS();
++        claimed != MaskConfig::SpoofedOS::None) {
++      const auto mask = claimed == MaskConfig::SpoofedOS::Linux
++                            ? stated(LOCAL_GL_STENCIL_WRITEMASK)
++                            : int64_t(UINT32_MAX);
++      if (mask > 0) {
++        mStencilValueMaskFront = mStencilValueMaskBack = GLuint(mask);
++        mStencilWriteMaskFront = mStencilWriteMaskBack = GLuint(mask);
 +      }
 +    }
 +  }
@@ -359,7 +375,22 @@ diff --git a/gfx/gl/GLContext.cpp b/gfx/gl/GLContext.cpp
  #include "OGLShaderProgram.h"  // for ShaderProgramType
  #include "ScopedGLHelpers.h"
  #include "SharedSurfaceGL.h"
-@@ -931,19 +932,24 @@ bool GLContext::InitImpl() {
+@@ -798,10 +799,13 @@ bool GLContext::InitImpl() {
+       MarkUnsupported(GLFeature::standard_derivatives);
+     }
+ 
+-    if (Renderer() == GLRenderer::MicrosoftBasicRenderDriver) {
++    if (Renderer() == GLRenderer::MicrosoftBasicRenderDriver &&
++        MaskConfig::ClaimedOS() == MaskConfig::SpoofedOS::None) {
+       // Bug 978966: on Microsoft's "Basic Render Driver" (software renderer)
+       // multisampling hardcodes blending with the default blendfunc, which
+       // breaks WebGL.
++      // AliasMode: every card of another OS has it, and the driver of today
++      // blends right (Chrome multisamples on it too).
+       MarkUnsupported(GLFeature::framebuffer_multisample);
+     }
+ 
+@@ -931,19 +935,24 @@ bool GLContext::InitImpl() {
    if (mWorkAroundDriverBugs) {
      int maxTexSize = INT32_MAX;
      int maxCubeSize = INT32_MAX;

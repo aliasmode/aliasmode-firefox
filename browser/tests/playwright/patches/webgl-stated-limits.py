@@ -12,6 +12,11 @@ lists [8, 4, 2, 1] or more. A program that uses more than the stated GPU has
 does not link, with the log of ANGLE: before, a Windows identity on Linux linked
 17 textures and 13 uniform blocks next to limits of 16 and 12.
 
+Three values that only the driver of the host decided follow the claimed OS
+too: a new context has 32-bit stencil masks with ANGLE (Mesa: 8 bits), Direct3D
+has four views, and Microsoft's software renderer keeps antialiasing for a card
+of another OS.
+
 Checks (headless), on launches that state a GeForce GTX 980 on Linux (32
 samples, sizes of 32768), an Apple M1 on macOS (4 samples, sizes of 8192) and a
 GeForce GTX 980 on Windows (8 samples): RGBA8 lists every power of two from MAX_SAMPLES
@@ -21,6 +26,8 @@ sample draws two shades and more draw edges; MAX_VIEWPORT_DIMS and the vertex
 vectors read as stated, four components to a vector; storage at a reported
 size succeeds while one above it fails; and on the Windows launch, whose limits
 every host reaches, a program links and a buffer binds at a limit and not above.
+A Windows or macOS launch on another OS starts with that OS's stencil masks and
+reads back the masks a page sets.
 
     python browser/tests/playwright/patches/webgl-stated-limits.py
 """
@@ -44,12 +51,19 @@ PROGRAMS = {
     "MAX_UNIFORM_BLOCK_SIZE": (0x8A30, 16384, "Size of uniform block B in VERTEX shader exceeds GL_MAX_UNIFORM_BLOCK_SIZE (16384)\n"),
 }
 INVALID_VALUE, INVALID_OPERATION = 0x0501, 0x0502
+HOST = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
 
 PROBE = """() => {
   const gl = document.createElement('canvas').getContext('webgl2');
   if (!gl) return JSON.stringify({ error: 'no webgl2' });
   const error = (call) => { while (gl.getError()); call(); return gl.getError(); };
   const make = (type, text) => { const s = gl.createShader(type); gl.shaderSource(s, text); gl.compileShader(s); return s; };
+  const masks = () => [gl.STENCIL_WRITEMASK, gl.STENCIL_BACK_WRITEMASK, gl.STENCIL_VALUE_MASK, gl.STENCIL_BACK_VALUE_MASK]
+    .map(name => gl.getParameter(name));
+  const views = gl.getExtension('OVR_multiview2');
+  const start = { masks: masks(), antialias: gl.getContextAttributes().antialias, views: views && gl.getParameter(views.MAX_VIEWS_OVR) };
+  gl.stencilMask(15); gl.stencilFunc(gl.ALWAYS, 0, 60);
+  start.set = masks();
   const p = gl.createProgram();
   gl.attachShader(p, make(gl.VERTEX_SHADER, `#version 300 es
     void main() { gl_Position = vec4(vec2[3](vec2(-0.9, -0.8), vec2(0.8, -0.7), vec2(0.1, 0.9))[gl_VertexID], 0.0, 1.0); }`));
@@ -79,7 +93,7 @@ PROBE = """() => {
     return { at, of, shades: new Set(pixels.filter((_, i) => i % 4 === 0)).size };
   };
   const counts = Array.from(gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA8, gl.SAMPLES));
-  const out = { counts, drawn: Object.fromEntries([...counts, 3].map(n => [n, drawn(n)])) };
+  const out = { start, counts, drawn: Object.fromEntries([...counts, 3].map(n => [n, drawn(n)])) };
 
   gl.bindRenderbuffer(gl.RENDERBUFFER, gl.createRenderbuffer());
   gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
@@ -139,10 +153,21 @@ ERRORS = {"MAX_SAMPLES": INVALID_OPERATION, "MAX_RENDERBUFFER_SIZE": INVALID_VAL
 PNAMES = {"MAX_SAMPLES": MAX_SAMPLES, "MAX_RENDERBUFFER_SIZE": MAX_RENDERBUFFER_SIZE, "MAX_TEXTURE_SIZE": MAX_TEXTURE_SIZE}
 
 
-def check(label, limits, smallest, every_host, got):
+def check(label, os_name, limits, smallest, every_host, got):
     if "error" in got:
         return [f"{label}: {got['error']}"]
     errors = []
+    start = got["start"]
+    print(f"  {label} new context: {start}")
+    if start["set"] != [15, 15, 60, 60]:
+        errors.append(f"{label}: stencil masks set to 15 and 60 read {start['set']}")
+    if os_name != HOST:
+        if not start["antialias"]:
+            errors.append(f"{label}: a canvas is not antialiased")
+        if os_name != "linux" and start["masks"] != [0xFFFFFFFF] * 4:
+            errors.append(f"{label}: a new context has the stencil masks {start['masks']}")
+        if os_name == "windows" and start["views"] != 4:
+            errors.append(f"{label} MAX_VIEWS_OVR: {start['views']}, Direct3D has 4")
     for name, pname in PNAMES.items():
         g, want = got[name], limits[pname]
         print(f"  {label} {name}: {g['limit']} (stated {want}), at it {g['at']:#x}, above it {g['above']:#x}")
@@ -196,7 +221,7 @@ def main() -> int:
                                       main_world_eval=True)) as browser:
             page = browser.new_page()
             page.goto("about:blank")
-            errors += check(label, limits, smallest, every_host, json.loads(page.evaluate("mw:" + PROBE)))
+            errors += check(label, os_name, limits, smallest, every_host, json.loads(page.evaluate("mw:" + PROBE)))
     for e in errors:
         print(f"FAIL: {e}")
     if errors:

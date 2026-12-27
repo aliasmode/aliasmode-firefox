@@ -561,6 +561,7 @@ rules:
       - "fpgen Linux WebGL2 records: [1, 1] on 97%, the driver's range on the 3% without EXT_depth_clamp (GLES drivers, where Firefox reads it)"
       - "fpgen Linux records for the GeForce GTX 480 and 980 also differ in WebGL1 and WebGL2 ALIASED_POINT_SIZE_RANGE, a 146 compatibility-profile value; CreepJS flags any mirrored non-string WebGL1/WebGL2 parameter that differs"
       - "browser/tests/playwright/patches/stock-gpu-parity.py fails on the 146-style WebGL1 range on Linux, on a hardware GPU and on llvmpipe, and passes with the fix"
+      - "the first stencil masks of stock 163.0b7 are 0xFFFFFFFF on Windows (Direct3D 11, WARP) and macOS 26 (Metal, M1) and 0xFF on Linux llvmpipe; fpgen's Linux records have 0xFFFFFFFF for NVIDIA's driver and 0xFF for Mesa"
       - "Firefox 159 (bug 1735401) exposes EXT_texture_norm16 on WebGL2, no longer behind webgl.enable-draft-extensions: stock 159.0 on M1 (headless) and on Linux llvmpipe (Xvfb) list it on WebGL2 and not WebGL1; stock 158.0.1 on the same Linux and 146.0 on the same M1 list it on neither. dom/canvas/WebGLExtensions.cpp's IsSupported needs GLFeature::texture_norm16, core in desktop GL 3.1"
       - "Firefox 159 caps WebGL2 MAX_UNIFORM_BLOCK_SIZE at 64 KiB (WebGL2ContextState.cpp, kMaxUniformBlockSize): on one Linux AMD machine, stock 146 reports 4294967292 and stock 159.0 65536, and stock-gpu-parity.py failed on the recording's 4120744960 until the launchers applied the cap"
       - "Firefox 159 adds EXT_clip_control (GLFeature::clip_control, GL 4.5) and EXT_texture_mirror_clamp_to_edge (GL 4.4) to WebGL1 and WebGL2: stock 159.0 on Linux llvmpipe, x86_64 and aarch64, lists both where 158.0.1 lists neither, and stock 159.0 on M1 lists neither. 159's third_party/angle renderer11_utils.cpp sets textureMirrorClampToEdgeEXT on every D3D11 device and clipControlEXT from feature level 10_0"
@@ -576,7 +577,8 @@ rules:
       for WebGL2 for every parameter both contexts report (the line width
       range, the point size range...), which is right for core profiles and
       GLES drivers alike. Live state that also changed (the stencil masks) is answered by
-      the real context and needs nothing. stock-gpu-parity finds the next
+      the real context, which starts with the claimed OS's masks on another OS
+      (webgl-stated-limits.patch). stock-gpu-parity finds the next
       drift: it fails where stock Firefox of the recorded release and of the
       shipped one differ on the same machine and Camoufox does not follow the
       shipped one.
