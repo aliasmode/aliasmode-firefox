@@ -175,7 +175,12 @@ float ClaimedMath_Exp(float x) {
                                            : Round(std::exp(double{x}));
 }
 
-float ClaimedMath_Ln(float x) { return Round(std::log(double{x})); }
+float ClaimedMath_Ln(float x) {
+  const Library& claimed = *ClaimedLibrary();
+  return claimed.logf && x >= 0x1p-126f && std::isfinite(x)
+             ? claimed.logf(x)
+             : Round(std::log(double{x}));
+}
 
 float ClaimedMath_Powf(float x, float y) {
   const Library& claimed = *ClaimedLibrary();

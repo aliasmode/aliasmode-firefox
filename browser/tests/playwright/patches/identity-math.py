@@ -121,9 +121,9 @@ def main() -> int:
         print(f"{'FAIL' if wrong else 'ok  '} {os_name} identity: {len(STOCK) - len(wrong)} of {len(STOCK)} lists {wrong}")
         failures += bool(wrong)
     if HOST == "linux":
-        # The positive control: this host's own library has other last bits.
+        # The positive control: this host's own library has other last bits. Only these sines are the same as on macOS.
         got = digests("linux")
-        same = [name for name, stock in STOCK.items() if got[name] in stock]
+        same = [name for name, stock in STOCK.items() if name != "sin" and got[name] in stock]
         print(f"{'FAIL' if same else 'ok  '} linux identity: the C library of this computer {same}")
         failures += bool(same)
     return 1 if failures else 0

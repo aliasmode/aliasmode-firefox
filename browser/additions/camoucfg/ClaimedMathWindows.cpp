@@ -166,6 +166,25 @@ constexpr auto kAtanRest = std::to_array<double>({
 });
 // clang-format on
 
+// ln(1 + i / 256), from the series of the inverse hyperbolic tangent of
+// i / (512 + i), with 100 bits behind the point.
+constexpr auto kLogs = [] {
+  std::array<double, 257> logs{};
+  for (unsigned i = 0; i < logs.size(); i++) {
+    unsigned __int128 power =
+        (static_cast<unsigned __int128>(2) << 100) * i / (512 + i);
+    unsigned __int128 sum = 0;
+    for (unsigned n = 1; power; n += 2) {
+      sum += power / n;
+      power = power * i / (512 + i) * i / (512 + i);
+    }
+    logs[i] = static_cast<double>(static_cast<uint64_t>(sum >> 47)) * 0x1p-53 +
+              static_cast<double>(static_cast<uint64_t>(sum) & 0x7fffffffffff) *
+                  0x1p-100;
+  }
+  return logs;
+}();
+
 struct Windows {
   static double Sin(double x) { return ucrt_sin(x); }
   static SineAndCosine<double> SinAndCos(double x) {
@@ -267,6 +286,20 @@ struct Windows {
   }
 
   // The sine and the cosine of r in [-pi/4, pi/4], good enough for a float.
+  // x = n pi/2 + r for x > 0, good enough for a float.
+  struct Short {
+    double r;
+    int n;
+  };
+  MOZ_ALWAYS_INLINE static Short ShortReduced(double x) {
+    if (x >= 16779436) {
+      const Reduced a = ReduceByHalfPi(x);
+      return {a.r, a.quadrant};
+    }
+    const int n = static_cast<int>(Fma(x, 0x1.45f306dc9c883p-1, 0.5));
+    return {Fma(-n, 0x1.921fb544p+0, x) - n * 0x1.0b4611a626331p-34, n};
+  }
+
   MOZ_ALWAYS_INLINE static double ShortSin(double r) {
     const double z = r * r;
     return Fma(Polynomial<4>({0x1.71de3a556c734p-19, -0x1.a01a01a01a01ap-13,
@@ -292,13 +325,7 @@ struct Windows {
     double sine;
     double cosine;
     if (ay > kHalfPi / 2) {
-      int n = static_cast<int>(Fma(ay, 0x1.45f306dc9c883p-1, 0.5));
-      double r = Fma(-n, 0x1.921fb544p+0, ay) - n * 0x1.0b4611a626331p-34;
-      if (ay >= 16779436) {
-        const Reduced a = ReduceByHalfPi(ay);
-        n = a.quadrant;
-        r = a.r;
-      }
+      const auto [r, n] = ShortReduced(ay);
       sine = n & 1 ? ShortCos(r) : ShortSin(r);
       sine = NegateIf((x < 0) != ((n & 2) != 0), sine);
       cosine = NegateIf((n + 1) & 2, n & 1 ? ShortSin(r) : ShortCos(r));
@@ -310,6 +337,21 @@ struct Windows {
       cosine = Fma(-(y * 0.5), y, 1.0);
     }
     return {static_cast<float>(sine), static_cast<float>(cosine)};
+  }
+
+  MOZ_ALWAYS_INLINE static float Tanf(float x) {
+    const double ax = std::abs(double{x});
+    const auto [r, n] = ax > kHalfPi / 2 ? ShortReduced(ax) : Short{ax, 0};
+    const double z = r * r;
+    const double tangent =
+        Fma(z * r,
+            Fma(-0x1.19dba6efd6aadp-6, z, 0x1.8a8b0da56cb17p-2) /
+                Polynomial<3>({0x1.2e29003c692d9p-6, -0x1.07266d7b3511bp-1,
+                               0x1.27e84a3e73a2ep+0},
+                              z),
+            r);
+    return static_cast<float>(
+        NegateIf(std::signbit(x), n & 1 ? -1.0 / tangent : tangent));
   }
 
   // asin(x) / x - 1 with the square z of x in [0, 1/4].
@@ -373,6 +415,62 @@ struct Windows {
     const Root parts = Split(root, square);
     return Fma(tail, root + root, parts.tail + parts.tail) +
            (parts.head + parts.head);
+  }
+
+  // e^x
+  MOZ_ALWAYS_INLINE static float ShortExp(double x) {
+    constexpr double kShift = 0x1.8p52;
+    const double n = (x * 0x1.71547652b82fep6 + kShift) - kShift;
+    const double r = Fma(-n, 0x1.62e42fefa39efp-7, x);
+    const double scale = PowerOfTwo(static_cast<int>(n) * 2);
+    return static_cast<float>(
+        Fma(Fma(r * r, Fma(0x1.5555555555555p-3, r, 0.5), r), scale, scale));
+  }
+  MOZ_ALWAYS_INLINE static float Expf(float x) { return ShortExp(x); }
+
+  MOZ_ALWAYS_INLINE static float Logf(float x) {
+    if (const float r = x - 1; std::abs(r) < 0.0625f) {
+      const float u = r / (2 + r);
+      const float w = u + u;
+      const float z = w * w;
+      return r + Fma(Fma(z, 0x1.99999ap-7f, 0x1.555556p-4f), w * z, -(r * u));
+    }
+    const uint32_t bits = std::bit_cast<uint32_t>(x);
+    const uint32_t fraction = bits & 0x7fffff;
+    const int e = static_cast<int>(bits >> 23) - 127;
+    const uint32_t part = (fraction + 0x8000) >> 16;
+    const float nearest = 1 + part / 128.0f;
+    const float r =
+        (nearest - std::bit_cast<float>(fraction | 0x3f800000)) * (1 / nearest);
+    const float p = Fma(Fma(0x1.555556p-2f, r, 0.5f), r * r, r);
+    // The logarithm of |nearest| as the sum of two.
+    const double log = kLogs[2 * part];
+    const float head = std::bit_cast<float>(
+        std::bit_cast<uint32_t>(static_cast<float>(log)) & 0xfffff000);
+    const float rest =
+        static_cast<float>(Double(Bits(log - head) & ~uint64_t{0x1fffffff}));
+    return Fma(0x1.62ep-1f, e, head) + (Fma(0x1.0bfbe8p-15f, e, -p) + rest);
+  }
+
+  MOZ_ALWAYS_INLINE static float Powf(float x, float y) {
+    if (const double r = double{x} - 1; std::abs(r) < 0.0625) {
+      const double u = r / (r + 2);
+      const double w = u + u;
+      const double z = w * w;
+      const double cube = w * z;
+      const double high = z * 0x1.c8034c85dfffp-12 + 0x1.2492307f1519fp-9;
+      const double low = z * 0x1.9999999bac6d4p-7 + 0x1.55555555554e6p-4;
+      return ShortExp((r + (z * z * cube * high + cube * low - u * r)) * y);
+    }
+    const uint64_t fraction = Bits(x) & kFractionBits;
+    const uint64_t part = (fraction + 0x80000000000) >> 44;
+    const double nearest = 1 + static_cast<double>(part) / 256;
+    const double r =
+        (nearest - Double(fraction | 0x3ff0000000000000)) * (1 / nearest);
+    const double log = (Exponent(x) - 1023) * 0x1.62e42fefa39efp-1 +
+                       kLogs[part] -
+                       r * Fma(Fma(0x1.5555555555555p-2, r, 0.5), r, 1.0);
+    return ShortExp(log * y);
   }
 
   MOZ_ALWAYS_INLINE static float Cbrtf(float x) {
