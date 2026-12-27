@@ -90,6 +90,7 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
         "webrtc-proxy-local-network",
         "webrtc-proxy-no-udp-around",
         "webrtc-turn-tcp-gathering",
+        "windows-font-rules",
         "worker-config-reads",
     ),
     "automation": (

@@ -7,7 +7,9 @@ them in its own way. For an identity of Windows or macOS on another OS these
 numbers now come from the tables of the font by the rules of the claimed OS
 (gfxFont::InitClaimedMetrics: DirectWrite's numbers for Windows, HarfBuzz's for
 macOS), checked against stock Firefox for 98 families on Windows 11 and 22 on
-macOS. How the glyphs are drawn does not change.
+macOS. At the sizes that a font of East Asia has bitmaps for, Windows has whole
+pixels, as GDI. Only on macOS is a font of one width marked as such, which makes
+a text field narrower. How the glyphs are drawn does not change.
 
 diff --git a/gfx/thebes/gfxDWriteFonts.cpp b/gfx/thebes/gfxDWriteFonts.cpp
 --- a/gfx/thebes/gfxDWriteFonts.cpp
@@ -82,7 +84,15 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
  #include "gfxFont.h"
  
  #include "COLRFonts.h"
-@@ -48,6 +49,7 @@
+@@ -24,6 +25,7 @@
+ #include "gfxUserFontSet.h"
+ #include "mozilla/AppUnits.h"
+ #include "mozilla/DebugOnly.h"
++#include "mozilla/EndianUtils.h"
+ #include "mozilla/FontPropertyTypes.h"
+ #include "mozilla/HashTable.h"
+ #include "mozilla/Likely.h"
+@@ -48,6 +50,7 @@
  #include "nsTextRunTransformations.h"
  #include "nsUGenCategory.h"
  #include "nsUnicodeProperties.h"
@@ -90,7 +100,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
  #ifdef XP_WIN
  #  include "cairo-win32.h"
  #  include "gfxWindowsPlatform.h"
-@@ -1049,6 +1051,7 @@ gfxFont::~gfxFont() {
+@@ -1049,6 +1052,7 @@ gfxFont::~gfxFont() {
    delete mGraphiteShaper.exchange(nullptr);
    delete mMathTable.exchange(nullptr);
    delete mNonAAFont.exchange(nullptr);
@@ -98,7 +108,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
  
    if (auto* scaledFont = mAzureScaledFont.exchange(nullptr)) {
      scaledFont->Release();
-@@ -1066,6 +1069,12 @@ void gfxFont::InitMetrics() {
+@@ -1066,6 +1070,12 @@ void gfxFont::InitMetrics() {
      return;
    }
  
@@ -111,7 +121,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
    // Apply any size-adjust from the font enty to the given size; this may be
    // re-adjusted below if font-size-adjust is in effect.
    mAdjustedSize = GetAdjustedSize();
-@@ -1097,6 +1106,7 @@ void gfxFont::InitMetrics() {
+@@ -1097,6 +1107,7 @@ void gfxFont::InitMetrics() {
  #endif
  
    if (!mIsValid && InitMetricsFromPlatform()) {
@@ -119,7 +129,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
      mIsValid = true;
    }
  
-@@ -1147,6 +1157,7 @@ void gfxFont::InitMetrics() {
+@@ -1147,6 +1158,7 @@ void gfxFont::InitMetrics() {
        }
  #endif
        if (!mIsValid && InitMetricsFromPlatform()) {
@@ -127,7 +137,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
          mIsValid = true;
        }
        if (!mIsValid) {
-@@ -1166,7 +1177,7 @@ void gfxFont::InitMetrics() {
+@@ -1166,7 +1178,7 @@ void gfxFont::InitMetrics() {
    CalculateDerivedMetrics();
    SanitizeMetrics(mFontEntry->mIsBadUnderlineFont);
  
@@ -136,7 +146,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
      auto delta = GetSyntheticBoldOffset();
      mMetrics.spaceWidth += delta;
      mMetrics.aveCharWidth += delta;
-@@ -3518,6 +3529,15 @@ gfxFont::RunMetrics gfxFont::Measure(const gfxTextRun* aTextRun,
+@@ -3518,6 +3530,15 @@ gfxFont::RunMetrics gfxFont::Measure(const gfxTextRun* aTextRun,
      metrics.mBoundingBox.MoveByX(-extendLeftEdge);
    }
  
@@ -152,7 +162,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
    if (baselineOffset != 0) {
      metrics.mAscent -= baselineOffset;
      metrics.mDescent += baselineOffset;
-@@ -3791,7 +3811,7 @@ bool gfxFont::ShapeText(const void* aText,
+@@ -3791,7 +3812,7 @@ bool gfxFont::ShapeText(const void* aText,
  
  void gfxFont::PostShapingFixup(uint32_t aOffset, uint32_t aLength,
                                 bool aVertical, gfxShapedText* aShapedText) {
@@ -161,7 +171,18 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
      const Metrics& metrics = GetMetrics(aVertical ? nsFontMetrics::eVertical
                                                    : nsFontMetrics::eHorizontal);
      if (metrics.maxAdvance > metrics.aveCharWidth) {
-@@ -4723,6 +4743,207 @@ void gfxFont::CalculateDerivedMetrics() {
+@@ -4708,7 +4729,9 @@ void gfxFont::CalculateDerivedMetrics() {
+       mMetrics.maxAscent * mMetrics.emHeight / mMetrics.maxHeight;
+   mMetrics.emDescent = mMetrics.emHeight - mMetrics.emAscent;
+ 
+-  if (GetFontEntry()->IsFixedPitch()) {
++  // AliasMode: only on macOS does a font have this mark.
++  if (GetFontEntry()->IsFixedPitch() &&
++      MaskConfig::PageOS() == MaskConfig::SpoofedOS::MacOS) {
+     // Some Quartz fonts are fixed pitch, but there's some glyph with a bigger
+     // advance than the average character width... this forces
+     // those fonts to be recognized like fixed pitch fonts by layout.
+@@ -4723,6 +4746,271 @@ void gfxFont::CalculateDerivedMetrics() {
    }
  }
  
@@ -308,11 +329,36 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 +  mMetrics.capHeight =
 +      px(height(HB_OT_METRICS_TAG_CAP_HEIGHT, 'H', upem * 7 / 10));
 +
++  // A size that a font of East Asia has bitmaps for is a whole one, with the
++  // widths of GDI (gfxDWriteFontEntry::IsCJKFont and HasBitmapStrikeForSize).
++  mClaimedBitmapSize = 0;
++  const auto* pages = reinterpret_cast<const OS2Table*>(
++      data(os2Table, offsetof(OS2Table, sxHeight)));
++  constexpr uint32_t kEastAsianPages = 0x1f << 17;
++  if (pages && (uint32_t(pages->codePageRange1) & kEastAsianPages)) {
++    const int32_t size = NS_lround(mAdjustedSize);
++    if (HasBitmapsForSize(size)) {
++      mAdjustedSize = size;
++      mClaimedBitmapSize = size;
++      gfxFontEntry::AutoTable postTable(mFontEntry,
++                                        TRUETYPE_TAG('p', 'o', 's', 't'));
++      const auto* post = reinterpret_cast<const PostTable*>(
++          data(postTable, sizeof(PostTable)));
++      mClaimedLetterUnits = post && uint32_t(post->isFixedPitch)
++                                ? int16_t(pages->xAvgCharWidth)
++                                : 0;
++    }
++  }
++
 +  mMetrics.maxAdvance = px(uint16_t(hhea->advanceWidthMax));
-+  mMetrics.spaceWidth =
-+      mSpaceGlyph ? px(hb_font_get_glyph_h_advance(mDesignFont, mSpaceGlyph))
-+                  : 0.0;
-+  mMetrics.aveCharWidth = os2 ? px(int16_t(os2->xAvgCharWidth)) : 0.0;
++  if (mSpaceGlyph) {
++    mMetrics.spaceWidth =
++        mClaimedBitmapSize
++            ? GetClaimedGlyphAdvance(mSpaceGlyph) / 65536.0
++            : px(hb_font_get_glyph_h_advance(mDesignFont, mSpaceGlyph));
++  }
++  mMetrics.aveCharWidth =
++      os2 && !mClaimedBitmapSize ? px(int16_t(os2->xAvgCharWidth)) : 0.0;
 +  if (mMetrics.aveCharWidth < 1) {
 +    mMetrics.aveCharWidth = GetCharAdvance('x');
 +    if (mMetrics.aveCharWidth < 1) {
@@ -328,8 +374,47 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 +  mMetrics.strikeoutSize = px(number(HB_OT_METRICS_TAG_STRIKEOUT_SIZE));
 +}
 +
++bool gfxFont::HasBitmapsForSize(int32_t aSize) const {
++  gfxFontEntry::AutoTable table(mFontEntry, TRUETYPE_TAG('E', 'B', 'L', 'C'));
++  uint32_t length = 0;
++  const char* data = table ? hb_blob_get_data(table, &length) : nullptr;
++  constexpr uint32_t kHeader = 8, kStrike = 48;
++  if (length < kHeader || BigEndian::readUint32(data) != 0x00020000) {
++    return false;
++  }
++  const uint32_t count = std::min(BigEndian::readUint32(data + 4),
++                                  (length - kHeader) / kStrike);
++  for (uint32_t i = 0; i < count; i++) {
++    const char* strike = data + kHeader + i * kStrike;
++    if (uint8_t(strike[44]) == aSize && uint8_t(strike[45]) == aSize) {
++      // Three are the shades alone, as in Courier New.
++      return BigEndian::readUint16(strike + 42) >=
++             BigEndian::readUint16(strike + 40) + 3;
++    }
++  }
++  return false;
++}
++
 +int32_t gfxFont::GetClaimedGlyphAdvance(uint32_t aGID) const {
 +  int32_t units = hb_font_get_glyph_h_advance(mDesignFont, aGID);
++  if (mClaimedBitmapSize) {
++    // GDI makes whole pixels of the width. In a font of one width a wide
++    // character has twice those of a letter, and simulated bold adds one to
++    // every glyph. DirectWrite answers in font units of the whole size, and
++    // gfxDWriteFont makes whole pixels of these.
++    const double upem = mFontEntry->UnitsPerEm();
++    const auto pixels = [&](int32_t aUnits) {
++      return int32_t(floor(aUnits * mClaimedBitmapSize / upem + 0.5));
++    };
++    int32_t width = mClaimedLetterUnits && units == 2 * mClaimedLetterUnits
++                        ? 2 * pixels(mClaimedLetterUnits)
++                        : pixels(units);
++    if (mClaimedBoldUnits) {
++      width++;
++    }
++    units = NS_lround(width * upem / mClaimedBitmapSize);
++    return NS_lround(units * mFUnitsConvFactor) * 65536;
++  }
 +  hb_glyph_extents_t box;
 +  if (mClaimedBoldUnits && units > 0 &&
 +      hb_font_get_glyph_extents(mDesignFont, aGID, &box) && box.width) {
@@ -394,7 +479,7 @@ diff --git a/gfx/thebes/gfxFont.h b/gfx/thebes/gfxFont.h
    virtual bool GetGlyphBounds(uint16_t aGID, gfxRect* aBounds,
                                bool aTight = false) {
      return false;
-@@ -2453,6 +2468,23 @@ class gfxFont {
+@@ -2453,6 +2468,29 @@ class gfxFont {
    // InitMetricsFromSfntTables or equivalent platform code
    void CalculateDerivedMetrics();
  
@@ -409,6 +494,12 @@ diff --git a/gfx/thebes/gfxFont.h b/gfx/thebes/gfxFont.h
 +  hb_font_t* mDesignFont = nullptr;
 +  // What the bold of DirectWrite adds to a glyph with ink, in font units.
 +  int32_t mClaimedBoldUnits = 0;
++  // The whole size, if Windows measures the font as its bitmaps of that size.
++  int32_t mClaimedBitmapSize = 0;
++  // The width of a letter in font units, if the font has one for all.
++  int32_t mClaimedLetterUnits = 0;
++  // Whether the font has bitmaps for a size, and not of the shades alone.
++  bool HasBitmapsForSize(int32_t aSize) const;
 +  // Whether simulated bold moves the clusters apart, as in PostShapingFixup.
 +  bool mClaimedBoldTracking = false;
 +  // Whether the claimed OS gives the shaper the widths of the glyphs

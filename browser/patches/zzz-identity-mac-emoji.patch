@@ -259,9 +259,9 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 +                         EmojiTracking(mAdjustedSize) + 0.5)) *
 +           65536;
 +  }
-   hb_glyph_extents_t box;
-   if (mClaimedBoldUnits && units > 0 &&
-       hb_font_get_glyph_extents(mDesignFont, aGID, &box) && box.width) {
+   if (mClaimedBitmapSize) {
+     // GDI makes whole pixels of the width. In a font of one width a wide
+     // character has twice those of a letter, and simulated bold adds one to
 @@ -4917,6 +5071,17 @@ int32_t gfxFont::GetClaimedGlyphAdvance(uint32_t aGID) const {
  }
  
