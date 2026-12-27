@@ -53,7 +53,7 @@ be listed there.
 | `voice-spoofing.patch` | `voices`, `voices:speechd`, `voices:blockIfNotDefined` |
 | `webauthn-client-capabilities.patch` | the presenting context's OS via `NavigatorManager::GetSpoofedOS()` (no config key) |
 | `webauthn-uvpaa-macos.patch` | `navigator.platform` (the window's context's, through `NavigatorManager::GetSpoofedOS()`) |
-| `webgl-spoofing.patch` | `webGl:*`, `webGl2:*` |
+| `webgl-spoofing.patch` | `webGl:*`, `webGl2:*`, and the claimed OS (`MaskConfig::ClaimedOS`: with one, `WEBGL_provoking_vertex` works on Linux, where stock leaves it out) |
 | `webrtc-ip-spoofing.patch` | `webrtc:ipv4`, `webrtc:ipv6`, `navigator.platform` |
 | `windows-keyboard.patch` | `input:windowsKeyboard` (launch-wide: the shortcut tables and GTK's key handling are process-level) |
 | `zz-stock-cost-parity.patch` | `navigator.hardwareConcurrency`, `navigator.maxTouchPoints`, `screen.*` (re-orders the getters above so stock's work runs first) |
@@ -79,7 +79,7 @@ upstream patches because their context is the fully patched tree.
 | `macos-font-pack-gpu.patch` | (macOS: a process-scoped font, from `fonts/` or `aliasmode:fontsDir`, goes to the GPU process as data) |
 | `web-font-lookups.patch` | (hides dot-prefixed families from pages; needs `font-hijacker.patch`) |
 | `zz-network-closed-loopback-ports.patch` | `aliasmode:closedLoopbackPorts` (ports and `a-b` ranges, comma separated, that a page finds closed on loopback; adds `netwerk/base/ClosedLoopbackPorts.{h,cpp}`. The parent process holds one port bound on 127.0.0.1 and [::1] without listening, and a direct connection a page starts to a listed loopback port goes there: HTTP(S) and WebSocket in `nsHttpChannel::BeginConnect`, preconnects in `nsHttpHandler::SpeculativeConnectInternal`, TURN and ICE over TCP in `WebrtcTCPSocket`. The browser's own loads, extensions, local files, the driver and pages served from loopback are untouched; needs `webrtc-proxy-no-udp.patch` for its `WebrtcTCPSocket` context) |
-| `webgl-stated-limits.patch` | `webGl:parameters`, `webGl2:parameters` (read where the WebGL context runs, so a stated limit binds; takes the limits it binds out of `webgl-spoofing.patch`'s table, except the uniform and varying vectors, so `getParameter` reports the bound value; a program that uses more does not link, with ANGLE's log; sample counts and the viewport are the stated GPU's on every host), and the claimed OS (`MaskConfig::ClaimedOS`: no texture cap of macOS or of Intel on Linux) |
+| `webgl-stated-limits.patch` | `webGl:parameters`, `webGl2:parameters` (read where the WebGL context runs, so a stated limit binds; takes the limits it binds out of `webgl-spoofing.patch`'s table, except the uniform and varying vectors and the texel offsets, so `getParameter` reports the bound value and a shader has it as its constant; a program that uses more does not link, with ANGLE's log; sample counts and the viewport are the stated GPU's on every host), and the claimed OS (`MaskConfig::ClaimedOS`: no texture cap of macOS or of Intel on Linux) |
 | `focus-events-stock.patch` | (no key; Playwright's focus events in an inactive window only with the pref `aliasmode.focus.emulate_active_window`) |
 | `tab-layout-repair.patch` | (CustomizableUI migration step 29) |
 | `mac-dock-badge-size.patch` | (no key; a Dock badge image at least 512 px wide covers the whole Dock tile. `CamoufoxWindow.sys.mjs` draws `aliasmode:windowBadge` in one) |

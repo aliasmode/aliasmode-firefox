@@ -10,7 +10,12 @@ has. Before, a Windows identity on a Mac or on Linux llvmpipe read MAX_SAMPLES
 4 and the counts [4] or [4, 2] next to a Direct3D renderer, where every card
 lists [8, 4, 2, 1] or more. A program that uses more than the stated GPU has
 does not link, with the log of ANGLE: before, a Windows identity on Linux linked
-17 textures and 13 uniform blocks next to limits of 16 and 12.
+17 textures and 13 uniform blocks next to limits of 16 and 12, and compiled a
+texel offset of 8 next to a limit of 7. A uniform block binds at the alignment
+that the page reads: before, a macOS identity on Windows read 16, where Direct3D
+refuses less than 256. The constants of a shader are the numbers that the page
+reads: before, a Windows identity on a Mac read 4096 vertex vectors, and
+gl_MaxVertexUniformVectors was 1024.
 
 Values that only the driver of the host decided follow the claimed OS too: a new
 context has 32-bit stencil masks with ANGLE (Mesa: 8 bits), Direct3D has four
@@ -25,8 +30,10 @@ down to 2, or to 1 with Direct3D; each count allocates and reads back, on the
 renderbuffer and on its framebuffer, and one above the largest fails; one
 sample draws two shades and more draw edges; MAX_VIEWPORT_DIMS and the vertex
 vectors read as stated, four components to a vector; storage at a reported
-size succeeds while one above it fails; and on the Windows launch, whose limits
-every host reaches, a program links and a buffer binds at a limit and not above.
+size succeeds while one above it fails; a uniform block binds at the alignment;
+each constant of a shader is the limit that the page reads; and on the Windows
+launch, whose limits every host reaches, a program links and
+a buffer binds at a limit and not beyond.
 A Windows or macOS launch on another OS starts with that OS's stencil masks,
 reads back the masks a page sets, and has ANGLE's colour bits and read format.
 
@@ -42,7 +49,9 @@ from helpers import launch_kwargs  # noqa: E402
 
 MAX_SAMPLES, MAX_RENDERBUFFER_SIZE, MAX_TEXTURE_SIZE = 0x8D57, 0x84E8, 0x0D33
 MAX_VIEWPORT_DIMS, MAX_VERTEX_UNIFORM_VECTORS, MAX_VERTEX_UNIFORM_COMPONENTS = 0x0D3A, 0x8DFB, 0x8B4A
-MAX_UNIFORM_BUFFER_BINDINGS = 0x8A2F
+MAX_UNIFORM_BUFFER_BINDINGS, UNIFORM_BUFFER_OFFSET_ALIGNMENT = 0x8A2F, 0x8A34
+MIN_PROGRAM_TEXEL_OFFSET, MAX_PROGRAM_TEXEL_OFFSET = 0x8904, 0x8905
+MAX_FRAGMENT_UNIFORM_VECTORS, MAX_FRAGMENT_UNIFORM_COMPONENTS = 0x8DFD, 0x8B49
 # What a program may use with Direct3D 11 (the block size is a Mac's), and the log of ANGLE for one more.
 PROGRAMS = {
     "MAX_VERTEX_TEXTURE_IMAGE_UNITS": (0x8B4C, 16, "VERTEX shader texture image units count exceeds MAX_VERTEX_TEXTURE_IMAGE_UNITS(16)\n"),
@@ -140,6 +149,26 @@ PROBE = """() => {
   const bind = (index) => error(() => gl.bindBufferBase(gl.UNIFORM_BUFFER, index, gl.createBuffer()));
   const bindings = gl.getParameter(gl.MAX_UNIFORM_BUFFER_BINDINGS);
   out.bindings = [bindings, bind(bindings - 1), bind(bindings)];
+  const offset = (texels) => inFragment(['uniform sampler2D s;', `textureOffset(s, vec2(0.0), ivec2(${texels}, 0))`])[0];
+  out.offsets = [gl.MIN_PROGRAM_TEXEL_OFFSET, gl.MAX_PROGRAM_TEXEL_OFFSET].map(name => {
+    const limit = gl.getParameter(name);
+    return [limit, offset(limit), offset(limit + Math.sign(limit))];
+  });
+  gl.bindBuffer(gl.UNIFORM_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.UNIFORM_BUFFER, 1024, gl.STATIC_DRAW);
+  const range = (start) => error(() => gl.bindBufferRange(gl.UNIFORM_BUFFER, 0, gl.getParameter(gl.UNIFORM_BUFFER_BINDING), start, 256));
+  const alignment = gl.getParameter(gl.UNIFORM_BUFFER_OFFSET_ALIGNMENT);
+  out.alignment = [alignment, range(alignment), range(alignment / 2)];
+  // An array has an element when the shader's constant is the number that the page reads.
+  out.constants = [
+    ['VertexAttribs', 'MAX_VERTEX_ATTRIBS'], ['VertexUniformVectors', 'MAX_VERTEX_UNIFORM_VECTORS'],
+    ['VertexOutputVectors', 'MAX_VERTEX_OUTPUT_COMPONENTS', 4], ['FragmentInputVectors', 'MAX_FRAGMENT_INPUT_COMPONENTS', 4],
+    ['VertexTextureImageUnits', 'MAX_VERTEX_TEXTURE_IMAGE_UNITS'], ['CombinedTextureImageUnits', 'MAX_COMBINED_TEXTURE_IMAGE_UNITS'],
+    ['TextureImageUnits', 'MAX_TEXTURE_IMAGE_UNITS'], ['FragmentUniformVectors', 'MAX_FRAGMENT_UNIFORM_VECTORS'],
+    ['DrawBuffers', 'MAX_DRAW_BUFFERS'], ['ProgramTexelOffset', 'MAX_PROGRAM_TEXEL_OFFSET'],
+  ].filter(([name, limit, components = 1]) =>
+    !inFragment([`const int n = gl_Max${name} == ${gl.getParameter(gl[limit]) / components} ? 1 : 0;`, 'vec4(float[n](1.0)[0])'])[0])
+    .map(([name]) => `gl_Max${name}`);
   return JSON.stringify(out);
 }"""
 
@@ -153,9 +182,11 @@ def stated(samples, size, viewport, vectors):
 # The OS, the stated limits, the smallest sample count of that OS's drivers, and
 # whether every host has the stated sizes (each desktop GPU has 8192).
 LAUNCHES = (
-    ("GeForce GTX 980 (Linux)", "linux", stated(32, 32768, 32768, 4096), 2, False),
-    ("Apple M1", "macos", stated(4, 8192, 16384, 1024), 2, True),
+    ("GeForce GTX 980 (Linux)", "linux", stated(32, 32768, 32768, 4096)
+     | {MAX_FRAGMENT_UNIFORM_VECTORS: 4096, MAX_FRAGMENT_UNIFORM_COMPONENTS: 16384}, 2, False),
+    ("Apple M1", "macos", stated(4, 8192, 16384, 1024) | {UNIFORM_BUFFER_OFFSET_ALIGNMENT: 16}, 2, True),
     ("GeForce GTX 980 (Windows)", "windows", stated(8, 16384, 32767, 4095) | {MAX_UNIFORM_BUFFER_BINDINGS: 24}
+     | {MIN_PROGRAM_TEXEL_OFFSET: -8, MAX_PROGRAM_TEXEL_OFFSET: 7, UNIFORM_BUFFER_OFFSET_ALIGNMENT: 256}
      | {pname: limit for pname, limit, _ in PROGRAMS.values()}, 1, False),
 )
 ERRORS = {"MAX_SAMPLES": INVALID_OPERATION, "MAX_RENDERBUFFER_SIZE": INVALID_VALUE, "MAX_TEXTURE_SIZE": INVALID_VALUE}
@@ -210,6 +241,15 @@ def check(label, os_name, limits, smallest, every_host, got):
         errors.append(f"{label} MAX_VIEWPORT_DIMS: {got['viewport']}, stated {limits[MAX_VIEWPORT_DIMS]}")
     if got["vectors"] != [vectors, vectors * 4]:
         errors.append(f"{label} vertex vectors and components: {got['vectors']}, stated {[vectors, vectors * 4]}")
+
+    alignment, at, between = got["alignment"]
+    print(f"  {label} uniform blocks bind every {alignment} bytes, texel offsets {got['offsets']}")
+    if alignment < limits.get(UNIFORM_BUFFER_OFFSET_ALIGNMENT, 1) or at or between != INVALID_VALUE:
+        errors.append(f"{label} UNIFORM_BUFFER_OFFSET_ALIGNMENT {alignment}: errors {at:#x} at it, {between:#x} at half of it")
+    if MIN_PROGRAM_TEXEL_OFFSET in limits and got["offsets"] != [[-8, True, False], [7, True, False]]:
+        errors.append(f"{label} texel offsets: {got['offsets']}")
+    if got["constants"]:
+        errors.append(f"{label}: a shader has other numbers than the page: {got['constants']}")
 
     if MAX_UNIFORM_BUFFER_BINDINGS in limits:
         for name, (_, limit, log) in PROGRAMS.items():

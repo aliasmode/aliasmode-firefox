@@ -34,7 +34,14 @@ diff --git a/dom/canvas/ClientWebGLContext.cpp b/dom/canvas/ClientWebGLContext.c
        case LOCAL_GL_MIN_PROGRAM_TEXEL_OFFSET: return (mIsWebGL2) ? 19 : -1;
        case LOCAL_GL_MAX_PROGRAM_TEXEL_OFFSET: return (mIsWebGL2) ? 20 : -1;
        case LOCAL_GL_MAX_VERTEX_UNIFORM_BLOCKS: return (mIsWebGL2) ? 21 : -1;
-@@ -2322,14 +2317,11 @@ void ClientWebGLContext::GetParameter(JSContext* cx, GLenum pname,
+@@ -2315,21 +2310,17 @@ void ClientWebGLContext::GetParameter(JSContext* cx, GLenum pname,
+       case LOCAL_GL_MAX_UNIFORM_BLOCK_SIZE: return (mIsWebGL2) ? 25 : -1;
+       case LOCAL_GL_MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS: return (mIsWebGL2) ? 26 : -1;
+       case LOCAL_GL_MAX_COMBINED_FRAGMENT_UNIFORM_COMPONENTS: return (mIsWebGL2) ? 27 : -1;
+-      case LOCAL_GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT: return (mIsWebGL2) ? 28 : -1;
+       case LOCAL_GL_MAX_FRAGMENT_UNIFORM_COMPONENTS: return (mIsWebGL2) ? 29 : -1;
+       case LOCAL_GL_MAX_VERTEX_UNIFORM_COMPONENTS: return (mIsWebGL2) ? 30 : -1;
+       case LOCAL_GL_MAX_VARYING_COMPONENTS: return (mIsWebGL2) ? 31 : -1;
        case LOCAL_GL_MAX_TRANSFORM_FEEDBACK_SEPARATE_COMPONENTS: return (mIsWebGL2) ? 32 : -1;
        case LOCAL_GL_MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS: return (mIsWebGL2) ? 33 : -1;
        case LOCAL_GL_MAX_TRANSFORM_FEEDBACK_SEPARATE_ATTRIBS: return (mIsWebGL2) ? 34 : -1;
@@ -49,7 +56,7 @@ diff --git a/dom/canvas/ClientWebGLContext.cpp b/dom/canvas/ClientWebGLContext.c
        case LOCAL_GL_MAX_TEXTURE_MAX_ANISOTROPY: return (IsExtensionEnabled( WebGLExtensionID::EXT_texture_filter_anisotropic)) ? 43 : -1;
        case LOCAL_GL_MAX_VIEWS_OVR: return (IsExtensionEnabled(WebGLExtensionID::OVR_multiview2)) ? 44 : -1;
        default:
-@@ -2362,15 +2354,13 @@ void ClientWebGLContext::GetParameter(JSContext* cx, GLenum pname,
+@@ -2362,15 +2353,13 @@ void ClientWebGLContext::GetParameter(JSContext* cx, GLenum pname,
      // still makes that round trip and discards it, so the page's stopwatch
      // reads stock's cost, not a table lookup's (getParameter vs isEnabled:
      // stock ~1000x, table answer ~1x). A switch, not a scan: a limit stock
@@ -67,7 +74,7 @@ diff --git a/dom/canvas/ClientWebGLContext.cpp b/dom/canvas/ClientWebGLContext.c
        case LOCAL_GL_MAX_ELEMENTS_INDICES:
        case LOCAL_GL_MAX_ELEMENTS_VERTICES:
        case LOCAL_GL_MAX_ELEMENT_INDEX:
-@@ -2379,10 +2369,7 @@ void ClientWebGLContext::GetParameter(JSContext* cx, GLenum pname,
+@@ -2379,10 +2368,7 @@ void ClientWebGLContext::GetParameter(JSContext* cx, GLenum pname,
        case LOCAL_GL_MAX_FRAGMENT_UNIFORM_COMPONENTS:
        case LOCAL_GL_MAX_FRAGMENT_UNIFORM_VECTORS:
        case LOCAL_GL_MAX_PROGRAM_TEXEL_OFFSET:
@@ -78,7 +85,7 @@ diff --git a/dom/canvas/ClientWebGLContext.cpp b/dom/canvas/ClientWebGLContext.c
        case LOCAL_GL_MAX_TEXTURE_LOD_BIAS:
        case LOCAL_GL_MAX_TEXTURE_MAX_ANISOTROPY:
        case LOCAL_GL_MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS:
-@@ -2391,7 +2378,6 @@ void ClientWebGLContext::GetParameter(JSContext* cx, GLenum pname,
+@@ -2391,7 +2377,6 @@ void ClientWebGLContext::GetParameter(JSContext* cx, GLenum pname,
        case LOCAL_GL_MAX_VARYING_COMPONENTS:
        case LOCAL_GL_MAX_VARYING_VECTORS:
        case LOCAL_GL_MAX_VERTEX_OUTPUT_COMPONENTS:
@@ -86,7 +93,7 @@ diff --git a/dom/canvas/ClientWebGLContext.cpp b/dom/canvas/ClientWebGLContext.c
        case LOCAL_GL_MAX_VERTEX_UNIFORM_BLOCKS:
        case LOCAL_GL_MAX_VERTEX_UNIFORM_COMPONENTS:
        case LOCAL_GL_MAX_VERTEX_UNIFORM_VECTORS:
-@@ -2579,11 +2565,7 @@ void ClientWebGLContext::GetParameter(JSContext* cx, GLenum pname,
+@@ -2579,11 +2564,7 @@ void ClientWebGLContext::GetParameter(JSContext* cx, GLenum pname,
      case LOCAL_GL_MAX_VIEWPORT_DIMS: {
        auto maxViewportDim = BitwiseCast<int32_t>(limits.maxViewportDim);
        const auto dims = std::array<int32_t, 2>{maxViewportDim, maxViewportDim};
@@ -171,7 +178,7 @@ diff --git a/dom/canvas/WebGL2ContextState.cpp b/dom/canvas/WebGL2ContextState.c
 diff --git a/dom/canvas/WebGLContext.h b/dom/canvas/WebGLContext.h
 --- a/dom/canvas/WebGLContext.h
 +++ b/dom/canvas/WebGLContext.h
-@@ -943,8 +943,24 @@ class WebGLContext : public VRefCounted, public SupportsWeakPtr {
+@@ -943,8 +943,31 @@ class WebGLContext : public VRefCounted, public SupportsWeakPtr {
  
   protected:
    uint32_t mGLMaxRenderbufferSize = 0;
@@ -189,6 +196,13 @@ diff --git a/dom/canvas/WebGLContext.h b/dom/canvas/WebGLContext.h
 +    uint32_t fragmentBlocks = UINT32_MAX;
 +    uint32_t combinedBlocks = UINT32_MAX;
 +    uint32_t blockSize = UINT32_MAX;
++    int32_t minTexelOffset = INT32_MIN;
++    int32_t maxTexelOffset = INT32_MAX;
++    // The stated number, or this card's.
++    uint32_t vertexVectors = 0;
++    uint32_t fragmentVectors = 0;
++    uint32_t outputVectors = 0;
++    uint32_t inputVectors = 0;
 +  } mStatedProgramLimits;
  
   public:
@@ -207,7 +221,7 @@ diff --git a/dom/canvas/WebGLContextValidate.cpp b/dom/canvas/WebGLContextValida
  #include "WebGLBuffer.h"
  #include "WebGLContext.h"
  #include "WebGLFormats.h"
-@@ -474,6 +475,87 @@ bool WebGLContext::InitAndValidateGL(FailureReason* const out_failReason) {
+@@ -474,6 +475,111 @@ bool WebGLContext::InitAndValidateGL(FailureReason* const out_failReason) {
      }
    }
  
@@ -256,17 +270,41 @@ diff --git a/dom/canvas/WebGLContextValidate.cpp b/dom/canvas/WebGLContextValida
 +             &mGLMaxFragmentUniformVectors);
 +    restrict(LOCAL_GL_MAX_VARYING_VECTORS, &mGLMaxVertexOutputVectors);
 +    restrict(LOCAL_GL_MAX_VARYING_VECTORS, &mGLMaxFragmentInputVectors);
++    // The constants of a shader, equal to what the page reads. A driver that has
++    // fewer does not link a program that uses more.
++    const auto orOwn = [&](GLenum aPName, uint32_t aOwn) {
++      const auto limit = stated(aPName);
++      return limit > 0 ? uint32_t(limit) : aOwn;
++    };
++    auto& program = mStatedProgramLimits;
++    program.vertexVectors =
++        orOwn(LOCAL_GL_MAX_VERTEX_UNIFORM_VECTORS, mGLMaxVertexUniformVectors);
++    program.fragmentVectors = orOwn(LOCAL_GL_MAX_FRAGMENT_UNIFORM_VECTORS,
++                                    mGLMaxFragmentUniformVectors);
++    program.outputVectors =
++        orOwn(LOCAL_GL_MAX_VARYING_VECTORS, mGLMaxVertexOutputVectors);
++    program.inputVectors =
++        orOwn(LOCAL_GL_MAX_VARYING_VECTORS, mGLMaxFragmentInputVectors);
 +    if (webgl2) {
 +      restrict(LOCAL_GL_MAX_3D_TEXTURE_SIZE, &limits.maxTex3dSize);
 +      restrict(LOCAL_GL_MAX_ARRAY_TEXTURE_LAYERS, &limits.maxTexArrayLayers);
 +      restrict(LOCAL_GL_MAX_DRAW_BUFFERS, &limits.maxColorDrawBuffers);
 +      restrict(LOCAL_GL_MAX_UNIFORM_BUFFER_BINDINGS,
 +               &limits.maxUniformBufferBindings);
-+      auto& program = mStatedProgramLimits;
 +      restrict(LOCAL_GL_MAX_VERTEX_UNIFORM_BLOCKS, &program.vertexBlocks);
 +      restrict(LOCAL_GL_MAX_FRAGMENT_UNIFORM_BLOCKS, &program.fragmentBlocks);
 +      restrict(LOCAL_GL_MAX_COMBINED_UNIFORM_BLOCKS, &program.combinedBlocks);
 +      restrict(LOCAL_GL_MAX_UNIFORM_BLOCK_SIZE, &program.blockSize);
++      if (const auto offset = stated(LOCAL_GL_MIN_PROGRAM_TEXEL_OFFSET)) {
++        program.minTexelOffset = int32_t(offset);
++      }
++      if (const auto offset = stated(LOCAL_GL_MAX_PROGRAM_TEXEL_OFFSET)) {
++        program.maxTexelOffset = int32_t(offset);
++      }
++      // What suits the larger of two alignments suits both.
++      limits.uniformBufferOffsetAlignment =
++          std::max(limits.uniformBufferOffsetAlignment,
++                   uint32_t(stated(LOCAL_GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT)));
 +      const auto samples = stated(LOCAL_GL_MAX_SAMPLES);
 +      if (samples > 0 &&
 +          (MaskConfig::ClaimedOS() != MaskConfig::SpoofedOS::None ||
@@ -570,3 +608,38 @@ diff --git a/dom/canvas/WebGLContextGL.cpp b/dom/canvas/WebGLContextGL.cpp
      if (!ArePossiblePackEnums(implPI)) return defaultPI;
      return implPI;
    }();
+diff --git a/dom/canvas/WebGLShaderValidator.cpp b/dom/canvas/WebGLShaderValidator.cpp
+--- a/dom/canvas/WebGLShaderValidator.cpp
++++ b/dom/canvas/WebGLShaderValidator.cpp
+@@ -127,21 +127,24 @@ std::unique_ptr<webgl::ShaderValidator> WebGLContext::CreateShaderValidator(
+   resources.HashFunction = webgl::IdentifierHashFunc;
+ 
+   const auto& limits = Limits();
++  const auto& stated = StatedProgramLimits();
+ 
+   resources.MaxVertexAttribs = limits.maxVertexAttribs;
+-  resources.MaxVertexUniformVectors = mGLMaxVertexUniformVectors;
++  resources.MaxVertexUniformVectors = stated.vertexVectors;
+   resources.MaxVertexTextureImageUnits = mGLMaxVertexTextureImageUnits;
+   resources.MaxCombinedTextureImageUnits = limits.maxTexUnits;
+   resources.MaxTextureImageUnits = mGLMaxFragmentTextureImageUnits;
+-  resources.MaxFragmentUniformVectors = mGLMaxFragmentUniformVectors;
++  resources.MaxFragmentUniformVectors = stated.fragmentVectors;
+ 
+-  resources.MaxVertexOutputVectors = mGLMaxVertexOutputVectors;
+-  resources.MaxFragmentInputVectors = mGLMaxFragmentInputVectors;
+-  resources.MaxVaryingVectors = mGLMaxFragmentInputVectors;
++  resources.MaxVertexOutputVectors = stated.outputVectors;
++  resources.MaxFragmentInputVectors = stated.inputVectors;
++  resources.MaxVaryingVectors = stated.inputVectors;
+ 
+   if (IsWebGL2()) {
+-    resources.MinProgramTexelOffset = mGLMinProgramTexelOffset;
+-    resources.MaxProgramTexelOffset = mGLMaxProgramTexelOffset;
++    resources.MinProgramTexelOffset =
++        std::max(int32_t(mGLMinProgramTexelOffset), stated.minTexelOffset);
++    resources.MaxProgramTexelOffset =
++        std::min(int32_t(mGLMaxProgramTexelOffset), stated.maxTexelOffset);
+     resources.MaxVertexUniformBlocks = mGLMaxVertexUniformBlocks;
+     resources.MaxFragmentUniformBlocks = mGLMaxFragmentUniformBlocks;
+   }

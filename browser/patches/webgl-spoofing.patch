@@ -698,3 +698,25 @@ diff --git a/dom/canvas/WebGLContextFramebufferOperations.cpp b/dom/canvas/WebGL
      const auto limit = MaxValidDrawBuffers();
      if (*i >= limit) {
        ErrorInvalidValue("`index` (%u) must be < %s (%u)", *i,
+diff --git a/dom/canvas/WebGLContextExtensions.cpp b/dom/canvas/WebGLContextExtensions.cpp
+--- a/dom/canvas/WebGLContextExtensions.cpp
++++ b/dom/canvas/WebGLContextExtensions.cpp
+@@ -4,6 +4,7 @@
+ 
+ #include "ClientWebGLExtensions.h"
+ #include "GLContext.h"
++#include "MaskConfig.hpp"
+ #include "WebGLContext.h"
+ #include "WebGLExtensions.h"
+ #include "mozilla/EnumeratedRange.h"
+@@ -393,7 +394,9 @@ bool WebGLContext::IsExtensionSupported(WebGLExtensionID ext) const {
+         // Better on Metal, so probably Mac in general.
+         return true;
+       }
+-      return false;  // Probably not better for Win+GL, Linux, or Android.
++      // Probably not better for Win+GL, Linux, or Android. A claimed system may
++      // offer it there all the same, and the page sees only the claimed list.
++      return MaskConfig::ClaimedOS() != MaskConfig::SpoofedOS::None;
+ 
+     case WebGLExtensionID::Max:
+       break;
