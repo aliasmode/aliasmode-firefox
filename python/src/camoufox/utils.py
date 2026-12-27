@@ -1218,6 +1218,7 @@ def launch_options(
             The browser never humanizes input itself; each Playwright call is one event.
         locale (Optional[Union[str, List[str]]]):
             Locale(s) to use in Camoufox. The first listed locale will be used for the Intl API.
+            One locale alone has the language list of Firefox's own build of it: "de, en-US, en" for "de-DE".
         addons (Optional[List[str]]):
             List of Firefox addons to use.
         fonts (Optional[List[str]]):

@@ -675,17 +675,28 @@ function addCursorFollower(win) {
 }
 
 function applyAcceptLanguages() {
-  let camouLocale =
-    ChromeUtils.camouGetString("locale:all") || ChromeUtils.camouGetString("navigator.language");
-  if (!camouLocale) {
-    const language = ChromeUtils.camouGetString("locale:language");
-    const region = ChromeUtils.camouGetString("locale:region");
-    if (language && region) {
-      camouLocale = language + "-" + region + ", " + language;
-    }
+  const list = ChromeUtils.camouGetString("locale:all");
+  if (list) {
+    Services.prefs.setCharPref("intl.accept_languages", list);
+    return;
   }
-  if (camouLocale) {
-    Services.prefs.setCharPref("intl.accept_languages", camouLocale);
+  const language = ChromeUtils.camouGetString("locale:language");
+  const region = ChromeUtils.camouGetString("locale:region");
+  const locale =
+    ChromeUtils.camouGetString("navigator.language") ||
+    (language && region ? `${language}-${region}` : "");
+  if (!locale) {
+    return;
+  }
+  const spoken = new Intl.Locale(locale).language;
+  if (spoken === new Intl.Locale(Services.locale.appLocaleAsBCP47).language) {
+    // The browser runs in this language, so it has the list of Firefox's own build of it: a German
+    // one asks for "de, en-US, en", and no build for "de-DE, de".
+    Services.prefs.clearUserPref("intl.accept_languages");
+  } else {
+    // Firefox has no build of this language: its user has an English one and added the language.
+    const languages = [...new Set([locale, spoken, "en-US", "en"])].join(", ");
+    Services.prefs.setCharPref("intl.accept_languages", languages);
   }
 }
 
