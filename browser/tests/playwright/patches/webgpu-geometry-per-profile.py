@@ -12,7 +12,8 @@ rule of WebGL (webgl-geometry-per-profile.py), with the same amounts. With a see
   - a scene is the same picture as an indexed or an indirect draw, in two calls,
     in a bundle, beside another pipeline, and with a pass for the depth before it;
   - the scenes fingerprint pages draw, and one in perspective, read the same on a
-    second launch and differently for another seed (no cross-profile link).
+    second launch and differently for another seed (no cross-profile link);
+  - a picture of a few pixels stays within the rounding of two computers.
 
 Needs an adapter: on Linux a Vulkan driver, for example Mesa's lavapipe or the
 SwiftShader of a Chromium (VK_DRIVER_FILES names its .json file).
@@ -166,6 +167,10 @@ DRAW = """async () => {
         ['fan', 256, 128, VERTEX, FAN],
         ['perspective', 256, 256, PERSPECTIVE, QUAD.map((v) => v * .6), 'triangle-strip'],
     ]) out.scenes[name] = hash(await scene(width, height, 4, [{code: vertex + COLOURS, points, topology}]));
+    // The red of one triangle over a small viewport, with a corner that moves.
+    out.small = {};
+    for (const size of [4, 8]) out.small[size] = Array.from(
+        await scene(size, size, 1, [{code: VERTEX + COLOURS, points: [-5, 0, 3, -7, 3, 7]}])).filter((_, i) => i % 4 === 0);
     return {...out, errors};
 }"""
 PAGE = f"""<!doctype html><title>webgpu</title><pre id=out></pre><script>
@@ -223,6 +228,9 @@ def main() -> int:
         changed = [key for key, value in run["grid"].items() if value != none["grid"][key]]
         if changed:
             failures.append(f"{name}: shapes on the pixel grid are not drawn as without a seed: {changed}")
+        far = {size: max(abs(a - b) for a, b in zip(red, none["small"][size])) for size, red in run["small"].items()}
+        if max(far.values()) > 1:
+            failures.append(f"{name}: a small picture is further from the one without a seed than a rounding: {far} levels")
     if not failures:
         if first["scenes"] != second["scenes"]:
             failures.append(f"the same seed draws other scenes on its second launch: {second['scenes']}")

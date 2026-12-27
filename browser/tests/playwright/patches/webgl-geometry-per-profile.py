@@ -21,7 +21,9 @@ read into a pixel buffer. With a seed:
     members (with ANGLE it named the next uniform of each), and a program that
     uses every uniform vector the context states still links;
   - the scenes fingerprint pages draw, and one in perspective, read the same on a
-    second launch and differently for another seed (no cross-profile link).
+    second launch and differently for another seed (no cross-profile link);
+  - a picture of a few pixels, where one pixel is many levels of colour, stays
+    within the rounding of two machines.
 
     python tests/patches/webgl-geometry-per-profile.py
 """
@@ -130,6 +132,9 @@ PROBE = """() => {
     ['triangle on whole pixels', 300, 300, VS, [-.2, -.9, .4, -.26, 0, .8], 'TRIANGLE_STRIP'], ['fan', 256, 128, VS, [0, 0, ...[...Array(60).keys()].flatMap(turn)], 'TRIANGLE_FAN'],
     ['perspective', 256, 256, SOLID, QUAD.map((v) => v * .6), 'TRIANGLE_STRIP']].map(([name, w, h, vs, points, mode]) => [name, hash(scene(w, h, true, vs, COLOURS, points, mode))]));
   out.scenes = scenes(); out.again = scenes();
+  // The red of one triangle over a small viewport, with a corner that moves.
+  out.small = Object.fromEntries([4, 8].map((size) => [size, Array.from(
+    scene(size, size, false, VS, COLOURS, [-5, 0, 3, -7, 3, 7], 'TRIANGLES')).filter((_, i) => i % 4 === 0)]));
 
   // What the program tells about itself.
   { const gl = open(false), at = [-.7, -.6, .4, -.26, .1, .73];
@@ -210,6 +215,9 @@ def main() -> int:
             failures.append(f"{run['captured']} captured gl_Position values differ from what the shader wrote")
         if run["most"] != "linked":
             failures.append(f"a program with every uniform vector the context states fails: {run['most']}")
+        far = {size: max(abs(a - b) for a, b in zip(red, none["small"][size])) for size, red in run["small"].items()}
+        if max(far.values()) > 1:
+            failures.append(f"a small picture is further from the one without a seed than a rounding: {far} levels")
         if run["again"] != run["scenes"]:
             failures.append(f"a scene drawn again reads back differently: {run['scenes']}, {run['again']}")
     if first["scenes"] != second["scenes"]:

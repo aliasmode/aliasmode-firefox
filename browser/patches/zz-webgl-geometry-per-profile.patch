@@ -121,7 +121,7 @@ diff --git a/dom/canvas/WebGLShader.cpp b/dom/canvas/WebGLShader.cpp
  #include "nsPrintfCString.h"
  #include "nsString.h"
  #include "prenv.h"
-@@ -56,6 +58,88 @@ static void GetCompilationStatusAndLog(gl::GLContext* gl, GLuint shader,
+@@ -56,6 +58,93 @@ static void GetCompilationStatusAndLog(gl::GLContext* gl, GLuint shader,
    *out_success = (compileStatus == LOCAL_GL_TRUE);
  }
  
@@ -147,6 +147,10 @@ diff --git a/dom/canvas/WebGLShader.cpp b/dom/canvas/WebGLShader.cpp
 +// whole viewport also copies and computes. A triangle out of a buffer with more
 +// is a part of a shape: that one is the same picture whether a page draws it in
 +// one call or in several. A scene in perspective moves as a whole.
++//
++// In a viewport under 64 pixels a vertex moves less, in proportion. The colours of
++// a small picture change by many levels from pixel to pixel, so an eighth of a
++// pixel would be more there than any two machines differ by.
 +//
 +// Returns the vertex shader to compile, or an empty string for the page's own.
 +// WEBGL_debug_shaders keeps returning the latter. The browser's own context,
@@ -197,7 +201,8 @@ diff --git a/dom/canvas/WebGLShader.cpp b/dom/canvas/WebGLShader.cpp
 +        move = vec2(0.0);
 +      }
 +    }
-+    gl_Position.xy += move * 2.0 / webgl_Placement.xy * gl_Position.w;
++    gl_Position.xy +=
++        move * 2.0 / max(webgl_Placement.xy, 64.0) * gl_Position.w;
 +  }
 +}
 +)",
@@ -210,7 +215,7 @@ diff --git a/dom/canvas/WebGLShader.cpp b/dom/canvas/WebGLShader.cpp
  ////////////////////////////////////////////////////////////////////////////////
  
  WebGLShader::WebGLShader(WebGLContext* webgl, GLenum type)
-@@ -109,8 +193,13 @@ void WebGLShader::CompileShader() {
+@@ -109,8 +198,13 @@ void WebGLShader::CompileShader() {
  
    if (!success) return;
  

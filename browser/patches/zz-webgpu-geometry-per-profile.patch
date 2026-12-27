@@ -330,7 +330,7 @@ diff --git a/third_party/rust/wgpu-core/src/vertex_placement.rs b/third_party/ru
 new file mode 100644
 --- /dev/null
 +++ b/third_party/rust/wgpu-core/src/vertex_placement.rs
-@@ -0,0 +1,480 @@
+@@ -0,0 +1,489 @@
 +//! AliasMode: where the vertices of a draw land, a fraction of a pixel from
 +//! where its shader puts them, is the profile's own, so two profiles on one
 +//! machine do not draw the same WebGPU image.
@@ -610,7 +610,7 @@ new file mode 100644
 +///     // Bit 31: lines, or one triangle. A vertex in perspective keeps `move`.
 +///     let flat = select(by_pixel, by_viewport, placement.draw > 0x7fffffff);
 +///     let moved = select(move, flat, position.w == 1);
-+///     return vec4(at + moved * 2 / size * position.w, position.zw);
++///     return vec4(at + moved * 2 / max(size, vec2(64)) * position.w, position.zw);
 +/// }
 +/// ```
 +fn add_place_function(module: &mut Module, amounts: [f32; 4]) -> Handle<Function> {
@@ -689,6 +689,7 @@ new file mode 100644
 +        more_x,
 +        more_y,
 +        -more_y,
++        64.0,
 +    ]
 +    .into_iter()
 +    .map(|value| add(float(value)))
@@ -792,8 +793,16 @@ new file mode 100644
 +    let level = add(binary(Op::Equal, w, numbers[4]));
 +    let moved = add(select(level, moved, move_));
 +
++    let least = add(both(numbers[14]));
++    let room = add(Expression::Math {
++        fun: MathFunction::Max,
++        arg: size,
++        arg1: Some(least),
++        arg2: None,
++        arg3: None,
++    });
 +    let clip = add(binary(Op::Multiply, moved, two));
-+    let clip = add(binary(Op::Divide, clip, size));
++    let clip = add(binary(Op::Divide, clip, room));
 +    let depth = add(both(w));
 +    let clip = add(binary(Op::Multiply, clip, depth));
 +    let to = add(binary(Op::Add, at, clip));
