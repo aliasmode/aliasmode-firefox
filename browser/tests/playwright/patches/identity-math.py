@@ -1,0 +1,127 @@
+r"""
+sin(), tan() and others in CSS, colors, SVG, DOMMatrix, canvas and pointer
+events have the last bit of the claimed OS.
+
+Firefox takes them from the C library, and those of Windows, macOS and Linux
+round some results another way. zzz-identity-math.patch gives an identity of
+another OS that system's results (camoucfg/ClaimedMath.h); an identity of the
+host's own OS keeps the C library.
+
+STOCK has the start of the SHA-256 of each list from stock Firefox 163 on
+Windows (x64) and on macOS 26 (Apple chip).
+
+    python browser/tests/playwright/patches/identity-math.py
+"""
+
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from helpers import launch_kwargs  # noqa: E402
+
+# A CSS number is printed with six digits: rem() of a large multiple shows its
+# last bits.
+LISTS = r"""() => {
+  let state;
+  const mask = (1n << 64n) - 1n;
+  const next = () => {
+    state ^= (state << 13n) & mask;
+    state ^= state >> 7n;
+    state ^= (state << 17n) & mask;
+    return Number(state >> 44n) / 1048576;
+  };
+  const random = (low, high) => low + (high - low) * next();
+  const list = (seed, count, row) => {
+    state = 88172645463325252n + BigInt(seed);
+    for (let i = 0; i < 9; i++) next();
+    return Array.from({length: count}, row).flat();
+  };
+  const float = new Float64Array(1), integer = new BigUint64Array(float.buffer);
+  const bits = (number) => { float[0] = number; return integer[0].toString(16); };
+  const plane = (m) => [m.a, m.b, m.c, m.d].map(bits);
+  const space = (m) => [m.m11, m.m12, m.m13, m.m21, m.m22, m.m23, m.m31, m.m32, m.m33].map(bits);
+  const box = document.createElement("a");
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  document.body.append(box, svg);
+  const set = (property, value) => {
+    box.style[property] = "";
+    box.style[property] = value;
+    return box.style[property];
+  };
+  const width = (sum) => set("width", `calc(1px * rem(${sum}, 4096))`);
+  const angle = (sum) => set("rotate", `calc(rem(${sum}, 4096deg))`);
+  const color = (value) => { set("color", value); return getComputedStyle(box).color; };
+  const canvas = document.createElement("canvas").getContext("2d");
+  return {
+    "sin": list(1, 400, () => width(`sin(${random(-8, 8)}) * ${2 ** 27}`)),
+    "cos": list(5, 400, () => width(`cos(${random(-4e9, 4e9)}) * ${2 ** 27}`)),
+    "tan": list(7, 400, () => width(`tan(${random(-4e9, 4e9)}) * ${2 ** 24}`)),
+    "asin": list(16, 400, () => angle(`asin(${random(-1, 1)}) * ${2 ** 19}`)),
+    "acos": list(17, 400, () => angle(`acos(${random(-1, 1)}) * ${2 ** 18}`)),
+    "atan": list(18, 400, () => angle(`atan(${random(-6, 6)}) * ${2 ** 18}`)),
+    "atan2": list(19, 400, () => angle(`atan2(${random(-20, 20)}, ${random(-20, 20)}) * ${2 ** 17}`)),
+    "lab color": list(72, 150, () => color(`lab(from rgb(${[0, 0, 0].map(() => Math.round(random(0, 255)))}) calc(rem(l * 512, 1) * 100) calc(rem(a * 512, 1) * 100) calc(rem(b * 512, 1) * 100))`)),
+    "hue": list(75, 150, () => color(`lch(from lab(50 ${random(-90, 90)} ${random(-90, 90)}) l c rem(h * 4096, 1))`)),
+    "DOMMatrix rotate": list(50, 400, () => plane(new DOMMatrix().rotate(random(-400, 400)))),
+    "DOMMatrix axis": list(53, 100, () => space(new DOMMatrix().rotateAxisAngle(random(-2, 2), random(-2, 2), random(-2, 2), random(-400, 400)))),
+    "DOMMatrix vector": list(54, 400, () => plane(new DOMMatrix().rotateFromVector(random(-20, 20), random(-20, 20)))),
+    "DOMMatrix skew": list(55, 400, () => bits(new DOMMatrix().skewX(random(-89, 89)).c)),
+    "canvas rotate": list(58, 400, () => { canvas.resetTransform(); canvas.rotate(random(-8, 8)); return plane(canvas.getTransform()); }),
+    "SVGMatrix vector": list(60, 100, () => plane(svg.createSVGMatrix().rotateFromVector(random(-20, 20), random(-20, 20)))),
+    "pointer": list(64, 200, () => { const e = new PointerEvent("pointermove", {tiltX: Math.round(random(-89, 89)), tiltY: Math.round(random(-89, 89))}); return [bits(e.altitudeAngle), bits(e.azimuthAngle)]; }),
+  };
+}"""
+
+STOCK = {
+    "sin": ("b3eb8a5d2896ce00", "3fb8a3be85774e6b"),
+    "cos": ("c614e122bf5161d4", "e3b2300bc35150dd"),
+    "tan": ("ea19b7e607a16f6a", "d1f60d4ce83f2074"),
+    "asin": ("6de41229f23eefa7", "2a7886d079708963"),
+    "acos": ("b41f80f7af75d25f", "fafc24df340b5e92"),
+    "atan": ("db6de0cdd6af2b70", "e589cdd086b23367"),
+    "atan2": ("fde7d9ce39aae1ea", "eaacd13403a56c14"),
+    "lab color": ("0c6105432890ecd1", "8fb37fd01d58e135"),
+    "hue": ("d8685b19fc3ce116", "0af5fe619367109e"),
+    "DOMMatrix rotate": ("b86a695e23217253", "c68cd8c1ffda7eef"),
+    "DOMMatrix axis": ("05f767a00b89c7fd", "1631e2579231a020"),
+    "DOMMatrix vector": ("993c34b6cddb0e09", "490cc538bc78ac79"),
+    "DOMMatrix skew": ("8e91efe93b71adec", "1dffe7b66f7495ad"),
+    "canvas rotate": ("dc1f5865ad2130e4", "27f82e533a46cf86"),
+    "SVGMatrix vector": ("92b842cb6c29edda", "81ed2ac6cfc2815b"),
+    "pointer": ("775af008c01ab84d", "5070fc410daf1975"),
+}
+HOST = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
+
+
+def digests(os_name: str) -> dict:
+    from camoufox.sync_api import Camoufox
+
+    with Camoufox(**launch_kwargs(os=os_name, i_know_what_im_doing=True)) as browser:
+        page = browser.new_page()
+        page.set_content("<!doctype html><body></body>")
+        lists = page.evaluate(LISTS)
+    return {name: hashlib.sha256(json.dumps(rows).encode()).hexdigest()[:16] for name, rows in lists.items()}
+
+
+def main() -> int:
+    failures = 0
+    for column, os_name in enumerate(("windows", "macos")):
+        if os_name == HOST:
+            continue
+        got = digests(os_name)
+        wrong = [name for name, stock in STOCK.items() if got[name] != stock[column]]
+        print(f"{'FAIL' if wrong else 'ok  '} {os_name} identity: {len(STOCK) - len(wrong)} of {len(STOCK)} lists {wrong}")
+        failures += bool(wrong)
+    if HOST == "linux":
+        # The positive control: this host's own library has other last bits.
+        got = digests("linux")
+        same = [name for name, stock in STOCK.items() if got[name] in stock]
+        print(f"{'FAIL' if same else 'ok  '} linux identity: the C library of this computer {same}")
+        failures += bool(same)
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

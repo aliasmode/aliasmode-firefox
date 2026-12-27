@@ -1,0 +1,629 @@
+AliasMode: sin(), tan() and others in CSS, colors, SVG, DOMMatrix, canvas and
+pointer events give the last bit of the claimed OS.
+
+Firefox takes these functions from the C library, and those of Windows, macOS
+and Linux round a few results in a hundred another way. A page reads the last
+bit in a computed style or a matrix, and could tell a claimed OS from the real
+one by it. An identity of this computer's own OS keeps the C library
+(camoucfg/ClaimedMath.h).
+Builds on windows-crt-math.patch for the functions of Windows.
+
+diff --git a/dom/base/DOMMatrix.cpp b/dom/base/DOMMatrix.cpp
+--- a/dom/base/DOMMatrix.cpp
++++ b/dom/base/DOMMatrix.cpp
+@@ -9,6 +9,7 @@
+ #include <new>
+ #include <numbers>
+ 
++#include "ClaimedMath.h"
+ #include "ErrorList.h"
+ #include "js/Conversions.h"
+ #include "js/Equality.h"
+@@ -904,7 +905,7 @@ DOMMatrix* DOMMatrix::Scale3dSelf(double aScale, double aOriginX,
+ }
+ 
+ DOMMatrix* DOMMatrix::RotateFromVectorSelf(double aX, double aY) {
+-  const double angle = (aX == 0.0 && aY == 0.0) ? 0 : atan2(aY, aX);
++  const double angle = (aX == 0.0 && aY == 0.0) ? 0 : ClaimedMath::Atan2(aY, aX);
+ 
+   if (fmod(angle, 2 * std::numbers::pi) == 0) {
+     return this;
+@@ -1000,13 +1001,13 @@ DOMMatrix* DOMMatrix::SkewSelf(double aSx, double aSy) {
+ 
+   if (mMatrix3D) {
+     gfx::Matrix4x4Double m;
+-    m._21 = tan(aSx * kRadPerDegree);
+-    m._12 = tan(aSy * kRadPerDegree);
++    m._21 = ClaimedMath::Tan(aSx * kRadPerDegree);
++    m._12 = ClaimedMath::Tan(aSy * kRadPerDegree);
+     *mMatrix3D = m * *mMatrix3D;
+   } else {
+     gfx::MatrixDouble m;
+-    m._21 = tan(aSx * kRadPerDegree);
+-    m._12 = tan(aSy * kRadPerDegree);
++    m._21 = ClaimedMath::Tan(aSx * kRadPerDegree);
++    m._12 = ClaimedMath::Tan(aSy * kRadPerDegree);
+     *mMatrix2D = m * *mMatrix2D;
+   }
+ 
+@@ -1020,11 +1021,11 @@ DOMMatrix* DOMMatrix::SkewXSelf(double aSx) {
+ 
+   if (mMatrix3D) {
+     gfx::Matrix4x4Double m;
+-    m._21 = tan(aSx * kRadPerDegree);
++    m._21 = ClaimedMath::Tan(aSx * kRadPerDegree);
+     *mMatrix3D = m * *mMatrix3D;
+   } else {
+     gfx::MatrixDouble m;
+-    m._21 = tan(aSx * kRadPerDegree);
++    m._21 = ClaimedMath::Tan(aSx * kRadPerDegree);
+     *mMatrix2D = m * *mMatrix2D;
+   }
+ 
+@@ -1038,11 +1039,11 @@ DOMMatrix* DOMMatrix::SkewYSelf(double aSy) {
+ 
+   if (mMatrix3D) {
+     gfx::Matrix4x4Double m;
+-    m._12 = tan(aSy * kRadPerDegree);
++    m._12 = ClaimedMath::Tan(aSy * kRadPerDegree);
+     *mMatrix3D = m * *mMatrix3D;
+   } else {
+     gfx::MatrixDouble m;
+-    m._12 = tan(aSy * kRadPerDegree);
++    m._12 = ClaimedMath::Tan(aSy * kRadPerDegree);
+     *mMatrix2D = m * *mMatrix2D;
+   }
+ 
+diff --git a/dom/svg/SVGMatrix.cpp b/dom/svg/SVGMatrix.cpp
+--- a/dom/svg/SVGMatrix.cpp
++++ b/dom/svg/SVGMatrix.cpp
+@@ -6,6 +6,7 @@
+ 
+ #include <math.h>
+ 
++#include "ClaimedMath.h"
+ #include "mozilla/dom/DOMMatrix.h"
+ #include "mozilla/dom/SVGMatrixBinding.h"
+ #include "nsError.h"
+@@ -137,7 +138,7 @@ already_AddRefed<SVGMatrix> SVGMatrix::RotateFromVector(float x, float y,
+   }
+ 
+   return MakeAndAddRef<SVGMatrix>(
+-      gfxMatrix(GetMatrix()).PreRotate(atan2(y, x)));
++      gfxMatrix(GetMatrix()).PreRotate(ClaimedMath::Atan2(y, x)));
+ }
+ 
+ already_AddRefed<SVGMatrix> SVGMatrix::FlipX() {
+@@ -153,7 +154,7 @@ already_AddRefed<SVGMatrix> SVGMatrix::FlipY() {
+ }
+ 
+ already_AddRefed<SVGMatrix> SVGMatrix::SkewX(float angle, ErrorResult& aRv) {
+-  double ta = tan(angle * kRadPerDegree);
++  double ta = ClaimedMath::Tan(angle * kRadPerDegree);
+   if (!std::isfinite(ta)) {
+     aRv.ThrowInvalidAccessError("Invalid angle");
+     return nullptr;
+@@ -166,7 +167,7 @@ already_AddRefed<SVGMatrix> SVGMatrix::SkewX(float angle, ErrorResult& aRv) {
+ }
+ 
+ already_AddRefed<SVGMatrix> SVGMatrix::SkewY(float angle, ErrorResult& aRv) {
+-  double ta = tan(angle * kRadPerDegree);
++  double ta = ClaimedMath::Tan(angle * kRadPerDegree);
+   if (!std::isfinite(ta)) {
+     aRv.ThrowInvalidAccessError("Invalid angle");
+     return nullptr;
+diff --git a/dom/svg/SVGTransform.cpp b/dom/svg/SVGTransform.cpp
+--- a/dom/svg/SVGTransform.cpp
++++ b/dom/svg/SVGTransform.cpp
+@@ -4,6 +4,7 @@
+ 
+ #include "SVGTransform.h"
+ 
++#include "ClaimedMath.h"
+ #include "nsContentUtils.h"  // for NS_ENSURE_FINITE
+ #include "nsError.h"
+ #include "nsMathUtils.h"
+@@ -88,7 +89,7 @@ void SVGTransform::SetRotate(float aAngle, float aCx, float aCy) {
+ }
+ 
+ nsresult SVGTransform::SetSkewX(float aAngle) {
+-  double ta = tan(aAngle * kRadPerDegree);
++  double ta = ClaimedMath::Tan(aAngle * kRadPerDegree);
+   // No one actually cares about the exact error return type here.
+   NS_ENSURE_FINITE(ta, NS_ERROR_INVALID_ARG);
+ 
+@@ -101,7 +102,7 @@ nsresult SVGTransform::SetSkewX(float aAngle) {
+ }
+ 
+ nsresult SVGTransform::SetSkewY(float aAngle) {
+-  double ta = tan(aAngle * kRadPerDegree);
++  double ta = ClaimedMath::Tan(aAngle * kRadPerDegree);
+   // No one actually cares about the exact error return type here.
+   NS_ENSURE_FINITE(ta, NS_ERROR_INVALID_ARG);
+ 
+diff --git a/gfx/2d/Matrix.cpp b/gfx/2d/Matrix.cpp
+--- a/gfx/2d/Matrix.cpp
++++ b/gfx/2d/Matrix.cpp
+@@ -39,8 +39,7 @@ double SafeTangent(double aTheta) {
+    * range [-1, -epsilon] U [epsilon, 1].
+    */
+ 
+-  double sinTheta = sin(aTheta);
+-  double cosTheta = cos(aTheta);
++  auto [sinTheta, cosTheta] = ClaimedMath::SinAndCos(aTheta);
+ 
+   if (cosTheta >= 0 && cosTheta < kEpsilon) {
+     cosTheta = kEpsilon;
+@@ -54,8 +53,7 @@ template <>
+ Matrix Matrix::Rotation(Float aAngle) {
+   Matrix newMatrix;
+ 
+-  Float s = sinf(aAngle);
+-  Float c = cosf(aAngle);
++  const auto [s, c] = ClaimedMath::SinAndCos(aAngle);
+ 
+   newMatrix._11 = c;
+   newMatrix._12 = s;
+@@ -69,8 +67,7 @@ template <>
+ MatrixDouble MatrixDouble::Rotation(Double aAngle) {
+   MatrixDouble newMatrix;
+ 
+-  Double s = sin(aAngle);
+-  Double c = cos(aAngle);
++  const auto [s, c] = ClaimedMath::SinAndCos(aAngle);
+ 
+   newMatrix._11 = c;
+   newMatrix._12 = s;
+diff --git a/gfx/2d/Matrix.h b/gfx/2d/Matrix.h
+--- a/gfx/2d/Matrix.h
++++ b/gfx/2d/Matrix.h
+@@ -9,6 +9,7 @@
+ 
+ #include <iosfwd>
+ 
++#include "ClaimedMath.h"
+ #include "Point.h"
+ #include "Quaternion.h"
+ #include "Rect.h"
+@@ -1590,8 +1591,9 @@ class Matrix4x4Typed {
+ 
+   void RotateX(double aTheta) {
+     // XXX Is double precision really necessary here
+-    double cosTheta = FlushToZero(cos(aTheta));
+-    double sinTheta = FlushToZero(sin(aTheta));
++    const auto [sine, cosine] = ClaimedMath::SinAndCos(aTheta);
++    double cosTheta = FlushToZero(cosine);
++    double sinTheta = FlushToZero(sine);
+ 
+     T temp;
+ 
+@@ -1614,8 +1616,9 @@ class Matrix4x4Typed {
+ 
+   void RotateY(double aTheta) {
+     // XXX Is double precision really necessary here
+-    double cosTheta = FlushToZero(cos(aTheta));
+-    double sinTheta = FlushToZero(sin(aTheta));
++    const auto [sine, cosine] = ClaimedMath::SinAndCos(aTheta);
++    double cosTheta = FlushToZero(cosine);
++    double sinTheta = FlushToZero(sine);
+ 
+     T temp;
+ 
+@@ -1638,8 +1641,9 @@ class Matrix4x4Typed {
+ 
+   void RotateZ(double aTheta) {
+     // XXX Is double precision really necessary here
+-    double cosTheta = FlushToZero(cos(aTheta));
+-    double sinTheta = FlushToZero(sin(aTheta));
++    const auto [sine, cosine] = ClaimedMath::SinAndCos(aTheta);
++    double cosTheta = FlushToZero(cosine);
++    double sinTheta = FlushToZero(sine);
+ 
+     T temp;
+ 
+@@ -1675,8 +1679,9 @@ class Matrix4x4Typed {
+     double y = vector.y;
+     double z = vector.z;
+ 
+-    double cosTheta = FlushToZero(cos(aTheta));
+-    double sinTheta = FlushToZero(sin(aTheta));
++    const auto [sine, cosine] = ClaimedMath::SinAndCos(aTheta);
++    double cosTheta = FlushToZero(cosine);
++    double sinTheta = FlushToZero(sine);
+ 
+     // sin(aTheta / 2) * cos(aTheta / 2)
+     double sc = sinTheta / 2;
+diff --git a/servo/components/style/color/convert.rs b/servo/components/style/color/convert.rs
+--- a/servo/components/style/color/convert.rs
++++ b/servo/components/style/color/convert.rs
+@@ -12,6 +12,7 @@
+ //! NOTE: Matrices has to be transposed from the examples in the spec for use
+ //! with the `euclid` library.
+ 
++use crate::claimed_math;
+ use crate::color::ColorComponents;
+ use crate::values::normalize;
+ 
+@@ -166,7 +167,7 @@ pub fn orthogonal_to_polar(from: &ColorComponents, e: f32) -> ColorComponents {
+         // Very small chroma values make the hue component powerless.
+         f32::NAN
+     } else {
+-        normalize_hue(b.atan2(a).to_degrees())
++        normalize_hue(claimed_math::atan2(b, a).to_degrees())
+     };
+ 
+     ColorComponents(lightness, chroma, hue)
+@@ -185,8 +186,9 @@ pub fn polar_to_orthogonal(from: &ColorComponents) -> ColorComponents {
+     }
+ 
+     let hue = hue.to_radians();
+-    let a = chroma * hue.cos();
+-    let b = chroma * hue.sin();
++    let (sine, cosine) = claimed_math::sin_cos(hue);
++    let a = chroma * cosine;
++    let b = chroma * sine;
+ 
+     ColorComponents(lightness, a, b)
+ }
+@@ -348,7 +350,7 @@ impl ColorSpaceConversion for Srgb {
+             if abs < 0.04045 {
+                 value / 12.92
+             } else {
+-                value.signum() * ((abs + 0.055) / 1.055).powf(2.4)
++                value.signum() * claimed_math::powf((abs + 0.055) / 1.055, 2.4)
+             }
+         })
+     }
+@@ -366,7 +368,7 @@ impl ColorSpaceConversion for Srgb {
+             let abs = value.abs();
+ 
+             if abs > 0.0031308 {
+-                value.signum() * (1.055 * abs.powf(1.0 / 2.4) - 0.055)
++                value.signum() * (1.055 * claimed_math::powf(abs, 1.0 / 2.4) - 0.055)
+             } else {
+                 12.92 * value
+             }
+@@ -545,7 +547,7 @@ impl ColorSpaceConversion for A98Rgb {
+ 
+     #[allow(clippy::excessive_precision)]
+     fn to_linear_light(from: &ColorComponents) -> ColorComponents {
+-        (*from).map(|v| v.signum() * v.abs().powf(2.19921875))
++        (*from).map(|v| v.signum() * claimed_math::powf(v.abs(), 2.19921875))
+     }
+ 
+     fn to_xyz(from: &ColorComponents) -> ColorComponents {
+@@ -558,7 +560,7 @@ impl ColorSpaceConversion for A98Rgb {
+ 
+     #[allow(clippy::excessive_precision)]
+     fn to_gamma_encoded(from: &ColorComponents) -> ColorComponents {
+-        (*from).map(|v| v.signum() * v.abs().powf(0.4547069271758437))
++        (*from).map(|v| v.signum() * claimed_math::powf(v.abs(), 0.4547069271758437))
+     }
+ }
+ 
+@@ -598,7 +600,7 @@ impl ColorSpaceConversion for ProphotoRgb {
+             if abs <= ET2 {
+                 value / 16.0
+             } else {
+-                value.signum() * abs.powf(1.8)
++                value.signum() * claimed_math::powf(abs, 1.8)
+             }
+         })
+     }
+@@ -617,7 +619,7 @@ impl ColorSpaceConversion for ProphotoRgb {
+         (*from).map(|v| {
+             let abs = v.abs();
+             if abs >= ET {
+-                v.signum() * abs.powf(1.0 / 1.8)
++                v.signum() * claimed_math::powf(abs, 1.0 / 1.8)
+             } else {
+                 16.0 * v
+             }
+@@ -664,7 +666,7 @@ impl ColorSpaceConversion for Rec2020 {
+             if abs < Self::BETA * 4.5 {
+                 value / 4.5
+             } else {
+-                value.signum() * ((abs + Self::ALPHA - 1.0) / Self::ALPHA).powf(1.0 / 0.45)
++                value.signum() * claimed_math::powf((abs + Self::ALPHA - 1.0) / Self::ALPHA, 1.0 / 0.45)
+             }
+         })
+     }
+@@ -682,7 +684,7 @@ impl ColorSpaceConversion for Rec2020 {
+             let abs = v.abs();
+ 
+             if abs > Self::BETA {
+-                v.signum() * (Self::ALPHA * abs.powf(0.45) - (Self::ALPHA - 1.0))
++                v.signum() * (Self::ALPHA * claimed_math::powf(abs, 0.45) - (Self::ALPHA - 1.0))
+             } else {
+                 4.5 * v
+             }
+@@ -800,7 +802,7 @@ impl ColorSpaceConversion for Lab {
+         // 4. Convert D50-adapted XYZ to Lab.
+         let ColorComponents(f0, f1, f2) = adapted.map(|v| {
+             if v > Self::EPSILON {
+-                v.cbrt()
++                claimed_math::cbrt(v)
+             } else {
+                 (Self::KAPPA * v + 16.0) / 116.0
+             }
+@@ -911,7 +913,7 @@ impl ColorSpaceConversion for Oklab {
+ 
+     fn from_xyz(from: &ColorComponents) -> ColorComponents {
+         let lms = transform(from, &Self::XYZ_TO_LMS);
+-        let lms = lms.map(|v| v.cbrt());
++        let lms = lms.map(|v| claimed_math::cbrt(v));
+         transform(&lms, &Self::LMS_TO_OKLAB)
+     }
+ 
+diff --git a/servo/components/style/lib.rs b/servo/components/style/lib.rs
+--- a/servo/components/style/lib.rs
++++ b/servo/components/style/lib.rs
+@@ -68,6 +68,7 @@ pub mod applicable_declarations;
+ pub mod author_styles;
+ pub mod bezier;
+ pub mod bloom;
++pub mod claimed_math;
+ pub mod color;
+ #[path = "properties/computed_value_flags.rs"]
+ pub mod computed_value_flags;
+diff --git a/servo/components/style/values/generics/calc.rs b/servo/components/style/values/generics/calc.rs
+--- a/servo/components/style/values/generics/calc.rs
++++ b/servo/components/style/values/generics/calc.rs
+@@ -6,6 +6,7 @@
+ //!
+ //! [calc]: https://drafts.csswg.org/css-values/#calc-notation
+ 
++use crate::claimed_math;
+ use crate::derives::*;
+ use crate::typed_om::{
+     MathClamp, MathInvert, MathMax, MathMin, MathNegate, MathProduct, MathSum, MathValue,
+@@ -1453,7 +1454,7 @@ impl<L: CalcNodeLeaf> CalcNode<L> {
+                     CalcType::Angle => value.to_radians(),
+                     _ => return Err(()),
+                 };
+-                Ok((radians.sin(), NumericType::number()))
++                Ok((claimed_math::sin(radians), NumericType::number()))
+             },
+             Self::Cos(c) => {
+                 let (value, ty) = c.resolve_internal(leaf_to_output_fn)?;
+@@ -1462,7 +1463,7 @@ impl<L: CalcNodeLeaf> CalcNode<L> {
+                     CalcType::Angle => value.to_radians(),
+                     _ => return Err(()),
+                 };
+-                Ok((radians.cos(), NumericType::number()))
++                Ok((claimed_math::cos(radians), NumericType::number()))
+             },
+             Self::Tan(c) => {
+                 let (value, ty) = c.resolve_internal(leaf_to_output_fn)?;
+@@ -1471,34 +1472,34 @@ impl<L: CalcNodeLeaf> CalcNode<L> {
+                     CalcType::Angle => value.to_radians(),
+                     _ => return Err(()),
+                 };
+-                Ok((radians.tan(), NumericType::number()))
++                Ok((claimed_math::tan(radians), NumericType::number()))
+             },
+             Self::Asin(c) => {
+                 let (value, ty) = c.resolve_internal(leaf_to_output_fn)?;
+                 if !ty.is_number() {
+                     return Err(());
+                 }
+-                Ok((value.asin().to_degrees(), NumericType::angle()))
++                Ok((claimed_math::asin(value).to_degrees(), NumericType::angle()))
+             },
+             Self::Acos(c) => {
+                 let (value, ty) = c.resolve_internal(leaf_to_output_fn)?;
+                 if !ty.is_number() {
+                     return Err(());
+                 }
+-                Ok((value.acos().to_degrees(), NumericType::angle()))
++                Ok((claimed_math::acos(value).to_degrees(), NumericType::angle()))
+             },
+             Self::Atan(c) => {
+                 let (value, ty) = c.resolve_internal(leaf_to_output_fn)?;
+                 if !ty.is_number() {
+                     return Err(());
+                 }
+-                Ok((value.atan().to_degrees(), NumericType::angle()))
++                Ok((claimed_math::atan(value).to_degrees(), NumericType::angle()))
+             },
+             Self::Atan2(a, b) => {
+                 let (a, a_ty) = a.resolve_internal(leaf_to_output_fn)?;
+                 let (b, b_ty) = b.resolve_internal(leaf_to_output_fn)?;
+                 let _ = NumericType::add_two_types(&a_ty, &b_ty)?;
+-                Ok((a.atan2(b).to_degrees(), NumericType::angle()))
++                Ok((claimed_math::atan2(a, b).to_degrees(), NumericType::angle()))
+             },
+             Self::Pow(a, b) => {
+                 let (a, a_ty) = a.resolve_internal(leaf_to_output_fn)?;
+@@ -1506,7 +1507,7 @@ impl<L: CalcNodeLeaf> CalcNode<L> {
+                 if !a_ty.is_number() || !b_ty.is_number() {
+                     return Err(());
+                 }
+-                Ok((a.powf(b), NumericType::number()))
++                Ok((claimed_math::powf(a, b), NumericType::number()))
+             },
+             Self::Sqrt(c) => {
+                 let (value, ty) = c.resolve_internal(leaf_to_output_fn)?;
+@@ -1538,9 +1539,9 @@ impl<L: CalcNodeLeaf> CalcNode<L> {
+                         if !b_ty.is_number() {
+                             return Err(());
+                         }
+-                        a.log(b)
++                        claimed_math::log(a, b)
+                     },
+-                    Optional::None => a.ln(),
++                    Optional::None => claimed_math::ln(a),
+                 };
+                 Ok((value, NumericType::number()))
+             },
+@@ -1549,7 +1550,7 @@ impl<L: CalcNodeLeaf> CalcNode<L> {
+                 if !ty.is_number() {
+                     return Err(());
+                 }
+-                Ok((value.exp(), NumericType::number()))
++                Ok((claimed_math::exp(value), NumericType::number()))
+             },
+             Self::Abs(c) => {
+                 let (value, ty) = c.resolve_internal(leaf_to_output_fn)?;
+@@ -2232,7 +2233,7 @@ impl<L: CalcNodeLeaf> CalcNode<L> {
+                 if let CalcNode::Leaf(ref leaf) = **child
+                     && let Some(radians) = leaf.as_number_or_angle_radians()
+                 {
+-                    let mut result = Self::Leaf(L::new_number(radians.sin()));
++                    let mut result = Self::Leaf(L::new_number(claimed_math::sin(radians)));
+                     replace_self_with!(&mut result);
+                     return SimplificationResult::Simplified;
+                 }
+@@ -2242,7 +2243,7 @@ impl<L: CalcNodeLeaf> CalcNode<L> {
+                 if let CalcNode::Leaf(ref leaf) = **child
+                     && let Some(radians) = leaf.as_number_or_angle_radians()
+                 {
+-                    let mut result = Self::Leaf(L::new_number(radians.cos()));
++                    let mut result = Self::Leaf(L::new_number(claimed_math::cos(radians)));
+                     replace_self_with!(&mut result);
+                     return SimplificationResult::Simplified;
+                 }
+@@ -2252,7 +2253,7 @@ impl<L: CalcNodeLeaf> CalcNode<L> {
+                 if let CalcNode::Leaf(ref leaf) = **child
+                     && let Some(radians) = leaf.as_number_or_angle_radians()
+                 {
+-                    let mut result = Self::Leaf(L::new_number(radians.tan()));
++                    let mut result = Self::Leaf(L::new_number(claimed_math::tan(radians)));
+                     replace_self_with!(&mut result);
+                     return SimplificationResult::Simplified;
+                 }
+@@ -2262,7 +2263,7 @@ impl<L: CalcNodeLeaf> CalcNode<L> {
+                 if let CalcNode::Leaf(ref leaf) = **child
+                     && let Some(value) = leaf.as_number()
+                 {
+-                    let mut result = Self::Leaf(L::new_angle_from_radians(value.asin()));
++                    let mut result = Self::Leaf(L::new_angle_from_radians(claimed_math::asin(value)));
+                     replace_self_with!(&mut result);
+                     return SimplificationResult::Simplified;
+                 }
+@@ -2272,7 +2273,7 @@ impl<L: CalcNodeLeaf> CalcNode<L> {
+                 if let CalcNode::Leaf(ref leaf) = **child
+                     && let Some(value) = leaf.as_number()
+                 {
+-                    let mut result = Self::Leaf(L::new_angle_from_radians(value.acos()));
++                    let mut result = Self::Leaf(L::new_angle_from_radians(claimed_math::acos(value)));
+                     replace_self_with!(&mut result);
+                     return SimplificationResult::Simplified;
+                 }
+@@ -2282,7 +2283,7 @@ impl<L: CalcNodeLeaf> CalcNode<L> {
+                 if let CalcNode::Leaf(ref leaf) = **child
+                     && let Some(value) = leaf.as_number()
+                 {
+-                    let mut result = Self::Leaf(L::new_angle_from_radians(value.atan()));
++                    let mut result = Self::Leaf(L::new_angle_from_radians(claimed_math::atan(value)));
+                     replace_self_with!(&mut result);
+                     return SimplificationResult::Simplified;
+                 }
+@@ -2293,7 +2294,7 @@ impl<L: CalcNodeLeaf> CalcNode<L> {
+                     && la.is_same_unit_as(lb)
+                     && let (Some(a_val), Some(b_val)) = (la.unitless_value(), lb.unitless_value())
+                 {
+-                    let mut result = Self::Leaf(L::new_angle_from_radians(a_val.atan2(b_val)));
++                    let mut result = Self::Leaf(L::new_angle_from_radians(claimed_math::atan2(a_val, b_val)));
+                     replace_self_with!(&mut result);
+                     return SimplificationResult::Simplified;
+                 }
+@@ -2303,7 +2304,7 @@ impl<L: CalcNodeLeaf> CalcNode<L> {
+                 if let (CalcNode::Leaf(la), CalcNode::Leaf(lb)) = (&**a, &**b)
+                     && let (Some(a_val), Some(b_val)) = (la.as_number(), lb.as_number())
+                 {
+-                    let mut result = Self::Leaf(L::new_number(a_val.powf(b_val)));
++                    let mut result = Self::Leaf(L::new_number(claimed_math::powf(a_val, b_val)));
+                     replace_self_with!(&mut result);
+                     return SimplificationResult::Simplified;
+                 }
+@@ -2339,12 +2340,12 @@ impl<L: CalcNodeLeaf> CalcNode<L> {
+                     let folded = match b {
+                         &mut Optional::Some(ref b) => {
+                             if let CalcNode::Leaf(ref lb) = **b {
+-                                lb.as_number().map(|b_val| a_val.log(b_val))
++                                lb.as_number().map(|b_val| claimed_math::log(a_val, b_val))
+                             } else {
+                                 None
+                             }
+                         },
+-                        Optional::None => Some(a_val.ln()),
++                        Optional::None => Some(claimed_math::ln(a_val)),
+                     };
+                     if let Some(number) = folded {
+                         let mut result = Self::Leaf(L::new_number(number));
+@@ -2358,7 +2359,7 @@ impl<L: CalcNodeLeaf> CalcNode<L> {
+                 if let CalcNode::Leaf(ref leaf) = **child
+                     && let Some(value) = leaf.as_number()
+                 {
+-                    let mut result = Self::Leaf(L::new_number(value.exp()));
++                    let mut result = Self::Leaf(L::new_number(claimed_math::exp(value)));
+                     replace_self_with!(&mut result);
+                     return SimplificationResult::Simplified;
+                 }
+diff --git a/toolkit/toolkit.mozbuild b/toolkit/toolkit.mozbuild
+--- a/toolkit/toolkit.mozbuild
++++ b/toolkit/toolkit.mozbuild
+@@ -82,6 +82,7 @@ DIRS += [
+ 
+ if CONFIG["COMPILE_ENVIRONMENT"]:
+     DIRS += [
++        "/camoucfg",
+         "/media/libyuv",
+     ]
+ 
+diff --git a/widget/WidgetEventImpl.cpp b/widget/WidgetEventImpl.cpp
+--- a/widget/WidgetEventImpl.cpp
++++ b/widget/WidgetEventImpl.cpp
+@@ -5,6 +5,7 @@
+ #include <fmt/format.h>
+ 
+ #include "BasicEvents.h"
++#include "ClaimedMath.h"
+ #include "ContentEvents.h"
+ #include "MiscEvents.h"
+ #include "MouseEvents.h"
+@@ -877,8 +878,9 @@ double WidgetPointerHelper::ComputeAltitudeAngle(int32_t aTiltX,
+   if (!aTiltY) {
+     return kHalfPi - std::abs(tiltXRadians);
+   }
+-  return std::atan(1.0 /
+-                   NS_hypot(std::tan(tiltXRadians), std::tan(tiltYRadians)));
++  return ClaimedMath::Atan(1.0 /
++                           ClaimedMath::Hypot(ClaimedMath::Tan(tiltXRadians),
++                                              ClaimedMath::Tan(tiltYRadians)));
+ }
+ 
+ // static
+@@ -905,7 +907,8 @@ double WidgetPointerHelper::ComputeAzimuthAngle(int32_t aTiltX,
+   const double tiltXRadians = kPi / 180.0 * aTiltX;
+   const double tiltYRadians = kPi / 180.0 * aTiltY;
+   const double azimuthAngle =
+-      std::atan2(std::tan(tiltYRadians), std::tan(tiltXRadians));
++      ClaimedMath::Atan2(ClaimedMath::Tan(tiltYRadians),
++                         ClaimedMath::Tan(tiltXRadians));
+   return azimuthAngle < 0 ? azimuthAngle + kDoublePi : azimuthAngle;
+ }
+ 
+@@ -929,7 +932,9 @@ double WidgetPointerHelper::ComputeTiltX(double aAltitudeAngle,
+ 
+   constexpr double radToDeg = 180.0 / kPi;
+   return std::floor(
+-      std::atan(std::cos(aAzimuthAngle) / std::tan(aAltitudeAngle)) * radToDeg +
++      ClaimedMath::Atan(ClaimedMath::Cos(aAzimuthAngle) /
++                        ClaimedMath::Tan(aAltitudeAngle)) *
++          radToDeg +
+       0.5);
+ }
+ 
+@@ -952,7 +957,9 @@ double WidgetPointerHelper::ComputeTiltY(double aAltitudeAngle,
+   }
+   constexpr double radToDeg = 180.0 / kPi;
+   return std::floor(
+-      std::atan(std::sin(aAzimuthAngle) / std::tan(aAltitudeAngle)) * radToDeg +
++      ClaimedMath::Atan(ClaimedMath::Sin(aAzimuthAngle) /
++                        ClaimedMath::Tan(aAltitudeAngle)) *
++          radToDeg +
+       0.5);
+ }
+ 

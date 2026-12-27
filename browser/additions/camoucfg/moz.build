@@ -8,11 +8,29 @@ with Files("**"):
     BUG_COMPONENT = ("Core", "DOM: UI Events & Focus Handling")
 
 EXPORTS += [
+    "ClaimedMath.h",
     "MaskConfig.hpp",
 ]
 
+SOURCES += [
+    "ClaimedMath.cpp",
+]
+
+# The reduction of large numbers needs a product of 128 bits. The one for
+# Windows builds on js/src/builtin/UcrtMath.h, which Windows does not have.
+if CONFIG["HAVE_64BIT_BUILD"]:
+    SOURCES += [
+        "ClaimedMathLinux.cpp",
+        "ClaimedMathMac.cpp",
+    ]
+    if CONFIG["OS_ARCH"] != "WINNT":
+        SOURCES += [
+            "ClaimedMathWindows.cpp",
+        ]
+
 LOCAL_INCLUDES += [
     "/camoucfg",
+    "/js/src",
 ]
 
 FINAL_LIBRARY = "xul"
