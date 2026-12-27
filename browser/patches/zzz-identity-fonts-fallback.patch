@@ -4,7 +4,8 @@ For a character that the page's fonts do not have, Firefox asks the platform:
 first a list per script, then the system (DirectWrite, Core Text, fontconfig).
 An identity of another OS got the host's choice, which a page can measure. It
 now gets the list that gfxWindowsPlatform or gfxPlatformMac has, and for Windows
-the order in which DirectWrite tries the families after it.
+the order in which DirectWrite tries the families after it. A Linux identity on
+Linux keeps the host's choice, which its font list does not filter.
 
 diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList.cpp
 --- a/gfx/thebes/gfxPlatformFontList.cpp
@@ -17,7 +18,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
  
  #define LOG_FONTLIST(args) \
    MOZ_LOG(gfxPlatform::GetLog(eGfxLog_fontlist), LogLevel::Debug, args)
-@@ -1409,13 +1410,212 @@ already_AddRefed<gfxFont> gfxPlatformFontList::SystemFindFontForChar(
+@@ -1418,13 +1419,212 @@ already_AddRefed<gfxFont> gfxPlatformFontList::SystemFindFontForChar(
  
  #define NUM_FALLBACK_FONTS 8
  
@@ -232,10 +233,33 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
    GlobalFontMatch data(aCh, aNextCh, *aMatchStyle, aPresentation);
    FontVisibility level = aFontVisibilityProvider
                               ? aFontVisibilityProvider->GetFontVisibility()
-@@ -1504,8 +1704,10 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
+@@ -1453,9 +1653,16 @@ already_AddRefed<gfxFont> gfxPlatformFontList::CommonFontFallback(
+   };
+ 
+   if (SharedFontList()) {
++    // AliasMode: a Linux identity's fallback is the host's, as its generics are
++    // (gfxFcPlatformFontList::FindGenericFamilies): its font list has no family
++    // for every script. Held to it, the first CJK character that no generic had
++    // became known as one without a font, and all later ones drew as boxes.
++    const auto flags = IsLinuxIdentity(aFontVisibilityProvider)
++                           ? FindFamiliesFlags::eHostGenericFamily
++                           : FindFamiliesFlags(0);
+     for (const auto name : defaultFallbacks) {
+-      fontlist::Family* family =
+-          FindSharedFamily(aFontVisibilityProvider, nsDependentCString(name));
++      fontlist::Family* family = FindSharedFamily(
++          aFontVisibilityProvider, nsDependentCString(name), flags);
+       if (!family || !IsVisibleToCSS(*family, level)) {
+         continue;
+       }
+@@ -1512,9 +1719,13 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
+   // Let the platform choose, then hold its choice to the mask below; a blocked
    // family still drops through to the cmap scan, which is what the forced path
    // used to do for every character.
-   const bool maskedFontList = MaskedFontListAppliesTo(aFontVisibilityProvider);
+-  const bool maskedFontList = MaskedFontListAppliesTo(aFontVisibilityProvider);
++  // AliasMode: a Linux identity's fallback is the host's (CommonFontFallback).
++  const bool maskedFontList = MaskedFontListAppliesTo(aFontVisibilityProvider) &&
++                              !IsLinuxIdentity(aFontVisibilityProvider);
 +  // AliasMode: nor does the platform of the host choose for another OS.
    bool useCmaps = IsFontFamilyWhitelistActive() ||
 -                  gfxPlatform::GetPlatform()->UseCmapsDuringSystemFallback();

@@ -1,5 +1,5 @@
 r"""
-A Linux identity on a Linux host draws the CSS generics, and emoji, as the host does.
+A Linux identity on a Linux host draws the CSS generics, emoji and characters that need a fallback font as the host does.
 
 On Linux fontconfig names the families of serif, sans-serif, monospace and the
 default font; no pref does. A Linux identity's font list ("fonts") is made from
@@ -15,15 +15,19 @@ either: fontconfig's aliases for it name the host's families. The list filtered
 those too, so all three drew in the default font, where stock draws the alias's
 (measured on Ubuntu 24.04: stock 199.7, 195.55 and 211.93 px for 16 px
 'Cwm fjordbank gly 0123'; ours 199.7 for all three).
+A character that no font of the page has comes from the host's other fonts. The
+list has no CJK family, so it hid the host's: the first such character without a
+font was remembered as one that no font has, and from then on every family drew
+it as a box, sans-serif too, which had drawn it before (32 px, then 20.35 px).
 
 The reference is the same binary with the same identity and no font list, which
 resolves fonts as stock Firefox does on this host. The launch under test adds a
 list that names the two families Firefox looks for emoji in (a pref names them:
 the host's Noto Color Emoji, then its own Twemoji Mozilla) and no other family of
 the host. The generics, their
-names in quotes, a family that does not exist and the emoji must measure and
-draw the same in both, and a family of the host that a page names must stay
-hidden.
+names in quotes, a family that does not exist, the emoji and characters of other
+scripts must measure and draw the same in both, and a family of the host that a
+page names must stay hidden.
 
     python browser/tests/playwright/patches/linux-identity-host-generics.py
 """
@@ -43,20 +47,32 @@ ORIGIN = "https://camoufox.test/"
 # it is how the guard sees that a named host family stays hidden.
 HOST_FAMILIES = ["DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono", "Ubuntu Mono", "Noto Mono", "FreeMono"]
 FONT_LIST = ["Noto Color Emoji", "Twemoji Mozilla", "Font The Host Does Not Have"]
+# CJK, Thai, Hebrew, Arabic, a symbol and a Braille pattern. No font has U+0378, which is not assigned: a box.
+FALLBACK_SAMPLES = "\u6f22\u3042\ud55c\u0e01\u05e9\u0639\u2603\u283f"
+BOX = "\u0378"
 PAGE = r"""<!doctype html><meta charset=utf-8><body><script>
 const hostFamilies = %HOST_FAMILIES%;
 const text = 'mmmmmmmmmmlli1WQ@#';
 const ctx = document.createElement('canvas').getContext('2d');
 const width = (font, sample = text) => { ctx.font = font; return ctx.measureText(sample).width; };
+const box = (family, sample) => {
+  const span = document.createElement('span');
+  span.style.cssText = `position:absolute;white-space:nowrap;font-size:72px;font-family:${family}`;
+  span.textContent = sample;
+  document.body.append(span);
+  const {width, height} = span.getBoundingClientRect();
+  span.remove();
+  return [width, height];
+};
 const generics = {};
 for (const family of ['serif', 'sans-serif', 'monospace', 'system-ui', '"serif"', '"sans-serif"', '"monospace"',
                       '"font that does not exist"']) {
-  const span = document.createElement('span');
-  span.style.cssText = `position:absolute;white-space:nowrap;font-size:72px;font-family:${family}`;
-  span.textContent = text;
-  document.body.append(span);
-  generics[family] = [width(`72px ${family}`), span.getBoundingClientRect().width, span.getBoundingClientRect().height];
-  span.remove();
+  generics[family] = [width(`72px ${family}`), ...box(family, text)];
+}
+// sans-serif again at the end: a character once found to have no font never gets one.
+const fallback = {};
+for (const sample of %SAMPLES%) {
+  fallback[sample] = ['sans-serif', 'fantasy', '"font that does not exist"', 'sans-serif'].map(family => box(family, sample));
 }
 // A named family renders when it changes the width of both a serif and a
 // sans-serif fallback.
@@ -75,7 +91,7 @@ for (const family of ['serif', 'sans-serif', 'monospace']) {
   }
   emoji[family] = {inked, coloured, width: c.measureText('\u{1F600}').width};
 }
-document.documentElement.dataset.probe = JSON.stringify({generics, named, emoji});
+document.documentElement.dataset.probe = JSON.stringify({generics, fallback, named, emoji});
 </script>"""
 
 
@@ -86,7 +102,7 @@ async def probe(binary: Path, fonts: Optional[List[str]]) -> Dict[str, Any]:
     if fonts is not None:
         config["fonts"] = fonts
     env = {**os.environ, "CAMOU_CONFIG_1": json.dumps(config)}
-    page_html = PAGE.replace("%HOST_FAMILIES%", json.dumps(HOST_FAMILIES))
+    page_html = PAGE.replace("%HOST_FAMILIES%", json.dumps(HOST_FAMILIES)).replace("%SAMPLES%", json.dumps([*FALLBACK_SAMPLES, BOX]))
     async with async_playwright() as p:
         browser = await p.firefox.launch(executable_path=str(binary), headless=True, env=env)
         try:
@@ -118,6 +134,12 @@ async def main() -> int:
         print(f"  {family}: {size} with the font list, {host['generics'][family]} host")
         if size != host["generics"][family]:
             failures.append(f"{family} measures {size} with the font list, the host's {host['generics'][family]}")
+    if all(drawn == host["fallback"][BOX] for drawn in host["fallback"].values()):
+        failures.append(f"the host has a font for none of {' '.join(FALLBACK_SAMPLES)}: the guard cannot see the fallback")
+    for sample, size in listed["fallback"].items():
+        print(f"  U+{ord(sample):04X}: {size} with the font list, {host['fallback'][sample]} host")
+        if size != host["fallback"][sample]:
+            failures.append(f"U+{ord(sample):04X} measures {size} with the font list, the host's {host['fallback'][sample]}")
     for family, drawn in listed["emoji"].items():
         print(f"  U+1F600 in {family}: {drawn} with the font list, {host['emoji'][family]} host")
         if drawn != host["emoji"][family]:
@@ -131,7 +153,7 @@ async def main() -> int:
         print(f"FAIL: {failure}")
     if failures:
         return 1
-    print("PASS: a Linux identity's generics and emoji are the host's, and its font list still hides named families")
+    print("PASS: a Linux identity's generics, emoji and fallback fonts are the host's, and its font list still hides named families")
     return 0
 
 

@@ -2,7 +2,7 @@ diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFont
 index ae82b4b..da22afa 100644
 --- a/gfx/thebes/gfxFcPlatformFontList.cpp
 +++ b/gfx/thebes/gfxFcPlatformFontList.cpp
-@@ -2541,6 +2541,19 @@ bool gfxFcPlatformFontList::FindAndAddFamiliesLocked(
+@@ -2608,6 +2608,20 @@ bool gfxFcPlatformFontList::FindAndAddFamiliesLocked(
                   : FontVisibility::User;
    cacheKey.Append(':');
    cacheKey.AppendInt(int(vis));
@@ -13,16 +13,17 @@ index ae82b4b..da22afa 100644
 +  // does not filter them either. Held to the list they resolved to nothing,
 +  // and the text drew in the default font where stock draws the alias's.
 +  const bool hostAlias =
-+      (aFlags & FindFamiliesFlags::eQuotedFamilyName) &&
-+      mozilla::StyleSingleFontFamily::Parse(familyName).IsGeneric() &&
-+      IsLinuxIdentity(aFontVisibilityProvider);
++      (aFlags & FindFamiliesFlags::eHostGenericFamily) ||
++      ((aFlags & FindFamiliesFlags::eQuotedFamilyName) &&
++       mozilla::StyleSingleFontFamily::Parse(familyName).IsGeneric() &&
++       IsLinuxIdentity(aFontVisibilityProvider));
 +  if (hostAlias) {
 +    cacheKey.AppendLiteral("/host");
 +  }
    if (const auto& cached = mFcSubstituteCache.Lookup(cacheKey)) {
      if (cached->IsEmpty()) {
        return false;
-@@ -2598,7 +2611,8 @@ bool gfxFcPlatformFontList::FindAndAddFamiliesLocked(
+@@ -2665,7 +2679,8 @@ bool gfxFcPlatformFontList::FindAndAddFamiliesLocked(
      }
      gfxPlatformFontList::FindAndAddFamiliesLocked(
          aFontVisibilityProvider, aGeneric,
@@ -32,7 +33,7 @@ index ae82b4b..da22afa 100644
          aStyle, aLanguage);
    }
  
-@@ -2811,6 +2825,20 @@ gfxPlatformFontList::PrefFontList* gfxFcPlatformFontList::FindGenericFamilies(
+@@ -2878,6 +2893,20 @@ gfxPlatformFontList::PrefFontList* gfxFcPlatformFontList::FindGenericFamilies(
      }
    }
  
@@ -53,7 +54,7 @@ index ae82b4b..da22afa 100644
    // try to get the family from the cache
    return mGenericMappings.WithEntryHandle(
        cacheKey, [&](auto&& entry) -> PrefFontList* {
-@@ -2860,7 +2888,8 @@ gfxPlatformFontList::PrefFontList* gfxFcPlatformFontList::FindGenericFamilies(
+@@ -2928,7 +2957,8 @@ gfxPlatformFontList::PrefFontList* gfxFcPlatformFontList::FindGenericFamilies(
                if (gfxPlatformFontList::FindAndAddFamiliesLocked(
                        aFontVisibilityProvider, StyleGenericFontFamily::None,
                        mappedGenericName, &genericFamilies,
@@ -67,7 +68,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
 index 52cef31..428b76f 100644
 --- a/gfx/thebes/gfxPlatformFontList.cpp
 +++ b/gfx/thebes/gfxPlatformFontList.cpp
-@@ -1839,7 +1839,8 @@ bool gfxPlatformFontList::FindAndAddFamiliesLocked(
+@@ -1848,7 +1848,8 @@ bool gfxPlatformFontList::FindAndAddFamiliesLocked(
                                : FontVisibility::User;
  
    // Camoufox: content only ever resolves families from the spoofed font list.
@@ -77,15 +78,19 @@ index 52cef31..428b76f 100644
        HidesDotFamilyName(aFontVisibilityProvider, key)) {
      return false;
    }
-@@ -2364,6 +2365,13 @@ static MaskConfig::SpoofedOS SystemUISpoofedOS(
+@@ -2371,6 +2372,17 @@ static MaskConfig::SpoofedOS SystemUISpoofedOS(
    }
  }
  
 +/* static */
 +bool gfxPlatformFontList::IsLinuxIdentity(
 +    FontVisibilityProvider* aFontVisibilityProvider) {
++#ifdef MOZ_WIDGET_GTK
 +  return SystemUISpoofedOS(aFontVisibilityProvider) ==
 +         MaskConfig::SpoofedOS::Linux;
++#else
++  return false;
++#endif
 +}
 +
  static void GetSystemUIFontFamilies(
@@ -100,19 +105,19 @@ index dd1680b..ae52bcd 100644
      // searched in addition to standard user-visible families.
      eSearchHiddenFamilies = 1 << 4,
 +
-+    // AliasMode: the family is the host's own choice for a CSS generic, which
-+    // the spoofed font list does not filter (see
-+    // gfxFcPlatformFontList::FindGenericFamilies).
++    // AliasMode: the family is the host's own choice for a CSS generic or for a
++    // character that the page's fonts do not have, which the spoofed font list
++    // does not filter (see gfxFcPlatformFontList::FindGenericFamilies).
 +    eHostGenericFamily = 1 << 5,
    };
  
    // Find family(ies) matching aFamily and append to the aOutput array
-@@ -674,6 +679,10 @@ class gfxPlatformFontList : public gfxFontInfoLoader {
+@@ -673,6 +678,10 @@ class gfxPlatformFontList : public gfxFontInfoLoader {
        FontVisibilityProvider* aFontVisibilityProvider,
        const nsACString& aLowercaseFamily);
  
 +  // AliasMode: whether aFontVisibilityProvider is a content document whose
-+  // context presents Linux.
++  // context presents Linux on a Linux host: the host's own choices stand.
 +  static bool IsLinuxIdentity(FontVisibilityProvider* aFontVisibilityProvider);
 +
    // Whether a page names a dot-prefixed family (.SF NS, .Lucida Grande UI).
