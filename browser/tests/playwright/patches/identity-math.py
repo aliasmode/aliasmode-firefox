@@ -64,6 +64,9 @@ LISTS = r"""() => {
     "acos": list(17, 400, () => angle(`acos(${random(-1, 1)}) * ${2 ** 18}`)),
     "atan": list(18, 400, () => angle(`atan(${random(-6, 6)}) * ${2 ** 18}`)),
     "atan2": list(19, 400, () => angle(`atan2(${random(-20, 20)}, ${random(-20, 20)}) * ${2 ** 17}`)),
+    // Here only the numbers of Windows are not the nearest ones.
+    "chosen": ["tan(-0.743357658)", "tan(1.28252017)", "exp(5.67048788)", "exp(4.5111537)", "log(6.30125141)", "log(3.92975211)",
+      "pow(2.01831889, 1.61205804)", "pow(0.24092631, -2.54653525)"].map((sum) => width(`${sum} * ${2 ** 20}`)),
     "lab color": list(72, 150, () => color(`lab(from rgb(${[0, 0, 0].map(() => Math.round(random(0, 255)))}) calc(rem(l * 512, 1) * 100) calc(rem(a * 512, 1) * 100) calc(rem(b * 512, 1) * 100))`)),
     "hue": list(75, 150, () => color(`lch(from lab(50 ${random(-90, 90)} ${random(-90, 90)}) l c rem(h * 4096, 1))`)),
     "DOMMatrix rotate": list(50, 400, () => plane(new DOMMatrix().rotate(random(-400, 400)))),
@@ -86,6 +89,7 @@ STOCK = {
     "acos": ("b41f80f7af75d25f", "fafc24df340b5e92"),
     "atan": ("db6de0cdd6af2b70", "e589cdd086b23367"),
     "atan2": ("fde7d9ce39aae1ea", "eaacd13403a56c14"),
+    "chosen": ("ec876da253a7127a", "d9a0d731428b21d1"),
     "lab color": ("0c6105432890ecd1", "8fb37fd01d58e135"),
     "hue": ("d8685b19fc3ce116", "0af5fe619367109e"),
     "DOMMatrix rotate": ("b86a695e23217253", "c68cd8c1ffda7eef"),
