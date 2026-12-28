@@ -121,6 +121,8 @@ def main() -> int:
         names = {1: "Sitka Text", 2: "Regular", 4: "Sitka Text", 6: "SitkaText", 16: "Sitka", 17: "Text"}
         (Path(folder) / "two.ttf").write_bytes(table_font(names, SITKA_WIDTHS, False))
         options = font_folder(Path(folder).resolve())
+        # At 1.25 or 1.5 Firefox itself rounds the text size of a canvas (QuantizeFontSize).
+        options["config"]["window.devicePixelRatio"] = 1
         with Camoufox(**launch_kwargs(os="windows", fonts=["Zeichen", "Sitka", "Sitka Text"], i_know_what_im_doing=True, **options)) as browser:
             got = browser.new_page().evaluate(PROBE, [list(PIXELS), WIDE, list(FAMILIES), list(LOCAL)])
     failures = 0
