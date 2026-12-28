@@ -15,7 +15,8 @@ them too, for the claimed platform:
 The launchers add privacy.resistFingerprinting's three canvas targets to the
 baseline overrides for an identity on another OS (python/src/camoufox/
 host_rendering.py). Readback must then be random, as in LibreWolf; without
-them it must be what the machine renders, every time.
+them it must be what the machine renders, every time. Only the letters of a
+macOS identity are those of a Mac on every machine (mac-letters.py).
 
 WebGPU follows the claimed device (set_webgpu): no navigator.gpu where stock
 Firefox has none, and navigator.gpu without an adapter for a Windows identity
@@ -132,7 +133,7 @@ async def main() -> int:
         check(failures, f"{platform} avail", got["avail"], want)
         check(failures, f"{platform} canvas reads the same twice", got["canvas"][0], got["canvas"][1])
         renders[platform] = got["canvas"][0]
-    check(failures, "the canvas is what the machine renders, whatever the claim", len(set(renders.values())), 1)
+    check(failures, "the canvas is what the machine renders", renders["Win32"], renders["Linux x86_64"])
 
     check(failures, "this build has no navigator.gpu by default", got["webgpu"], [False, False])
 
