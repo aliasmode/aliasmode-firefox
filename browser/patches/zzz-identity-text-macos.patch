@@ -86,7 +86,7 @@ diff --git a/gfx/skia/skia/src/core/SkCoreGraphicsText.h b/gfx/skia/skia/src/cor
 new file mode 100644
 --- /dev/null
 +++ b/gfx/skia/skia/src/core/SkCoreGraphicsText.h
-@@ -0,0 +1,446 @@
+@@ -0,0 +1,454 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -437,14 +437,22 @@ new file mode 100644
 +            fMatrix == SkMatrix::Scale(size, size)) {
 +            fHeights = this->heights(typeface, size);
 +        }
-+        fMatrix.preScale(1.0f / fUnits, 1.0f / fUnits);
 +    }
 +
 +    /** The glyph's outline in whole font units, set in the size and place of the text. */
 +    std::optional<SkScalerContext::GeneratedPath> outline(const SkGlyph& glyph) const {
 +        std::optional<SkScalerContext::GeneratedPath> outline;
 +        if (fDesign && (outline = fDesign->generatePath(glyph))) {
-+            outline->path = outline->path.makeTransform(fMatrix);
++            // In doubles, as Core Text does it: the pen of outlined text sees the last digit.
++            const SkPath& design = outline->path;
++            std::vector<SkPoint> points(design.points().begin(), design.points().end());
++            for (SkPoint& point : points) {
++                const double x = double(point.fX) / fUnits, y = double(point.fY) / fUnits;
++                point = {float(x * fMatrix.getScaleX() + y * fMatrix.getSkewX()),
++                         float(x * fMatrix.getSkewY() + y * fMatrix.getScaleY())};
++            }
++            outline->path = SkPath::Raw(
++                    points, design.verbs(), design.conicWeights(), design.getFillType());
 +        }
 +        return outline;
 +    }
@@ -484,8 +492,8 @@ new file mode 100644
 +    }
 +
 +private:
-+    /** Apple's fonts say in their table "meta" which glyphs are "X" and "o", and how thick a stem
-+     *  is. Others say it by the names of the glyphs.
++    /** Apple's fonts say in their table "meta" which glyphs are "X" and "o", and how thick a
++     *  horizontal stem is. Others say it by the names of the glyphs.
 +     */
 +    SkCoreGraphicsHeights heights(const SkTypeface& typeface, float size) const {
 +        const sk_sp<SkData> head = typeface.copyTableData(SkSetFourByteTag('h', 'e', 'a', 'd'));
@@ -511,7 +519,7 @@ new file mode 100644
 +        };
 +        const double x = top(given ? U16At(meta, given + 16) : named('X', 59));
 +        const double o = top(given ? U16At(meta, given + 18) : named('o', 82));
-+        const double stem = std::round(U16At(meta, given + 14) * 1000.0 / fUnits);
++        const double stem = std::round(U16At(meta, given + 12) * 1000.0 / fUnits);
 +        return SkCoreGraphicsHeights(o,
 +                                     x,
 +                                     int16_t(U16At(head, 42)) * scale,
@@ -526,7 +534,7 @@ new file mode 100644
 +    }
 +
 +    const int fUnits;
-+    SkMatrix fMatrix;  // from font units to the picture
++    const SkMatrix fMatrix;
 +    std::unique_ptr<SkScalerContext> fDesign;
 +    float fOut = 0;
 +    SkCoreGraphicsHeights fHeights;
