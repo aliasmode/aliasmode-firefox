@@ -2,10 +2,12 @@ AliasMode: behind a proxy, WebRTC's sockets stand for the network of the
 proxy's exit, so nICEr gathers, checks and fails there as it does on the
 identity's own network: every peer connection of a page has one ICE agent, and
 two of them in one page connect.
-- A STUN server on the internet answers a Binding Request one round trip later,
-  with the exit's address and the socket's own port, which a home router keeps.
-  Nothing is asked, so that server sees no request.
-- A TURN server given over UDP is asked over TCP through the proxy.
+- One of Google's public STUN servers answers a Binding Request one round trip
+  later, with the exit's address and the socket's own port, which a home router
+  keeps. Nothing is asked. No page can see who asked one of these, but a page
+  that runs a server of its own can, so any other server stays silent.
+- A TURN server given over UDP is asked over TCP through the proxy, and its
+  srflx keeps the port which that server saw.
 - Every other datagram that would leave this host is lost, as one to a host that
   is not there.
 aliasmode:webrtcFakeIce false leaves Camoufox's own behaviour, a machine whose
@@ -229,7 +231,7 @@ index 36364dd15a..6cc8bc85e8 100644
  #include "nr_socket_local.h"
  #include "nr_socket_proxy_config.h"
  #include "nr_socket_prsock.h"
-@@ -1547,6 +1552,306 @@ void NrUdpSocketIpc::recv_callback_s(RefPtr<nr_udp_message> msg) {
+@@ -1547,6 +1552,287 @@ void NrUdpSocketIpc::recv_callback_s(RefPtr<nr_udp_message> msg) {
    }
  }
  
@@ -264,32 +266,6 @@ index 36364dd15a..6cc8bc85e8 100644
 +
 +NrExitUdpSocket::~NrExitUdpSocket() = default;
 +
-+// Whether a server on the internet may have this address: not one of the
-+// special-purpose blocks (IANA).
-+static bool IsInternetAddress(const nr_transport_addr* addr) {
-+  if (addr->ip_version == NR_IPV4) {
-+    const uint32_t ip = ntohl(addr->u.addr4.sin_addr.s_addr);
-+    static constexpr struct {
-+      uint32_t mNet;
-+      int mBits;
-+    } kSpecial[] = {{0x00000000, 8},  {0x0A000000, 8},  {0x64400000, 10},
-+                    {0x7F000000, 8},  {0xA9FE0000, 16}, {0xAC100000, 12},
-+                    {0xC0000000, 24}, {0xC0000200, 24}, {0xC0A80000, 16},
-+                    {0xC6120000, 15}, {0xC6336400, 24}, {0xCB007100, 24},
-+                    {0xE0000000, 3}};
-+    for (const auto& block : kSpecial) {
-+      if (!((ip ^ block.mNet) >> (32 - block.mBits))) {
-+        return false;
-+      }
-+    }
-+    return true;
-+  }
-+  // Global unicast, without the block for documentation.
-+  const uint8_t* ip = addr->u.addr6.sin6_addr.s6_addr;
-+  return (ip[0] & 0xE0) == 0x20 &&
-+         !(ip[0] == 0x20 && ip[1] == 0x01 && ip[2] == 0x0D && ip[3] == 0xB8);
-+}
-+
 +// Whether the internet's DNS may have this name: not one without a dot, nor
 +// one of a special-use domain (IANA).
 +static bool IsInternetName(const char* name) {
@@ -309,6 +285,15 @@ index 36364dd15a..6cc8bc85e8 100644
 +  return true;
 +}
 +
++// Whether this is one of Google's public STUN servers. Only these answer for
++// the exit: no page can see who asked one, but a page that runs a server of its
++// own can.
++static bool IsPublicStunServer(const char* name) {
++  nsAutoCString host(name);
++  ToLowerCase(host);
++  return StringEndsWith(host, ".l.google.com"_ns);
++}
++
 +int NrExitUdpSocket::sendto(const void* msg, size_t len, int flags,
 +                            const nr_transport_addr* to) {
 +  ASSERT_ON_THREAD(sts_thread_);
@@ -325,10 +310,9 @@ index 36364dd15a..6cc8bc85e8 100644
 +    return R_WOULDBLOCK;
 +  }
 +
-+  // A name is asked for on the IPv4 socket alone, which stands for the family of
-+  // the exit, and one that no DNS has fails at once.
-+  if (byName &&
-+      (my_addr_.ip_version != NR_IPV4 || !IsInternetName(to->fqdn))) {
++  // A name is asked for on the IPv4 socket alone, which stands for the family
++  // of the exit, and one that no DNS has fails at once.
++  if (byName && (my_addr_.ip_version != NR_IPV4 || !IsInternetName(to->fqdn))) {
 +    return R_REJECTED;
 +  }
 +  const auto* bytes = static_cast<const uint8_t*>(msg);
@@ -362,16 +346,15 @@ index 36364dd15a..6cc8bc85e8 100644
 +  }
 +
 +  // A request to a STUN server has no attributes; a connectivity check has.
-+  if (type != kStunBindingRequest || len != kStunHeader ||
-+      (!byName && !IsInternetAddress(to))) {
++  if (type != kStunBindingRequest || len != kStunHeader || !byName ||
++      !IsPublicStunServer(to->fqdn)) {
 +    return 0;
 +  }
 +  uint16_t port;
 +  nr_transport_addr seen;
 +  if (nr_transport_addr_get_port(&my_addr_, &port) ||
 +      nr_str_port_to_transport_addr(config_->GetExitAddress().c_str(), nullptr,
-+                                    port, IPPROTO_UDP, &seen) ||
-+      (!byName && seen.ip_version != my_addr_.ip_version)) {
++                                    port, IPPROTO_UDP, &seen)) {
 +    return 0;
 +  }
 +  // The request's cookie and ID, and the port and the address xored with them.
@@ -536,7 +519,7 @@ index 36364dd15a..6cc8bc85e8 100644
  }  // namespace mozilla
  
  using namespace mozilla;
-@@ -1642,6 +1947,8 @@ int NrSocketBase::CreateSocket(
+@@ -1651,6 +1937,8 @@ int NrSocketBase::CreateSocket(
      } else {
        if (addr->protocol == IPPROTO_TCP) {
          *sock = new NrTcpSocket(config);
@@ -580,18 +563,19 @@ index 4d93c0335a..851fac6e64 100644
    virtual void Destroy();
  
    DISALLOW_COPY_ASSIGN(NrUdpSocketIpc);
-@@ -297,6 +302,52 @@ class NrUdpSocketIpc : public NrSocketIpc {
+@@ -297,6 +302,53 @@ class NrUdpSocketIpc : public NrSocketIpc {
    RefPtr<dom::UDPSocketChild> socket_child_;
  };
  
-+// AliasMode: a page's UDP socket behind a proxy, when there is an address of the
-+// proxy's exit to show (NrSocketProxyConfig::GetExitAddress). No UDP leaves this
-+// host (host_only_), and the socket stands for the exit's network instead, so
-+// nICEr gathers, checks and fails there as it does on the identity's own
++// AliasMode: a page's UDP socket behind a proxy, when there is an address of
++// the proxy's exit to show (NrSocketProxyConfig::GetExitAddress). No UDP leaves
++// this host (host_only_), and the socket stands for the exit's network instead,
++// so nICEr gathers, checks and fails there as it does on the identity's own
 +// network:
-+// - a STUN server on the internet answers a Binding Request one round trip
-+//   later, with the exit's address and this socket's port, which a home router
-+//   keeps. Nothing is asked: that server sees no request;
++// - one of Google's public STUN servers answers a Binding Request one round
++//   trip later, with the exit's address and this socket's port, which a home
++//   router keeps. Nothing is asked. The owner of any other server could see
++//   that, so any other server stays silent;
 +// - a TURN server given over UDP is asked over TCP through the proxy;
 +// - every other datagram is lost, as one to a host that is not there.
 +class NrExitUdpSocket final : public NrUdpSocketIpc {
@@ -633,53 +617,3 @@ index 4d93c0335a..851fac6e64 100644
  // The socket child holds onto one of these, which just passes callbacks
  // through and makes sure the ref to the NrSocketIpc is released on STS.
  class NrUdpSocketIpcProxy : public nsIUDPSocketInternal {
-diff --git a/dom/media/webrtc/transport/nricectx.cpp b/dom/media/webrtc/transport/nricectx.cpp
-index d68aaee578..1b1638eba1 100644
---- a/dom/media/webrtc/transport/nricectx.cpp
-+++ b/dom/media/webrtc/transport/nricectx.cpp
-@@ -1043,6 +1043,11 @@ nsresult NrIceCtx::SetProxyConfig(NrSocketProxyConfig&& config) {
-   } else {
-     nr_ice_ctx_remove_flags(ctx_, NR_ICE_CTX_FLAGS_ONLY_PROXY);
-   }
-+  if (!proxy_config_->GetExitAddress().empty()) {
-+    nr_ice_ctx_add_flags(ctx_, NR_ICE_CTX_FLAGS_EXIT_KEEPS_PORT);
-+  } else {
-+    nr_ice_ctx_remove_flags(ctx_, NR_ICE_CTX_FLAGS_EXIT_KEEPS_PORT);
-+  }
- 
-   return NS_OK;
- }
-diff --git a/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_candidate.cpp b/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_candidate.cpp
-index cbfe0832e9..79802c6261 100644
---- a/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_candidate.cpp
-+++ b/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_candidate.cpp
-@@ -281,6 +281,15 @@ static void nr_ice_candidate_mark_done(nr_ice_candidate *cand, int state)
-         }
-         nr_ice_candidate_mark_done(srflx, NR_ICE_CAND_STATE_FAILED);
-       } else {
-+        /* AliasMode: the TURN server saw the port of the TCP connection it
-+           was asked over, where stock shows it the port of this socket. */
-+        uint16_t port;
-+        if (state == NR_ICE_CAND_STATE_INITIALIZED &&
-+            (cand->ctx->flags & NR_ICE_CTX_FLAGS_EXIT_KEEPS_PORT) &&
-+            !nr_transport_addr_get_port(&srflx->base, &port) &&
-+            !nr_transport_addr_set_port(&srflx->addr, port)) {
-+          nr_transport_addr_fmt_addr_string(&srflx->addr);
-+        }
-         if (state == NR_ICE_CAND_STATE_FAILED && !srflx->error_code) {
-           srflx->error_code = cand->error_code;
-         }
-diff --git a/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_ctx.h b/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_ctx.h
-index 7b540716db..38da5520d6 100644
---- a/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_ctx.h
-+++ b/dom/media/webrtc/transport/third_party/nICEr/src/ice/ice_ctx.h
-@@ -177,6 +177,9 @@ int nr_ice_ctx_create_with_credentials(char *label, UINT4 flags, char* ufrag, ch
- #define NR_ICE_CTX_FLAGS_OBFUSCATE_HOST_ADDRESSES          (1<<6)
- #define NR_ICE_CTX_FLAGS_ALLOW_LOOPBACK (1 << 7)
- #define NR_ICE_CTX_FLAGS_ALLOW_LINK_LOCAL (1 << 8)
-+/* AliasMode: behind a proxy, whose exit keeps a UDP socket's port and is asked
-+   for a relay over TCP (NrExitUdpSocket). */
-+#define NR_ICE_CTX_FLAGS_EXIT_KEEPS_PORT (1 << 9)
- 
- void nr_ice_ctx_add_flags(nr_ice_ctx *ctx, UINT4 flags);
- void nr_ice_ctx_remove_flags(nr_ice_ctx *ctx, UINT4 flags);

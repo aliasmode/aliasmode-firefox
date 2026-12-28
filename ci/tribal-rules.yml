@@ -348,24 +348,26 @@ rules:
     check: manual   # browser/tests/playwright/patches/webrtc-exit-network.py, webrtc-proxy-no-udp-around.py, webrtc-proxy-local-network.py, webrtc-turn-tcp-gathering.py, webrtc-agent-per-context.py, webrtc-ice-restart-checks.py, webrtc-ice-restart-rollback.py
     evidence:
       - "AliasMode decision, 2026-11-26: a machine whose UDP is blocked is rarer on the sites AliasMode profiles visit than a srflx a page's STUN server never answered; the app's HTTP relay carries no UDP, so every proxied profile would read as UDP-blocked"
+      - "AliasMode decision, 2026-12-28: only Google's public STUN servers answer. The login pages of X, LinkedIn and TikTok ask one of these and nothing else; a page that runs a STUN server of its own can see that nobody asked it"
       - "daijro/camoufox#997 removed Camoufox's fabricated srflx; its guards ran against a STUN server that answers"
     rationale: >-
       Behind a proxy, HTTP or SOCKS5, nICEr works as on the identity's own
       network and the socket under it (NrExitUdpSocket,
-      zzzz-webrtc-exit-network.patch) stands for that network. A STUN server that could answer does, one round
-      trip after the request, with the identity's address and the socket's
-      port; one that could not (loopback, a special-use name, a private or
-      reserved address) never does; a check to a peer elsewhere is lost. A
-      TURN server given over UDP is asked over TCP through the proxy. No UDP
-      leaves this host, and only what stays on it goes direct, so two peer
-      connections of a page connect. The choice follows the context's proxy
-      only, so every peer connection of a context shows the same network. An
+      zzzz-webrtc-exit-network.patch) stands for that network. One of Google's
+      public STUN servers (*.l.google.com) answers one round trip after the
+      request, with the identity's address and the socket's port. Any other
+      server never does, as one that no UDP reaches, because its owner can see
+      that nobody asked it; a check to a peer elsewhere is lost. A TURN server
+      given over UDP is asked over TCP through the proxy, and the srflx it gives
+      has the port which that server saw. No UDP leaves this host, and only what
+      stays on it goes direct, so two peer connections of a page connect. The
+      choice follows the context's proxy only, so every peer connection of a
+      context shows the same network. An
       agent of our own used to answer in nICEr's place (five patches, about
       2,300 lines): each difference between the two was a tell, and a page's
-      own two connections did not connect. Known gaps: a page that runs its
-      own STUN or TURN server can tell no Binding Request reached it and the
-      allocation came over TCP; a server that takes no TCP gives no relay; and
-      a STUN server that is down answers. aliasmode:webrtcFakeIce false gives
+      own two connections did not connect. Known gaps: the owner of a TURN
+      server given over UDP sees that the allocation came over TCP, and one that
+      takes no TCP gives no relay. aliasmode:webrtcFakeIce false gives
       Camoufox's UDP-blocked machine instead. Up to Firefox 159 a SOCKS5 proxy
       was asked for a UDP relay (UDP ASSOCIATE), and a srflx then came from a
       real STUN answer. The patch lived in the socket process, which Firefox

@@ -14,10 +14,10 @@ proxy. No packet reaches the STUN server.
 What PASS means, in AliasMode (ci/tribal-rules.yml: no-made-up-srflx; the page
 sees the network of the proxy's exit):
     * the page sees mDNS host candidates, and its two peer connections connect;
-    * against a STUN server on the internet, gathering ends with one srflx, the
-      identity's address as that server maps it, in the page and in the
+    * against one of Google's public STUN servers, gathering ends with one srflx,
+      the identity's address as that server maps it, in the page and in the
       about:blank, srcdoc and blob: frames it creates;
-    * against one at an address no server can have (TEST-NET), gathering ends
+    * against any other (one at TEST-NET, where no server can be), gathering ends
       without a srflx after nICEr's 11.1 s, as in stock;
     * without a server, an audio section's SDP names the default RTCP address,
       and with relay only the gathering is complete at once, both as in stock.
@@ -30,10 +30,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from helpers import resolve_binary  # noqa: E402
+from helpers import PUBLIC_STUN, resolve_binary  # noqa: E402
 
 SPOOFED_IP = "203.0.113.9"
-INTERNET_STUN = "stun:9.9.9.9:3478"
 NO_STUN = "stun:192.0.2.1:3478"
 
 PAGE = b"<!doctype html><title>proxied</title><body>"
@@ -138,7 +137,7 @@ async def main() -> int:
         await page.goto("http://parity.test/")
         loopback = await page.evaluate(LOOPBACK)
         no_server = await page.evaluate(NO_SERVER)
-        gathers = {where: await page.evaluate(GATHER, [INTERNET_STUN, where]) for where in FRAMES}
+        gathers = {where: await page.evaluate(GATHER, [PUBLIC_STUN, where]) for where in FRAMES}
         dead = await page.evaluate(GATHER, [NO_STUN, "top"])
     proxy.close()
 

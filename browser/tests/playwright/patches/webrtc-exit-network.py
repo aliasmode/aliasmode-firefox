@@ -10,12 +10,15 @@ covers the local network: no exception there either.)
 What PASS means, behind an HTTP proxy, a SOCKS5 proxy, a SOCKS5 proxy with
 RFC 1929 credentials and a launch-level SOCKS5 proxy:
     * the proxy is asked for no UDP relay (UDP ASSOCIATE);
-    * a STUN server that could answer gives one srflx with the identity's
+    * one of Google's public STUN servers gives one srflx with the identity's
       address, the same in the candidate, the SDP and getStats(), and gathering
       ends long before it does for a server that never answers;
+    * a server that the page could run itself, given by address or by name,
+      stays silent until nICEr gives up, also next to a public one: its owner
+      can see that nobody asked it;
     * a special-use STUN name gives none;
-    * behind an exit with an IPv6 address a STUN server given by name gives one
-      srflx with that address, as on a computer with an IPv6 line;
+    * behind an exit with an IPv6 address the public server gives one srflx with
+      that address, as on a computer with an IPv6 line;
     * so it is on a top-level blob: page the proxied page opened with noopener,
       which no document loaded over HTTP leads back to, and on about:blank and
       data: pages, whose documents loaded nothing through the proxy;
@@ -35,11 +38,12 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from helpers import own_address, resolve_binary  # noqa: E402
+from helpers import PUBLIC_STUN, own_address, resolve_binary  # noqa: E402
 
 SPOOFED_IP, SPOOFED_IP6 = "203.0.113.9", "2001:db8:5::7"
 STUN_ADDR = ("9.9.9.9", 3478)
-STUN_NAME, INTERNET_NAME = "stun.relay.test", "stun.services.mozilla.com"  # asked by nobody
+STUN_NAME = "stun.relay.test"  # asked by nobody
+OWN_STUN = [f"stun:{STUN_ADDR[0]}:{STUN_ADDR[1]}", "stun:stun.services.mozilla.com:3478"]
 PAGE = b"<!doctype html><title>proxied</title><body>"
 TURN_TCP = f"turn:{STUN_ADDR[0]}:{STUN_ADDR[1]}?transport=tcp"
 CREDENTIALS = ("guard-user", "guard-password")
@@ -192,7 +196,6 @@ async def main() -> int:
     http_requests = []
     http = await asyncio.start_server(lambda r, w: serve_http_proxy(http_requests, r, w), "127.0.0.1", 0)
     http_url = f"http://127.0.0.1:{http.sockets[0].getsockname()[1]}"
-    stun_url = f"stun:{STUN_ADDR[0]}:{STUN_ADDR[1]}"
 
     def socks(proxy: Socks5Proxy) -> str:
         return f"socks5://127.0.0.1:{ports[proxy]}"
@@ -214,37 +217,38 @@ async def main() -> int:
     launch = dict(headless=True, os="linux", geoip=False, i_know_what_im_doing=True, main_world_eval=True,
                   executable_path=str(resolve_binary()))
     spoofed = {"config": {"webrtc:ipv4": SPOOFED_IP}, **launch}
-    seen, named = {}, {}
+    seen, named, own, both = {}, {}, {}, {}
     async with AsyncCamoufox(**spoofed) as browser:
         # Without a proxy the request really goes out, and no STUN server is there.
-        unanswered = await (await browser.new_page()).evaluate(GATHER, stun_url)
+        unanswered = await (await browser.new_page()).evaluate(GATHER, OWN_STUN[0])
         http_page = await page_behind(browser, http_url)
         page = await page_behind(browser, socks(plain))
         for label, proxied in (("HTTP proxy", http_page), ("SOCKS5", page)):
-            seen[label] = await proxied.evaluate(GATHER, stun_url)
+            seen[label] = await proxied.evaluate(GATHER, PUBLIC_STUN)
             named[label] = await proxied.evaluate(GATHER, f"stun:{STUN_NAME}:{STUN_ADDR[1]}")
+            own[label], both[label] = await asyncio.gather(
+                proxied.evaluate(GATHER, OWN_STUN), proxied.evaluate(GATHER, [*OWN_STUN, PUBLIC_STUN]))
         blob_page = await blob_page_of(page)
         blob_url = blob_page.url
-        seen["SOCKS5, a top-level blob: page opened with noopener"] = await blob_page.evaluate(GATHER, stun_url)
+        seen["SOCKS5, a top-level blob: page opened with noopener"] = await blob_page.evaluate(GATHER, PUBLIC_STUN)
         blank = await page.context.new_page()
-        seen["SOCKS5, about:blank"] = await blank.evaluate(GATHER, stun_url)
+        seen["SOCKS5, about:blank"] = await blank.evaluate(GATHER, PUBLIC_STUN)
         await blank.goto("data:text/html,<!doctype html><title>data</title>")
-        seen["SOCKS5, a data: page"] = await blank.evaluate(GATHER, stun_url)
+        seen["SOCKS5, a data: page"] = await blank.evaluate(GATHER, PUBLIC_STUN)
         seen["SOCKS5 requiring credentials"] = await (await page_behind(
-            browser, socks(authed), username=CREDENTIALS[0], password=CREDENTIALS[1])).evaluate(GATHER, stun_url)
+            browser, socks(authed), username=CREDENTIALS[0], password=CREDENTIALS[1])).evaluate(GATHER, PUBLIC_STUN)
         await page.evaluate(GATHER, TURN_TCP)
         await http_page.evaluate(GATHER, TURN_TCP)
 
     async with AsyncCamoufox(proxy={"server": socks(launched)}, **spoofed) as browser:
         page = await (await browser.new_context()).new_page()
-        seen["launch proxy, about:blank"] = await page.evaluate(GATHER, stun_url)
+        seen["launch proxy, about:blank"] = await page.evaluate(GATHER, PUBLIC_STUN)
         await page.goto("http://parity.test/")
-        seen["launch proxy, a loaded page"] = await page.evaluate(GATHER, stun_url)
+        seen["launch proxy, a loaded page"] = await page.evaluate(GATHER, PUBLIC_STUN)
 
     async with AsyncCamoufox(config={"webrtc:ipv6": SPOOFED_IP6}, **launch) as browser:
         ipv6_exit = "HTTP proxy, an exit with an IPv6 address"
-        seen[ipv6_exit] = await (await page_behind(browser, http_url)).evaluate(
-            GATHER, f"stun:{INTERNET_NAME}:{STUN_ADDR[1]}")
+        seen[ipv6_exit] = await (await page_behind(browser, http_url)).evaluate(GATHER, PUBLIC_STUN)
 
     # No webrtc:ipv4 here, which would hide the address behind its own replacement.
     machine = own_address()
@@ -254,8 +258,8 @@ async def main() -> int:
         direct_page = await browser.new_page()
         await direct_page.route("**/*", lambda route: route.fulfill(status=200, content_type="text/html", body=PAGE))
         await direct_page.goto("http://parity.test/")
-        captured_direct = await direct_page.evaluate(CAPTURING, stun_url)
-        captured = {label: await (await page_behind(browser, server)).evaluate(CAPTURING, stun_url)
+        captured_direct = await direct_page.evaluate(CAPTURING, OWN_STUN[0])
+        captured = {label: await (await page_behind(browser, server)).evaluate(CAPTURING, PUBLIC_STUN)
                     for label, server in (("SOCKS5", socks(plain)), ("HTTP proxy", http_url))}
     for proxy in ports:
         proxy.close()
@@ -273,6 +277,14 @@ async def main() -> int:
              gather["elapsed"] is not None and unanswered["elapsed"] is not None
              and gather["elapsed"] < unanswered["elapsed"] - TIMER_TOLERANCE_MS,
              f"{gather['elapsed']} against {unanswered['elapsed']}"),
+        ]
+    for label in own:
+        checks += [
+            (f"{label}: a server that the page could run stays silent until nICEr gives up",
+             own[label]["srflx"] == [] and own[label]["stats"] == [] and own[label]["elapsed"] is not None
+             and own[label]["elapsed"] > unanswered["elapsed"] - TIMER_TOLERANCE_MS, own[label]),
+            (f"{label}: next to it, a public one still answers",
+             len(both[label]["srflx"]) == 1 and both[label]["srflx"][0].startswith(f"{SPOOFED_IP}:"), both[label]),
         ]
     checks += [(f"{label}: a special-use STUN name gives no srflx",
                 gather["srflx"] == [] and gather["stats"] == [], gather["srflx"]) for label, gather in named.items()]

@@ -473,7 +473,7 @@ right.
 | Timezone, locale and `Intl` | The identity's, per realm, workers included | They must agree with the IP's country | `timezone-spoofing`, `locale-spoofing` patches |
 | Geolocation | Coordinates from GeoIP, permission granted | They must agree with the IP | `geolocation-spoofing` patch, launcher |
 | WebRTC IP | ICE candidates, SDP and `getStats()` rewritten to the proxy IP | WebRTC otherwise reveals the real IP behind a proxy | `webrtc-ip-spoofing` patch |
-| WebRTC UDP behind a proxy | No UDP leaves the host, and the local network gets no exception. The page sees the network of the proxy's exit: a STUN server that could answer gives a srflx with the proxy IP, a TURN server is asked over TCP through the proxy, and mDNS names stay in the browser. Only a page's own loopback connection stays direct | Stock Firefox on the exit machine gathers a srflx too | `webrtc-proxy-no-udp`, `zzzz-webrtc-exit-network` patches |
+| WebRTC UDP behind a proxy | No UDP leaves the host, and the local network gets no exception. The page sees the network of the proxy's exit: Google's public STUN servers give a srflx with the proxy IP, any other STUN server stays silent, a TURN server is asked over TCP through the proxy, and mDNS names stay in the browser. Only a page's own loopback connection stays direct | Stock Firefox on the exit machine gathers a srflx too | `webrtc-proxy-no-udp`, `zzzz-webrtc-exit-network` patches |
 | Touchscreen | A touchscreen laptop, not a phone | Touch points and pointer media must agree with the claimed device | `touchscreen-fingerprint-spoofing`, `force-default-pointer` patches |
 
 Left as stock Firefox has it, on purpose:

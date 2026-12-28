@@ -177,7 +177,8 @@ one before:
   filter picks that context's proxy.
 - `zzzz-webrtc-exit-network.patch` makes those sockets stand for the network of
   the proxy's exit (`NrExitUdpSocket`), so nICEr gathers and fails there as it
-  does on the identity's own network.
+  does on the identity's own network. Only Google's public STUN servers answer
+  there.
 
 Since Firefox 163 ICE sockets live in the page's own process, on
 `NrUdpSocketIpc`, and proxies are resolved in the parent.

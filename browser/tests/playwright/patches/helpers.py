@@ -236,6 +236,8 @@ def own_address() -> str:
 
 
 STUN_COOKIE = 0x2112A442
+# One of the servers that answer for the proxy's exit (zzzz-webrtc-exit-network.patch). Nobody asks it.
+PUBLIC_STUN = "stun:stun.l.google.com:19302"
 
 
 def stun_binding_response(request: bytes, ip: str, port: int) -> Optional[bytes]:

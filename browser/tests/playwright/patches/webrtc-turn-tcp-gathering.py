@@ -34,10 +34,11 @@ and TURN over TCP, "candidate:3 1 UDP 8331263 ... typ relay" (tcp).
 What PASS means, behind an HTTP proxy with the app's prefs, for a STUN server
 with a TURN server over TCP, for one TURN server given over UDP and TCP, and
 for one given over UDP only:
-    * the page gets the host candidates, a srflx at the identity's address and
-      the relay candidates the TURN server allocated through the proxy, with
-      stock's foundations, priorities and relayProtocol, and the offer's
-      default address is the first of them;
+    * the page gets the host candidates, a srflx at the identity's address (with
+      a TURN server, on the port that this server saw) and the relay candidates
+      the TURN server allocated through the proxy, with stock's foundations,
+      priorities and relayProtocol, and the offer's default address is the first
+      of them;
     * end-of-candidates comes less than 5 s after the relay candidate (the
       retransmissions took 11 s; the bound is on what the browser did between
       two of its own events);
@@ -56,7 +57,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from helpers import STUN_COOKIE, resolve_binary  # noqa: E402
+from helpers import PUBLIC_STUN, STUN_COOKIE, resolve_binary  # noqa: E402
 
 SPOOFED_IP = "203.0.113.9"
 SERVER = "9.9.9.9:3478"
@@ -117,6 +118,7 @@ class TurnServer:
     def __init__(self) -> None:
         self.key = hashlib.md5(f"{USER}:{REALM}:{PASSWORD}".encode()).digest()
         self.allocations = 0
+        self.client_ports = set()
 
     def answer(self, request: bytes, port: int) -> bytes:
         kind = struct.unpack("!H", request[:2])[0]
@@ -142,6 +144,7 @@ class TurnServer:
 
     async def serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         port = writer.get_extra_info("peername")[1]
+        self.client_ports.add(port)
         while True:
             head = await reader.readexactly(4)
             length = struct.unpack("!H", head[2:])[0]
@@ -224,7 +227,7 @@ async def main() -> int:
     credentials = {"username": USER, "credential": PASSWORD}
     cases = [
         ("STUN and TURN over TCP",
-         [{"urls": f"stun:{SERVER}"}, {"urls": f"turn:{SERVER}?transport=tcp", **credentials}]),
+         [{"urls": PUBLIC_STUN}, {"urls": f"turn:{SERVER}?transport=tcp", **credentials}]),
         ("TURN over UDP and TCP",
          [{"urls": [f"turn:{SERVER}", f"turn:{SERVER}?transport=tcp"], **credentials}]),
         ("TURN over UDP", [{"urls": f"turn:{SERVER}", **credentials}]),
@@ -245,6 +248,9 @@ async def main() -> int:
     failures = []
     for label, r in results.items():
         failures += check(label, r)
+        ports = {int(line.split()[5]) for _, line in r["events"] if line and " typ srflx" in line}
+        if "UDP" in label and not ports <= turn.client_ports:
+            failures.append(f"{label}: a srflx on the ports {ports}, the TURN server saw {turn.client_ports}")
     if SERVER not in connects:
         failures.append(f"the TURN server was not asked through the proxy: {connects}")
     for failure in failures:
