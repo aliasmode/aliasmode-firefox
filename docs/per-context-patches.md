@@ -220,7 +220,7 @@ renders, so some signals still show the real OS:
 
 | Signal | Why |
 |---|---|
-| Text rendering | Core Text, DirectWrite and FreeType rasterize the same font differently, which shows in canvas hashes |
+| Text rendering | DirectWrite and FreeType rasterize the same font differently, which shows in canvas hashes. A macOS identity has the letters of Core Graphics on every host |
 | GPU rasterization | Canvas and WebGL output carry the host GPU driver's rasterization |
 | System colors | `AccentColor` and system colors differ by OS and desktop |
 | Shader precision behaviour | Actual precision follows the real driver even when the reported formats are spoofed |

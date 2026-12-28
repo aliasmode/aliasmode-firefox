@@ -61,6 +61,7 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
         "locale-explicit-names",
         "mac-emoji",
         "mac-font-names",
+        "mac-letters",
         "media-devices-coherence",
         "native-line-endings",
         "navigation-preconnect-proxied",
