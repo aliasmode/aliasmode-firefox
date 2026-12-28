@@ -4,8 +4,9 @@ A Windows identity on another OS has the names and the pixels of fonts on Window
 Windows 11 lists the named instances of a variable font as fonts, with a family for
 each optical size, and does not know the name in the file: "Sitka Banner" is a
 family, "Sitka" is none (zzz-identity-font-names.patch). At the sizes that a font of
-East Asia has bitmaps for, it measures whole pixels (zzz-identity-font-numbers.patch).
-The guard makes two small fonts for that.
+East Asia has bitmaps for, it measures whole pixels, and it does not pad the box of
+the ink as macOS does (zzz-identity-font-numbers.patch). The guard makes two small
+fonts for that.
 
     python browser/tests/playwright/patches/windows-font-rules.py
 """
@@ -39,6 +40,8 @@ LOCAL = {
     "Sitka-Small-Bold": True,
     "Sitka Small Light": False,
 }
+# The left and the right edge of a letter, and the place and the width of a line of four in SVG.
+BOXES = {"canvas": [0, 12.5], "svg": [5, 64]}
 PROBE = """async ([sizes, wide, families, local]) => {
   const x = document.createElement("canvas").getContext("2d"), out = {pixels: {}, families: {}, local: {}};
   const width = (font, text) => { x.font = font; return x.measureText(text).width; };
@@ -46,6 +49,11 @@ PROBE = """async ([sizes, wide, families, local]) => {
   for (const name of families) out.families[name] = width(`32px "${name}", Zeichen`, "x") === 12.5;
   for (const name of local)
     out.local[name] = await new FontFace("probe", `local("${name}")`).load().then(() => true, () => false);
+  x.font = "32px Zeichen";
+  const ink = x.measureText("x");
+  document.body.innerHTML = '<svg><text x="5" y="50" style="font: 32px Zeichen">xxxx</text></svg>';
+  const box = document.querySelector("text").getBBox();
+  out.boxes = {canvas: [ink.actualBoundingBoxLeft, ink.actualBoundingBoxRight], svg: [box.x, box.width]};
   return out;
 }"""
 
@@ -116,7 +124,7 @@ def main() -> int:
         with Camoufox(**launch_kwargs(os="windows", fonts=["Zeichen", "Sitka", "Sitka Text"], i_know_what_im_doing=True, **options)) as browser:
             got = browser.new_page().evaluate(PROBE, [list(PIXELS), WIDE, list(FAMILIES), list(LOCAL)])
     failures = 0
-    for part, want in (("pixels", PIXELS), ("families", FAMILIES), ("local", LOCAL)):
+    for part, want in (("pixels", PIXELS), ("families", FAMILIES), ("local", LOCAL), ("boxes", BOXES)):
         print(f"  {part}: {got[part]}")
         if got[part] != want:
             failures += 1

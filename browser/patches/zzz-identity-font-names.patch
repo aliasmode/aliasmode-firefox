@@ -80,7 +80,17 @@ diff --git a/gfx/thebes/CoreTextFontList.cpp b/gfx/thebes/CoreTextFontList.cpp
      }
  #if USE_DEPRECATED_FONT_FAMILY_NAMES
      for (const nsACString& name : kDeprecatedFontFamilies) {
-@@ -1594,6 +1609,24 @@ already_AddRefed<gfxFontEntry> CoreTextFontList::LookupLocalFont(
+@@ -1585,7 +1600,8 @@ already_AddRefed<gfxFontEntry> CoreTextFontList::LookupLocalFont(
+   nsAutoCString familyName(key);
+   ToLowerCase(key);
+   // If the family can't be looked up, this font is not available for use.
+-  FontFamily family = FindFamily(aFontVisibilityProvider, key);
++  FontFamily family = FindFamily(aFontVisibilityProvider, key,
++                                 FindFamiliesFlags::eNameInFile);
+   if (family.IsNull()) {
+     return nullptr;
+   }
+@@ -1594,6 +1610,24 @@ already_AddRefed<gfxFontEntry> CoreTextFontList::LookupLocalFont(
        MakeRefPtr<CTFontEntry>(aFontName, fontRef, aWeightForEntry,
                                aWidthForEntry, aStyleForEntry, false, true);
    fe->mFamilyName = familyName;
@@ -105,7 +115,7 @@ diff --git a/gfx/thebes/CoreTextFontList.cpp b/gfx/thebes/CoreTextFontList.cpp
    return fe.forget();
  }
  
-@@ -1662,7 +1695,9 @@ bool CoreTextFontList::FindAndAddFamiliesLocked(
+@@ -1662,7 +1696,9 @@ bool CoreTextFontList::FindAndAddFamiliesLocked(
      StyleGenericFontFamily aGeneric, const nsACString& aFamily,
      nsTArray<FamilyAndGeneric>* aOutput, FindFamiliesFlags aFlags,
      gfxFontStyle* aStyle, nsAtom* aLanguage, gfxFloat aDevToCssSize) {
@@ -116,7 +126,7 @@ diff --git a/gfx/thebes/CoreTextFontList.cpp b/gfx/thebes/CoreTextFontList.cpp
      // Search for special system font name, -apple-system. This is not done via
      // the shared fontlist because the hidden system font may not be included
      // there; we create a separate gfxFontFamily to manage this family.
-@@ -1914,6 +1949,131 @@ void CoreTextFontList::AddFaceInitData(
+@@ -1914,6 +1950,131 @@ void CoreTextFontList::AddFaceInitData(
    }
  }
  
@@ -248,7 +258,7 @@ diff --git a/gfx/thebes/CoreTextFontList.cpp b/gfx/thebes/CoreTextFontList.cpp
  void CoreTextFontList::GetFacesInitDataForFamily(
      const fontlist::Family* aFamily, nsTArray<fontlist::Face::InitData>& aFaces,
      bool aLoadCmaps) const {
-@@ -1943,6 +2103,10 @@ void CoreTextFontList::GetFacesInitDataForFamily(
+@@ -1943,6 +2104,10 @@ void CoreTextFontList::GetFacesInitDataForFamily(
        CTFontDescriptorCreateMatchingFontDescriptors(descriptor, nullptr));
  
    if (faces) {
@@ -1122,7 +1132,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
  bool gfxPlatformFontList::FindAndAddFamiliesLocked(
      FontVisibilityProvider* aFontVisibilityProvider,
      StyleGenericFontFamily aGeneric, const nsACString& aFamily,
-@@ -1832,8 +1960,34 @@ bool gfxPlatformFontList::FindAndAddFamiliesLocked(
+@@ -1832,8 +1960,37 @@ bool gfxPlatformFontList::FindAndAddFamiliesLocked(
    nsAutoCString key;
    GenerateFontListKey(aFamily, key);
  
@@ -1132,6 +1142,9 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
 +  bool isSystemFont = false;
 +  switch (ForeignIdentityOS(aFontVisibilityProvider)) {
 +    case MaskConfig::SpoofedOS::Windows:
++      if (aFlags & FindFamiliesFlags::eNameInFile) {
++        break;
++      }
 +      for (const auto& substitute : kWindowsFontSubstitutes) {
 +        if (key.EqualsASCII(substitute.mName)) {
 +          key.AssignASCII(substitute.mFamily);
@@ -1158,7 +1171,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
      uint32_t ctx = mozilla::dom::FontListManager::GetCurrentContext();
      if (ctx != 0 && mozilla::dom::FontListManager::HasFontList(ctx)) {
        if (!mozilla::dom::FontListManager::IsFontAllowed(ctx, key)) {
-@@ -1842,13 +1996,14 @@ bool gfxPlatformFontList::FindAndAddFamiliesLocked(
+@@ -1842,13 +1999,14 @@ bool gfxPlatformFontList::FindAndAddFamiliesLocked(
      }
    }
  
@@ -1175,7 +1188,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
         MaskedFontListBlocks(aFontVisibilityProvider, key)) ||
        HidesDotFamilyName(aFontVisibilityProvider, key)) {
      return false;
-@@ -2103,7 +2258,9 @@ bool gfxPlatformFontList::InitializeFamily(fontlist::Family* aFamily,
+@@ -2103,7 +2261,9 @@ bool gfxPlatformFontList::InitializeFamily(fontlist::Family* aFamily,
      AutoTArray<fontlist::Face::InitData, 16> faceList;
      GetFacesInitDataForFamily(aFamily, faceList, aLoadCmaps);
      aFamily->AddFaces(list, faceList);
@@ -1186,7 +1199,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
      // The family's face list was already initialized, but if aLoadCmaps is
      // true we also want to eagerly load character maps. This is used when a
      // child process is doing SearchAllFontsForChar, to have the parent load
-@@ -2346,9 +2503,9 @@ void gfxPlatformFontList::MaybeRemoveCmap(gfxCharacterMap* aCharMap,
+@@ -2346,9 +2506,9 @@ void gfxPlatformFontList::MaybeRemoveCmap(gfxCharacterMap* aCharMap,
  // document's context presents, or None to resolve it as the host does. Chrome
  // documents are not reachable by the page and keep the host's: pointing the
  // browser's own UI at a family from another OS leaves it falling back to the
@@ -1199,7 +1212,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
  static MaskConfig::SpoofedOS SystemUISpoofedOS(
      FontVisibilityProvider* aFontVisibilityProvider) {
    using MaskConfig::SpoofedOS;
-@@ -2383,6 +2540,104 @@ bool gfxPlatformFontList::IsLinuxIdentity(
+@@ -2383,6 +2543,104 @@ bool gfxPlatformFontList::IsLinuxIdentity(
  #endif
  }
  
@@ -1304,7 +1317,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
  #ifdef MOZ_WIDGET_GTK
  // AliasMode: the keywords named "Ubuntu" on every host, a family most hosts do
  // not have (Ubuntu 24.04's own is "Ubuntu Sans") and no font list named: a page
-@@ -2419,9 +2674,16 @@ static void GetSystemUIFontFamilies(
+@@ -2419,9 +2677,16 @@ static void GetSystemUIFontFamilies(
      FontVisibilityProvider* aFontVisibilityProvider,
      [[maybe_unused]] nsAtom* aLangGroup, nsTArray<nsCString>& aFamilies) {
    switch (SystemUISpoofedOS(aFontVisibilityProvider)) {
@@ -1323,7 +1336,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
      case MaskConfig::SpoofedOS::Windows:
        *aFamilies.AppendElement() = "Segoe UI"_ns;
        return;
-@@ -2881,8 +3143,22 @@ FontFamily gfxPlatformFontList::GetDefaultFont(
+@@ -2881,8 +3146,22 @@ FontFamily gfxPlatformFontList::GetDefaultFont(
  FontFamily gfxPlatformFontList::GetDefaultFontLocked(
      FontVisibilityProvider* aFontVisibilityProvider,
      const gfxFontStyle* aStyle) {
@@ -1351,7 +1364,18 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
 diff --git a/gfx/thebes/gfxPlatformFontList.h b/gfx/thebes/gfxPlatformFontList.h
 --- a/gfx/thebes/gfxPlatformFontList.h
 +++ b/gfx/thebes/gfxPlatformFontList.h
-@@ -683,6 +683,40 @@ class gfxPlatformFontList : public gfxFontInfoLoader {
+@@ -376,6 +376,10 @@ class gfxPlatformFontList : public gfxFontInfoLoader {
+     // character that the page's fonts do not have, which the spoofed font list
+     // does not filter (see gfxFcPlatformFontList::FindGenericFamilies).
+     eHostGenericFamily = 1 << 5,
++
++    // AliasMode: aFamily is the name in a font file. A page that writes it may
++    // get another font or none (see kWindowsFontSubstitutes).
++    eNameInFile = 1 << 6,
+   };
+ 
+   // Find family(ies) matching aFamily and append to the aOutput array
+@@ -683,6 +687,40 @@ class gfxPlatformFontList : public gfxFontInfoLoader {
    // context presents Linux on a Linux host: the host's own choices stand.
    static bool IsLinuxIdentity(FontVisibilityProvider* aFontVisibilityProvider);
  

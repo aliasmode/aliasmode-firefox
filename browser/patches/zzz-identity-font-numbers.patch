@@ -527,21 +527,29 @@ diff --git a/gfx/thebes/gfxHarfBuzzShaper.cpp b/gfx/thebes/gfxHarfBuzzShaper.cpp
 diff --git a/gfx/thebes/gfxMacFont.cpp b/gfx/thebes/gfxMacFont.cpp
 --- a/gfx/thebes/gfxMacFont.cpp
 +++ b/gfx/thebes/gfxMacFont.cpp
-@@ -179,6 +179,13 @@ gfxFont::RunMetrics gfxMacFont::Measure(const gfxTextRun* aTextRun,
+@@ -8,6 +8,7 @@
+ 
+ #include "AppleUtils.h"
+ #include "CoreTextFontList.h"
++#include "MaskConfig.hpp"
+ #include "cairo-quartz.h"
+ #include "gfxContext.h"
+ #include "gfxFontConstants.h"
+@@ -179,6 +180,13 @@ gfxFont::RunMetrics gfxMacFont::Measure(const gfxTextRun* aTextRun,
        gfxFont::Measure(aTextRun, aStart, aEnd, aBoundingBoxType, aRefDrawTarget,
                         aSpacing, aLetterSpacing, aOrientation);
  
-+  // AliasMode: a page that measures text sees the padding, so an identity of
-+  // another OS has it only where text is laid out and drawn.
-+  if (aBoundingBoxType == TIGHT_INK_EXTENTS &&
-+      GetClaimedOS() != ClaimedOS::Host) {
++  // AliasMode: a page sees the padding in measureText() and in getBBox() of SVG
++  // text, and only macOS has it. Text is painted whole without it, as on other
++  // OSes: nsDisplayText adds a pixel around it.
++  if (MaskConfig::PageOS() != MaskConfig::SpoofedOS::MacOS) {
 +    return metrics;
 +  }
 +
    // if aBoundingBoxType is not TIGHT_HINTED_OUTLINE_EXTENTS then we need to add
    // a pixel column each side of the bounding box in case of antialiasing
    // "bleed"
-@@ -243,6 +250,10 @@ int32_t gfxMacFont::GetGlyphWidth(uint16_t aGID) {
+@@ -243,6 +251,10 @@ int32_t gfxMacFont::GetGlyphWidth(uint16_t aGID) {
  }
  
  bool gfxMacFont::GetGlyphBounds(uint16_t aGID, gfxRect* aBounds, bool aTight) {
