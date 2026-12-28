@@ -5,7 +5,9 @@ Core Graphics fills a letter a little outside its outline, squares the empty par
 each pixel, and moves the tops of "o" and "X" of small text to whole pixels
 (zzz-identity-text-macos.patch). A page chooses thin letters by the style
 -moz-osx-font-smoothing. The numbers here are those of stock Firefox 163.0b7 on
-macOS 15.
+macOS 15. Letters of a broken web font must not take the memory or stop the page:
+a box with a line of no width far above and below it, a mark far away, letters made
+of others twice as large, and one of 32,000 lines.
 
     python browser/tests/playwright/patches/mac-letters.py
 """
@@ -35,9 +37,11 @@ HEIGHTS = {
     "filled": (3.01, 4.59, 4, 5.26, 4.01, 6, 5, 7, 5, 7.01, 6, 7.95, 6, 8.56, 7.01, 10, 7, 10, 7, 10.02, 8, 11.22, 8.02, 11.91),
     "thin": (3, 4.55, 4, 5.2, 4, 6, 5, 7, 5, 7, 6, 7.8, 6, 9, 7, 10, 7, 10, 7, 10, 8, 12, 8, 12),
 }
+BROKEN = "UNabcdefghijklmnxyzF"
 
 PAGE = """<!doctype html><meta charset="utf-8"><title>LETTERS</title><style>
   @font-face {font-family: Letters; src: url(letters.ttf)} @font-face {font-family: Bars; src: url(bars.ttf)}
+  @font-face {font-family: Limits; src: url(limits.ttf)}
 </style><body><p id="log"></p><script>
   const draw = (font, how, opaque, text, column) => {
     const canvas = document.body.appendChild(document.createElement("canvas")); canvas.width = 300; canvas.height = 150;
@@ -53,11 +57,12 @@ PAGE = """<!doctype html><meta charset="utf-8"><title>LETTERS</title><style>
   const ink = (font, how, opaque) => draw(`${font} Letters`, how, opaque, "Hagjx01&\\u00c5");
   const heights = (how) => [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18].flatMap((size) =>
     [..."oX"].map((letter) => draw(`${size}px Bars`, how, false, letter, Math.round(0.28 * size))));
-  Promise.all(["Letters", "Bars"].map((name) => document.fonts.load(`16px ${name}`))).then(() => {
-    log.textContent = JSON.stringify({ink: FONT_LIST.map((font) => WAY_LIST.map((how) => ink(font, how, false))),
+  Promise.all(["Letters", "Bars", "Limits"].map((name) => document.fonts.load(`16px ${name}`, name === "Limits" ? "F" : "o"))).then(() => {
+    const broken = [16, 48].map((size) => ["filled", "thin"].map((how) => [..."BROKEN"].map((letter) => draw(`${size}px Limits`, how, false, letter)).at(-1)));
+    log.textContent = JSON.stringify({broken, ink: FONT_LIST.map((font) => WAY_LIST.map((how) => ink(font, how, false))),
       opaque: ["filled", "thin"].map((how) => ink("16px", how, true)), heights: {filled: heights("filled"), thin: heights("thin")}});
   });
-</script>""".replace("FONT_LIST", json.dumps(list(INK))).replace("WAY_LIST", json.dumps(WAYS))
+</script>""".replace("FONT_LIST", json.dumps(list(INK))).replace("WAY_LIST", json.dumps(WAYS)).replace("BROKEN", BROKEN)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -92,6 +97,9 @@ def main() -> int:
     for how, a, b in zip(("filled", "thin"), seen["opaque"], INK["16px"]):
         if abs(a / b - 1) > 0.005:
             failures.append(f"16px, {how} on an opaque canvas: the ink fills {a:.2f} pixels, on a Mac {b}")
+    for size, inks in zip((16, 48), seen["broken"]):  # the box is 8 by 11 of the 16 units of the size
+        failures += [f"{size}px, {how}: the ink of a box fills {ink:.2f} pixels, not {88 * (size / 16) ** 2}"
+                     for how, ink in zip(("filled", "thin"), inks) if not 0.99 < ink / (88 * (size / 16) ** 2) < 1.15]
     for how, stock in HEIGHTS.items():
         failures += [f"{7 + i // 2}px, {how}: \"{'oX'[i % 2]}\" is {a:.2f} high, on a Mac {b}"
                      for i, (a, b) in enumerate(zip(seen["heights"][how], stock)) if abs(a - b) > 0.02]

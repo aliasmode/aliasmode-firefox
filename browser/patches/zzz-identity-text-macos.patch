@@ -86,7 +86,7 @@ diff --git a/gfx/skia/skia/src/core/SkCoreGraphicsText.h b/gfx/skia/skia/src/cor
 new file mode 100644
 --- /dev/null
 +++ b/gfx/skia/skia/src/core/SkCoreGraphicsText.h
-@@ -0,0 +1,422 @@
+@@ -0,0 +1,446 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -208,8 +208,11 @@ new file mode 100644
 + */
 +class SkCoreGraphicsLines {
 +public:
-+    SkCoreGraphicsLines(const SkPath& path, float out, const SkCoreGraphicsHeights& heights)
-+            : fOut(out), fHeights(heights) {
++    SkCoreGraphicsLines(const SkPath& path,
++                        const SkIRect& box,
++                        float out,
++                        const SkCoreGraphicsHeights& heights)
++            : fBox(SkRect::Make(box)), fOut(out), fHeights(heights) {
 +        double area = 0;
 +        SkPathEdgeIter corners(path);
 +        while (auto edge = corners.next()) {
@@ -235,48 +238,55 @@ new file mode 100644
 +        }
 +    }
 +
-+    /** How much of each pixel of `box` is inside, from 0 to 1. */
-+    std::vector<double> coverage(const SkIRect& box) const {
-+        const int width = box.width();
-+        const SkPoint corner = SkPoint::Make(box.fLeft, box.fTop);
-+        std::vector<double> inside(SkToSizeT(width) * SkToSizeT(box.height()));
++    /** How much of each pixel of the box is inside, from 0 to 255. */
++    std::vector<uint8_t> coverage() const {
++        const int width = SkScalarRoundToInt(fBox.width());
++        const SkPoint corner = fBox.TL();
++        // What the lines have on their right: of the pixels that they cross, and of all after them.
++        std::vector<double> crossed(SkToSizeT(width * fBox.height())), after(crossed.size());
 +        for (const std::vector<SkPoint>& contour : fContours) {
 +            for (size_t i = 0; i < contour.size(); ++i) {
 +                SkPoint from = contour[i] - corner;
 +                SkPoint to = contour[(i + 1) % contour.size()] - corner;
-+                const bool down = from.fY < to.fY;
-+                if (!down) {
++                const int way = from.fY < to.fY ? 1 : -1;
++                if (way < 0) {
 +                    std::swap(from, to);
 +                }
 +                const double slope = double(to.fX - from.fX) / (to.fY - from.fY);
-+                double x = from.fX;
-+                for (double y = from.fY; y < to.fY; y = std::floor(y) + 1) {
-+                    const double height = std::min<double>(std::floor(y) + 1, to.fY) - y;
-+                    const double next = x + slope * height;
++                const double end = std::min(to.fY, fBox.height());
++                double y = std::max(from.fY, 0.0f);
++                double x = from.fX + slope * (y - from.fY);
++                while (y < end) {
++                    const double below = std::min(std::floor(y) + 1, end);
++                    const double height = below - y, next = x + slope * height;
 +                    const double left = std::min(x, next), right = std::max(x, next);
-+                    x = next;
-+                    const int row = SkToInt(std::floor(y));
-+                    if (row < 0 || row >= box.height()) {
-+                        continue;
-+                    }
-+                    for (int column = std::max(0, int(std::floor(left))); column < width;
-+                         ++column) {
++                    const size_t row = size_t(y) * width;
++                    int column = SkTPin<double>(std::floor(left), 0, width);
++                    for (; column < std::min<double>(right, width); ++column) {
 +                        // The mean of what the line leaves of the pixel on its right.
 +                        const double part =
-+                                column >= right ? 1
-+                                : right - left < 1e-9
++                                right - left < 1e-9
 +                                        ? column + 1 - left
 +                                        : (SumTo(column + 1 - left) - SumTo(column + 1 - right)) /
 +                                                  (right - left);
-+                        inside[SkToSizeT(row) * width + column] += (down ? height : -height) * part;
++                        crossed[row + column] += way * height * part;
 +                    }
++                    if (column < width) {
++                        after[row + column] += way * height;
++                    }
++                    x = next;
++                    y = below;
 +                }
 +            }
 +        }
-+        for (double& part : inside) {
-+            part = std::min(std::abs(part), 1.0);
++        std::vector<uint8_t> coverage(crossed.size());
++        double whole = 0;
++        for (size_t i = 0; i < coverage.size(); ++i) {
++            whole = after[i] + (i % width == 0 ? 0 : whole);
++            // Core Graphics cuts the rest off instead of rounding.
++            coverage[i] = SkToU8(int(std::min(std::abs(crossed[i] + whole) * 256, 255.0)));
 +        }
-+        return inside;
++        return coverage;
 +    }
 +
 +private:
@@ -354,24 +364,28 @@ new file mode 100644
 +        }
 +    }
 +
-+    void addHalves(const SkPoint curve[4]) {
++    /** Ten times are enough for every letter that fits into a mask. */
++    void addHalves(const SkPoint curve[4], int times = 10) {
 +        const SkVector a = curve[0] - curve[1] - (curve[1] - curve[2]);
 +        const SkVector b = curve[1] - curve[2] - (curve[2] - curve[3]);
-+        if (std::max({std::abs(a.fX), std::abs(a.fY), std::abs(b.fX), std::abs(b.fY)}) <=
-+            0.8f / 3) {
++        // Outside of the box a curve covers as much as a line.
++        if (times == 0 || !SkRect::Intersects(SkRect::BoundsOrEmpty({curve, 4}), fBox) ||
++            std::max({std::abs(a.fX), std::abs(a.fY), std::abs(b.fX), std::abs(b.fY)}) <=
++                    0.8f / 3) {
 +            fContours.back().push_back(OnGrid(curve[3]));
 +            return;
 +        }
 +        SkPoint halves[7];
 +        SkChopCubicAtHalf(curve, halves);
-+        this->addHalves(halves);
-+        this->addHalves(halves + 3);
++        this->addHalves(halves, times - 1);
++        this->addHalves(halves + 3, times - 1);
 +    }
 +
 +    static SkPoint OnGrid(SkPoint point) {
 +        return {std::round(point.fX * 4096) / 4096, std::round(point.fY * 4096) / 4096};
 +    }
 +
++    const SkRect fBox;
 +    const float fOut;
 +    const SkCoreGraphicsHeights& fHeights;
 +    std::vector<std::vector<SkPoint>> fContours;
@@ -441,22 +455,32 @@ new file mode 100644
 +        return bounds.isEmpty() ? SkIRect::MakeEmpty() : bounds.roundOut().makeOutset(1, 1);
 +    }
 +
-+    /** Whether draw() can have so many pixels. No letter of a real font has more. */
-+    static bool Fits(const SkIRect& box) { return box.width64() * box.height64() <= 1 << 21; }
++    /** Whether draw() can have this box. The pixels of a broken web font, or what its lines cross,
++     *  would fill the memory, and a mask has 16 bits for its place.
++     */
++    static bool Fits(const SkIRect& box, const SkPath& placed) {
++        return SkIRect::MakeLTRB(-32768, -32768, 32767, 32767).contains(box) &&
++               box.width64() * box.height64() <= 1 << 21 &&
++               placed.countPoints() * (box.width64() + box.height64()) <= 1 << 23;
++    }
 +
-+    void draw(const SkPath& placed, SkMaskBuilder* mask) const {
++    /** Draws the glyph into a mask of its box. Returns false if they do not fit. */
++    bool draw(const SkPath& placed, SkMaskBuilder* mask) const {
 +        const SkIRect& box = mask->fBounds;
-+        const std::vector<double> covers =
-+                SkCoreGraphicsLines(placed, fOut, fHeights).coverage(box);
++        if (!Fits(box, placed)) {
++            return false;
++        }
++        const std::vector<uint8_t> covers =
++                SkCoreGraphicsLines(placed, box, fOut, fHeights).coverage();
 +        auto cover = covers.begin();
 +        for (int y = box.fTop; y < box.fBottom; ++y) {
 +            uint8_t* row = mask->getAddr8(box.fLeft, y);
 +            for (int x = 0; x < box.width(); ++x) {
-+                // Core Graphics cuts the rest off instead of rounding.
-+                const int empty = 255 - std::min(int(*cover++ * 256), 255);
++                const int empty = 255 - *cover++;
 +                row[x] = SkToU8(255 - (fOut > 0 ? (empty * empty + 128) / 255 : empty));
 +            }
 +        }
++        return true;
 +    }
 +
 +private:
@@ -543,13 +567,14 @@ diff --git a/gfx/skia/skia/src/core/SkScalerContext.cpp b/gfx/skia/skia/src/core
      if constexpr (kSkScalerContextDumpRec) {
          SkDebugf("SkScalerContext checksum %x count %u length %u\n",
                   desc->getChecksum(), desc->getCount(), desc->getLength());
-@@ -271,6 +279,14 @@
+@@ -271,6 +279,15 @@
      glyph.fMaskFormat = format; // subclass may return a different value
      GlyphMetrics mx = this->generateMetrics(glyph, alloc);
      SkASSERT(!mx.neverRequestPath || !mx.computeFromPath);
 +    if (fCoreGraphics && !fGenerateImageFromPath && !mx.neverRequestPath) {
-+        const SkIRect box = SkCoreGraphicsText::Box(this->placedOutline(glyph));
-+        if (SkCoreGraphicsText::Fits(box)) {
++        const SkPath placed = this->placedOutline(glyph);
++        const SkIRect box = SkCoreGraphicsText::Box(placed);
++        if (SkCoreGraphicsText::Fits(box, placed)) {
 +            mx.bounds = SkRect::Make(box);
 +            mx.maskFormat = SkMask::kA8_Format;
 +            mx.computeFromPath = false;
@@ -558,7 +583,7 @@ diff --git a/gfx/skia/skia/src/core/SkScalerContext.cpp b/gfx/skia/skia/src/core
  
      glyph.fAdvanceX = mx.advance.fX;
      glyph.fAdvanceY = mx.advance.fY;
-@@ -611,9 +627,14 @@
+@@ -611,9 +628,14 @@
      }
  }
  
@@ -574,23 +599,22 @@ diff --git a/gfx/skia/skia/src/core/SkScalerContext.cpp b/gfx/skia/skia/src/core
      return outline ? outline->path.makeOffset(SkFixedToScalar(glyph.getSubXFixed()),
                                                SkFixedToScalar(glyph.getSubYFixed()))
                     : SkPath();
-@@ -667,7 +688,20 @@
+@@ -667,7 +689,19 @@
          unfilteredGlyph = &tmpGlyph;
      }
  
 -    if (!fGenerateImageFromPath) {
++    SkMaskBuilder covers(static_cast<uint8_t*>(unfilteredGlyph->fImage),
++                         unfilteredGlyph->iRect(),
++                         unfilteredGlyph->rowBytes(),
++                         unfilteredGlyph->maskFormat());
 +    // AliasMode: a glyph that never has a path is a picture.
-+    if (fCoreGraphics && !fGenerateImageFromPath &&
-+        unfilteredGlyph->maskFormat() == SkMask::kA8_Format &&
++    if (fCoreGraphics && !fGenerateImageFromPath && covers.fFormat == SkMask::kA8_Format &&
 +        (!unfilteredGlyph->setPathHasBeenCalled() || unfilteredGlyph->path()) &&
-+        SkCoreGraphicsText::Fits(unfilteredGlyph->iRect())) {
-+        SkMaskBuilder mask(static_cast<uint8_t*>(unfilteredGlyph->fImage),
-+                           unfilteredGlyph->iRect(), unfilteredGlyph->rowBytes(),
-+                           unfilteredGlyph->maskFormat());
-+        fCoreGraphics->draw(this->placedOutline(*unfilteredGlyph), &mask);
-+        this->profileCovers(*unfilteredGlyph, mask.image(), mask.fRowBytes, 255);
++        fCoreGraphics->draw(this->placedOutline(*unfilteredGlyph), &covers)) {
++        this->profileCovers(*unfilteredGlyph, covers.image(), covers.fRowBytes, 255);
 +        if (fPreBlend.isApplicable()) {
-+            applyLUTToA8Mask(mask, fPreBlend.fG);
++            applyLUTToA8Mask(covers, fPreBlend.fG);
 +        }
 +    } else if (!fGenerateImageFromPath) {
          generateImage(*unfilteredGlyph, unfilteredGlyph->fImage);
