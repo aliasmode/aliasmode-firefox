@@ -86,7 +86,7 @@ diff --git a/gfx/skia/skia/src/core/SkCoreGraphicsText.h b/gfx/skia/skia/src/cor
 new file mode 100644
 --- /dev/null
 +++ b/gfx/skia/skia/src/core/SkCoreGraphicsText.h
-@@ -0,0 +1,454 @@
+@@ -0,0 +1,460 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -136,7 +136,7 @@ new file mode 100644
 +     *  the size, and how far the lines of a letter are moved out.
 +     */
 +    SkCoreGraphicsHeights(double o, double x, double top, double most, double size, double out) {
-+        if (!(o > 0 && o < x)) {
++        if (o == x) {
 +            return;
 +        }
 +        const double more = std::min(0.015125 * size, 0.3);
@@ -162,11 +162,16 @@ new file mode 100644
 +
 +    SkPoint moved(SkPoint point) const {
 +        const double height = -point.fY;
-+        for (const Piece& piece : fPieces) {
-+            if (height > piece.fFrom) {
-+                point.fY = -(piece.fTo + (height - piece.fFrom) * piece.fSlope);
-+            }
++        if (fPieces.empty() || height < fPieces[0].fFrom) {
++            return point;
 +        }
++        // In a font of capitals "o" can be higher than "X". Then the pieces are not in order, and
++        // the first one that reaches the height counts, which is a float here.
++        size_t i = 0;
++        while (i + 1 < fPieces.size() && height > fPieces[i + 1].fFrom + 1e-5) {
++            ++i;
++        }
++        point.fY = -(fPieces[i].fTo + (height - fPieces[i].fFrom) * fPieces[i].fSlope);
 +        return point;
 +    }
 +
@@ -511,7 +516,8 @@ new file mode 100644
 +        const auto top = [&](SkGlyphID glyph) {
 +            const auto outline =
 +                    fDesign ? fDesign->generatePath(SkGlyph(SkPackedGlyphID(glyph))) : std::nullopt;
-+            return outline ? -outline->path.getBounds().fTop * scale : 0;
++            // The top of the box, which is in whole units also between two designs.
++            return outline ? std::ceil(-outline->path.getBounds().fTop) * scale : 0;
 +        };
 +        const auto named = [&](SkUnichar letter, unsigned name) -> SkGlyphID {
 +            const SkGlyphID glyph = typeface.unicharToGlyph(letter);
