@@ -2,8 +2,26 @@ addon-runtime-info: an add-on is told what a page is told
 
 browser.runtime.getBrowserInfo() and getPlatformInfo() need no permission. The
 first named this build, with its version suffix; the second named the computer's
-own system, beside a navigator.platform of another one.
+own system, beside a navigator.platform of another one. management.getSelf()
+answered "sideload" for an add-on that the app put into the profile, where one
+from addons.mozilla.org answers "normal".
 
+diff --git a/toolkit/components/extensions/parent/ext-management.js b/toolkit/components/extensions/parent/ext-management.js
+--- a/toolkit/components/extensions/parent/ext-management.js
++++ b/toolkit/components/extensions/parent/ext-management.js
+@@ -29,7 +29,11 @@
+ const installType = addon => {
+   if (addon.temporarilyInstalled) {
+     return "development";
+-  } else if (addon.foreignInstall) {
++  } else if (
++    addon.foreignInstall &&
++    // AliasMode puts a profile's add-ons into its extensions folder.
++    addon.scope != AddonManager.SCOPE_PROFILE
++  ) {
+     return "sideload";
+   } else if (addon.isSystem) {
+     return "other";
 diff --git a/toolkit/components/extensions/parent/ext-runtime.js b/toolkit/components/extensions/parent/ext-runtime.js
 --- a/toolkit/components/extensions/parent/ext-runtime.js
 +++ b/toolkit/components/extensions/parent/ext-runtime.js
