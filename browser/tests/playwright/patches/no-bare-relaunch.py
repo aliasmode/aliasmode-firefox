@@ -10,14 +10,17 @@ person's own network, in a window that looks like the one of the profile.
   taskbar          on Windows the menu of the button lists no pages and tasks,
                    the window is not there for pinning and relaunching, and a
                    site cannot be added to the taskbar
-  update           Windows is not asked to start the program again after a
-                   restart of the computer
+  sign-in          the settings do not offer to open the program with the
+                   computer, and Windows is not asked to start it again after
+                   an update
+  notification     on Windows a click on one of a closed profile does not
+                   start the program
   session manager  on Linux the program does not register with one, which
                    would start it again after the next sign-in
 
-camoufox.cfg turns the first three off, zz-no-bare-relaunch.patch does the
-rest. On macOS the patch calls disableRelaunchOnLogin, which cannot be read
-back.
+camoufox.cfg turns most of these off, zz-no-bare-relaunch.patch does the
+pinning and the session manager. On macOS the patch also calls
+disableRelaunchOnLogin, which cannot be read back.
 
     python browser/tests/playwright/patches/no-bare-relaunch.py
 """
@@ -39,6 +42,14 @@ START_MENU = """
 const { StartupOSIntegration } = ChromeUtils.importESModule("moz-src:///browser/components/shell/StartupOSIntegration.sys.mjs");
 return StartupOSIntegration.ensurePrivateBrowsingShortcutExists().then(
   () => Services.prefs.getBoolPref("browser.privacySegmentation.createdShortcut", false), String);
+"""
+LAUNCH_ON_LOGIN = 'return Services.prefs.getBoolPref("browser.startup.windowsLaunchOnLogin.enabled", false)'
+# The key tells the notification server of Firefox to start nothing.
+NOTIFICATION = """
+const alert = Cc["@mozilla.org/windows-alert-notification;1"].createInstance(Ci.nsIWindowsAlertNotification);
+alert.init("name", "", "title", "text", true);
+return Cc["@mozilla.org/system-alerts-service;1"].getService(Ci.nsIWindowsAlertsService)
+  .getXmlStringForWindowsAlert(alert).includes("skipNotificationServer");
 """
 TASKBAR = """
 const { WinTaskbarJumpList } = ChromeUtils.importESModule("resource:///modules/WindowsJumpLists.sys.mjs");
@@ -123,7 +134,11 @@ def main() -> int:
                 made = marionette.js(START_MENU)
                 if made is not False:
                     problems.append(f"a new profile gets an entry in the Start menu ({made})")
+                if marionette.js(LAUNCH_ON_LOGIN):
+                    problems.append("the settings offer to open the program when the computer starts")
                 if WINDOWS:
+                    if not marionette.js(NOTIFICATION):
+                        problems.append("a click on a notification of a closed profile starts the program")
                     listed, sites, pid, window = marionette.js(TASKBAR)
                     if listed:
                         problems.append("the menu of the taskbar button lists pages and tasks")
