@@ -83,7 +83,7 @@ upstream patches because their context is the fully patched tree.
 | `focus-events-stock.patch` | (no key; Playwright's focus events in an inactive window only with the pref `aliasmode.focus.emulate_active_window`) |
 | `tab-layout-repair.patch` | (CustomizableUI migration step 29) |
 | `mac-dock-badge-size.patch` | (no key; a Dock badge image at least 512 px wide covers the whole Dock tile. `CamoufoxWindow.sys.mjs` draws `aliasmode:windowBadge` in one) |
-| `zz-no-bare-relaunch.patch` | any key (with a profile, the computer does not start the program again: no pin and relaunch from the taskbar of Windows, no start by macOS or a Linux session manager after a sign-in. `camoufox.cfg` turns off what Firefox has a pref for) |
+| `zz-no-bare-relaunch.patch` | any key (with a profile, the computer does not start the program again: no pin and relaunch from the taskbar of Windows, no start by macOS or a Linux session manager after a sign-in, no Handoff of the page to other devices. `camoufox.cfg` turns off what Firefox has a pref for) |
 | `zz-audio-fingerprint-manager.patch` | `audio:seed` (AliasMode's copy of the Camoufox patch upstream dropped in 159) |
 | `zz-audio-noise-on-copy.patch` | `audio:seed` (needs `zz-audio-fingerprint-manager.patch`) |
 | `zz-gzip-identity-os.patch` | `navigator.platform` (the launch's OS is the one in the header of what `CompressionStream` writes as gzip) |

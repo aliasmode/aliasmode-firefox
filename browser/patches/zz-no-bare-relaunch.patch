@@ -1,4 +1,4 @@
-AliasMode: nothing starts the program again without the configuration of its profile.
+AliasMode: nothing starts the program again, or opens its page, without the configuration of its profile.
 
 diff --git a/toolkit/xre/nsNativeAppSupportUnix.cpp b/toolkit/xre/nsNativeAppSupportUnix.cpp
 --- a/toolkit/xre/nsNativeAppSupportUnix.cpp
@@ -30,6 +30,29 @@ diff --git a/widget/cocoa/nsAppShell.mm b/widget/cocoa/nsAppShell.mm
    }
  
    mDelegate = [[AppShellDelegate alloc] initWithAppShell:this];
+diff --git a/widget/cocoa/nsMacUserActivityUpdater.mm b/widget/cocoa/nsMacUserActivityUpdater.mm
+--- a/widget/cocoa/nsMacUserActivityUpdater.mm
++++ b/widget/cocoa/nsMacUserActivityUpdater.mm
+@@ -9,6 +9,7 @@
+ #include "gfxPlatform.h"
+ #include "nsCocoaUtils.h"
+ #include "nsIBaseWindow.h"
++#include "prenv.h"
+ 
+ NS_IMPL_ISUPPORTS(nsMacUserActivityUpdater, nsIMacUserActivityUpdater)
+ 
+@@ -21,6 +22,11 @@ nsMacUserActivityUpdater::UpdateLocation(const nsAString& aPageUrl,
+     // In headless mode, Handoff will fail since there is no Cocoa window.
+     return NS_OK;
+   }
++  // AliasMode: Handoff offers the page to the other devices of the person,
++  // which open it on their own network.
++  if (PR_GetEnv("CAMOU_CONFIG_1")) {
++    return NS_OK;
++  }
+ 
+   BaseWindow* cocoaWin = nsMacUserActivityUpdater::GetCocoaWindow(aWindow);
+   if (!cocoaWin) {
 diff --git a/widget/windows/nsWindow.cpp b/widget/windows/nsWindow.cpp
 --- a/widget/windows/nsWindow.cpp
 +++ b/widget/windows/nsWindow.cpp

@@ -20,7 +20,8 @@ person's own network, in a window that looks like the one of the profile.
 
 camoufox.cfg turns most of these off, zz-no-bare-relaunch.patch does the
 pinning and the session manager. On macOS the patch also calls
-disableRelaunchOnLogin, which cannot be read back.
+disableRelaunchOnLogin and offers no page to Handoff, which would open it on
+the person's other devices. Neither can be read back.
 
     python browser/tests/playwright/patches/no-bare-relaunch.py
 """
