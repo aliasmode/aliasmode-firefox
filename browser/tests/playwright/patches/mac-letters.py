@@ -3,7 +3,8 @@ Letters of a macOS identity have the ink and the heights that a Mac gives them.
 
 Core Graphics fills a letter a little outside its outline, squares the empty part of
 each pixel, and moves the tops of "o" and "X" of small text to whole pixels
-(zzz-identity-text-macos.patch). A page chooses thin letters by the style
+(zzz-identity-text-macos.patch). It turns a part of a letter that runs the wrong way,
+or an accent would become thinner. A page chooses thin letters by the style
 -moz-osx-font-smoothing. The numbers here are those of stock Firefox 163.0b7 on
 macOS 15. Letters of a broken web font must not take the memory or stop the page:
 a box with a line of no width far above and below it, a mark far away, letters made
@@ -32,6 +33,10 @@ INK = {
     "italic 24px": (878.10, 760.71, 483.23, 878.23, 998.58),
     "bold 24px": (1037.02, 927.41, 761.01, 1041.18, 1141.30),
 }
+# The same at 16 px for letters of cubic curves whose parts run the wrong way: a ring with a dot, a sign above a letter, two
+# boxes over each other as crossing parts and as one in the other, a line that is no box, three rings, and a sign above 1024
+# steps, the most that a Mac turns, and above 1025.
+TURNED = {"A": 70.50, "B": 85.89, "C": 106.34, "D": 67.19, "F": 144.50, "H": 48.85, "I": 81.76, "M": 98.51, "N": 96.32}
 # How high the "o" and the "X" of a font are at 7 to 18 px, two bars named as these letters. In "Bars" they are 0.45 and 0.65
 # of the size. In "Capitals" the "o" is higher than the "X", as in fonts of capitals; at 650 it is lower, and the "X" ends
 # between two whole units.
@@ -47,7 +52,8 @@ BROKEN = "UNabcdefghijklmnxyzF"
 
 PAGE = """<!doctype html><meta charset="utf-8"><title>LETTERS</title><style>
   @font-face {font-family: Letters; src: url(letters.ttf)} @font-face {font-family: Bars; src: url(bars.ttf)}
-  @font-face {font-family: Limits; src: url(limits.ttf)} @font-face {font-family: Capitals; src: url(capitals.ttf); font-weight: 400 900}
+  @font-face {font-family: Limits; src: url(limits.ttf)} @font-face {font-family: Turned; src: url(turned.otf)}
+  @font-face {font-family: Capitals; src: url(capitals.ttf); font-weight: 400 900}
 </style><body><p id="log"></p><script>
   const draw = (font, how, opaque, text, column) => {
     const canvas = document.body.appendChild(document.createElement("canvas")); canvas.width = 300; canvas.height = 150;
@@ -66,20 +72,21 @@ PAGE = """<!doctype html><meta charset="utf-8"><title>LETTERS</title><style>
     return [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18].flatMap((size) =>
       [..."oX"].map((letter) => draw(`${weight} ${size}px ${name}`, how, false, letter, Math.round(0.28 * size))));
   };
-  Promise.all(["Letters", "Bars", "Limits", "Capitals"].map((name) => document.fonts.load(`16px ${name}`, name === "Limits" ? "F" : "o"))).then(() => {
+  Promise.all(["Letters", "Bars", "Limits", "Turned", "Capitals"].map((name) => document.fonts.load(`16px ${name}`, name === "Limits" ? "F" : "o"))).then(() => {
     const broken = [16, 48].map((size) => ["filled", "thin"].map((how) => [..."BROKEN"].map((letter) => draw(`${size}px Limits`, how, false, letter)).at(-1)));
     log.textContent = JSON.stringify({broken, ink: FONT_LIST.map((font) => WAY_LIST.map((how) => ink(font, how, false))),
+      turned: [..."TURNED"].map((letter) => draw("16px Turned", "filled", false, letter)),
       opaque: ["filled", "thin"].map((how) => ink("16px", how, true)), heights: ROW_LIST.map(heights)});
   });
-</script>""".replace("FONT_LIST", json.dumps(list(INK))).replace("WAY_LIST", json.dumps(WAYS)).replace("ROW_LIST", json.dumps(list(HEIGHTS))).replace("BROKEN", BROKEN)
+</script>""".replace("FONT_LIST", json.dumps(list(INK))).replace("WAY_LIST", json.dumps(WAYS)).replace("ROW_LIST", json.dumps(list(HEIGHTS))).replace("BROKEN", BROKEN).replace("TURNED", "".join(TURNED))
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         font = FONTS / self.path[1:]
-        body = font.read_bytes() if self.path.endswith(".ttf") else PAGE.encode()
+        body = font.read_bytes() if font.is_file() else PAGE.encode()
         self.send_response(200)
-        self.send_header("Content-Type", "font/ttf" if self.path.endswith(".ttf") else "text/html")
+        self.send_header("Content-Type", "font/sfnt" if font.is_file() else "text/html")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -106,6 +113,8 @@ def main() -> int:
     for how, a, b in zip(("filled", "thin"), seen["opaque"], INK["16px"]):
         if abs(a / b - 1) > 0.005:
             failures.append(f"16px, {how} on an opaque canvas: the ink fills {a:.2f} pixels, on a Mac {b}")
+    failures += [f"{letter}: the ink of its parts fills {got:.2f} pixels, on a Mac {stock}"
+                 for (letter, stock), got in zip(TURNED.items(), seen["turned"]) if abs(got - stock) > 0.02]
     for size, inks in zip((16, 48), seen["broken"]):  # the box is 8 by 11 of the 16 units of the size
         failures += [f"{size}px, {how}: the ink of a box fills {ink:.2f} pixels, not {88 * (size / 16) ** 2}"
                      for how, ink in zip(("filled", "thin"), inks) if not 0.99 < ink / (88 * (size / 16) ** 2) < 1.15]
