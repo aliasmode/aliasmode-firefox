@@ -47,6 +47,9 @@ Revision 3 changed the Windows and the macOS pack; the Linux pack stays at 2:
   written with fontTools. Firefox reads the Unicode-platform record only on macOS
   (`gfxFontUtils.cpp`, `FindPreferredSubtable`); elsewhere those faces mapped no
   character and measured as the fallback.
+- Some letters made of other letters (ầ of Times, ŉ of Arial) say in the file that they
+  begin elsewhere than they are drawn. Core Text ignores that and every other library
+  moves them, by up to a fifth of their size, so the pack corrects their boxes.
 - Two tables of `browser/scripts`, measured on that macOS, go into the macOS pack
   as they are. `mac-fonts.tsv` says which font a Mac takes for a name, a style and
   a character; AliasMode Chromium reads it (`--aliasmode-mac-fonts`).

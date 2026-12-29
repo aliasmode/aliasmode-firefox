@@ -39,7 +39,8 @@ A face whose only full-Unicode cmap is a Unicode-platform format 12 subtable
 (Geneva, Apple Symbols, Big Caslon, STHeiti) gets a (3,10) copy of it. Firefox
 reads that subtable only on macOS (gfxFontUtils.cpp, FindPreferredSubtable), so
 on Linux and Windows those faces mapped no character and measured as not
-installed. The mapping itself is unchanged.
+installed. The mapping itself is unchanged. And some composed letters (ầ of Times) get
+another box, because only Core Text drew them at their place (for_every_system).
 
 Beside the fonts the macOS pack has two tables, measured on that macOS:
 - mac-fonts.tsv: which font a Mac takes for a name, a style and a character.
@@ -63,6 +64,7 @@ import io
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -73,6 +75,7 @@ import zipfile
 from fontTools.ttLib import TTCollection, TTFont, newTable
 from fontTools.ttLib.tables import otTables
 from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
+from fontTools.ttLib.tables.DefaultTable import DefaultTable
 from fontTools.varLib.models import normalizeLocation, piecewiseLinearMap
 from fontTools.varLib.varStore import VarStoreInstancer
 from PIL import Image, ImageOps
@@ -146,10 +149,10 @@ def readable_off_mac(cmap):
     return False
 
 
-def with_windows_ucs4_cmap(data):
-    """The face with a (3,10) copy of its Unicode-platform format 12 cmap when only macOS Firefox
-    could read it, else `data` unchanged."""
-    def add(face):
+def for_every_system(data):
+    """The font as systems without Core Text need it; `data` itself when it is right already."""
+    def add_cmap(face):
+        """A (3,10) copy of a Unicode-platform format 12 cmap that only macOS Firefox could read."""
         if 'cmap' not in face or readable_off_mac(face['cmap']):
             return False
         unicode12 = next((t for t in face['cmap'].tables
@@ -162,13 +165,33 @@ def with_windows_ucs4_cmap(data):
         face['cmap'].tables.sort(key=lambda t: (t.platformID, t.platEncID, t.language))
         return True
 
+    def place_letters(face):
+        """A composed letter stands where it is drawn. FreeType, Fontations and DirectWrite move it so that
+        the box of its outline begins at its side bearing, and Core Text does not. For some letters that is
+        another place (a fifth of the size for the ầ of Times). There the box moves to the side bearing,
+        and not the reverse: Firefox measures a letter from the side bearing on every system."""
+        if 'glyf' not in face:
+            return False
+        outlines, places, metrics = bytearray(face.reader['glyf']), face['loca'].locations, face['hmtx'].metrics
+        changed = False
+        for name, start, end in zip(face.getGlyphOrder(), places, places[1:]):
+            contours, left, bottom, right = struct.unpack_from('>4h', outlines, start) if start != end else (0,) * 4
+            if contours < 0 and left != metrics[name][1]:
+                move = metrics[name][1] - left
+                struct.pack_into('>4h', outlines, start, contours, left + move, bottom, right + move)
+                changed = True
+        if changed:
+            face['glyf'] = DefaultTable('glyf')
+            face['glyf'].data = bytes(outlines)
+        return changed
+
     if data[:4] not in (b'ttcf', b'\x00\x01\x00\x00', b'true', b'OTTO'):
         return data
     collection = data[:4] == b'ttcf'
     # The head table keeps its date, so the same source gives the same pack.
-    font = (TTCollection(io.BytesIO(data), recalcTimestamp=False) if collection
-            else TTFont(io.BytesIO(data), recalcTimestamp=False))
-    if not any([add(face) for face in (font.fonts if collection else [font])]):
+    font = (TTCollection if collection else TTFont)(io.BytesIO(data), recalcTimestamp=False, recalcBBoxes=False)
+    faces = font.fonts if collection else [font]
+    if not any([change(face) for face in faces for change in (add_cmap, place_letters)]):
         return data
     out = io.BytesIO()
     font.save(out)
@@ -249,9 +272,9 @@ def macos_files(ref, directory):
     files['AppleColorEmoji.ttf'] = with_mirrored_pictures(files.pop('Apple Color Emoji.ttc'))
     files['PingFang.ttc'] = with_new_pingfang(old['PingFang.ttc'], files.pop('PingFangUI.ttc'))
     for name, data in files.items():
-        files[name] = with_windows_ucs4_cmap(data)
+        files[name] = for_every_system(data)
         if files[name] is not data:
-            print(f'macos: {name}: added a (3,10) cmap')
+            print(f'macos: {name}: changed for every system')
     tables = {}
     for path in MACOS_TABLES:
         with open(path, 'rb') as fh:
