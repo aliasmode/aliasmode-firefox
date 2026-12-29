@@ -529,6 +529,7 @@ claims the host's OS. Details are in
 | Driver calls define no interfaces on the page's window | `isolated-world-global-order` patch |
 | A SOCKS5 proxy with a username and password works, for the launch and per context: the launcher hands the credentials to Juggler, which Playwright alone refuses | Launcher, Juggler |
 | Headless reports a fine pointer, like a desktop | `force-default-pointer` patch |
+| `Browser.getCookies` and `Browser.setCookies` carry a cookie's partition (`partitionKey`), so a driver that copies a session can keep the cookies of embedded sites apart from the sites' own. Playwright does not send it yet | Juggler |
 | `mouse.wheel()` turns notches, as a physical wheel does: 100 px is one notch, each its own event with a native tick | Juggler, `wheel-native-ticks` patch |
 | A press's click count is the identity's OS's, counted from the presses before it; Playwright's `click_count` is ignored. A held key repeats with that OS's delay and interval | Juggler |
 | Juggler's debugger leaves no side effects content can observe | `debugger-invisible-to-content` patch |

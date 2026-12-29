@@ -139,6 +139,7 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
         "driven-bfcache",
         "driven-click-count",
         "driven-console-cost",
+        "driven-cookie-partitions",
         "driven-cross-site-frames",
         "driven-drag-gtk",
         "driven-empty-error",

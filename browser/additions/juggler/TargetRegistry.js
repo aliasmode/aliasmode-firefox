@@ -120,6 +120,19 @@ function withProxyAuth(proxy, auth) {
   return {...proxy, username: auth.username, password: auth.password};
 }
 
+// Camoufox: a site that another site embeds has cookies of its own there, apart
+// from those it sets when it is visited. A driver that copied a session without
+// the partition wrote the embedded cookies over the site's own. The conversion is
+// getExtPartitionKey of ext-cookies.js.
+function cookiePartitionKey({host, originAttributes}) {
+  const [, scheme, site, port, foreign] =
+      /^\((\w+),([^,)]+)(?:,(\d+))?(,f)?\)$/.exec(originAttributes.partitionKey) ?? [];
+  return site && {
+    topLevelSite: `${scheme}://${site}${port ? `:${port}` : ''}`,
+    hasCrossSiteAncestor: !!foreign || !`.${host}`.endsWith(`.${site}`),
+  };
+}
+
 // Camoufox: WebRTC must not gather around a Juggler proxy, which is not in
 // network.proxy.*. WebRTCIPManager::IsProxied reads this in the content process.
 function recordProxied(owner) {
@@ -147,8 +160,6 @@ function hideContainers() {
   service.getPublicIdentityFromId = id => isHidden(id) ? undefined : getPublicIdentityFromId.call(service, id);
   service.getUserContextLabel = id => isHidden(id) ? '' : getUserContextLabel.call(service, id);
 }
-
-const HUNDRED_YEARS = 60 * 60 * 24 * 365 * 100;
 
 // Capture rate for the compositor-backed screencast. Playwright muxes at 25fps
 // and repeats frames to fill gaps, so this is an upper bound on capture cost
@@ -1909,6 +1920,9 @@ class BrowserContext {
         secure = cookie.secure;
       else if (uri && uri.scheme === 'https')
         secure = true;
+      const partitionKey = cookie.partitionKey ? ChromeUtils.getPartitionKeyFromURL(
+          cookie.partitionKey.topLevelSite, `https://${domain.replace(/^\./, '')}`,
+          cookie.partitionKey.hasCrossSiteAncestor) : '';
       Services.cookies.add(
         domain,
         path,
@@ -1917,10 +1931,12 @@ class BrowserContext {
         secure,
         cookie.httpOnly || false,
         cookie.expires === undefined || cookie.expires === -1 /* isSession */,
-        cookie.expires === undefined ? Date.now() + HUNDRED_YEARS : cookie.expires * 1000,
-        { userContextId: this.userContextId || undefined } /* originAttributes */,
+        // Firefox drops a cookie that asks for more than its cap of 400 days.
+        cookie.expires === undefined ? Number.MAX_SAFE_INTEGER : Services.cookies.maybeCapExpiry(cookie.expires * 1000),
+        { userContextId: this.userContextId || undefined, partitionKey } /* originAttributes */,
         protocolToSameSite[cookie.sameSite],
-        Ci.nsICookie.SCHEME_UNSET
+        Ci.nsICookie.SCHEME_UNSET,
+        !!partitionKey /* isPartitioned */
       );
     }
   }
@@ -1953,6 +1969,7 @@ class BrowserContext {
         secure: cookie.isSecure,
         session: cookie.isSession,
         sameSite: sameSiteToProtocol[cookie.sameSite],
+        partitionKey: cookiePartitionKey(cookie),
       });
     }
     return result;

@@ -46,13 +46,15 @@ async def launch_camoufox(os: str = "macos", headless: bool = True, **options):
 import contextlib
 import json
 import os
+import select
 import shutil
+import signal
 import socket
 import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, Iterator, List
+from typing import Any, Dict, Iterator, List, Tuple
 
 
 def resolve_binary() -> Path:
@@ -277,3 +279,84 @@ class AnsweringStun:
 
     def close(self) -> None:
         self.sock.close()
+
+
+class Juggler:
+    """Juggler on the browser's pipe: it reads fd 3 and writes fd 4, one JSON
+    message per NUL-terminated frame. For what no Playwright release sends."""
+
+    TIMEOUT = 60
+
+    def __init__(self, binary: Path, profile: str):
+        import fcntl  # not on Windows, where the other helpers run too
+
+        browser_reads, self._write = os.pipe()
+        self._read, browser_writes = os.pipe()
+        # Above 4, so neither dup2 below closes the other's source.
+        high = [fcntl.fcntl(fd, fcntl.F_DUPFD, 10) for fd in (browser_reads, browser_writes)]
+
+        def wire():
+            os.dup2(high[0], 3)
+            os.dup2(high[1], 4)
+
+        self.process = subprocess.Popen(
+            [str(binary), "-no-remote", "-headless", "-profile", profile, "-juggler-pipe", "about:blank"],
+            preexec_fn=wire, pass_fds=(3, 4), start_new_session=True,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for fd in (browser_reads, browser_writes, *high):
+            os.close(fd)
+        self._buffer = b""
+        self._next_id = 0
+        self.events = []
+
+    def _message(self, deadline: float) -> dict:
+        while b"\0" not in self._buffer:
+            if not select.select([self._read], [], [], max(0, deadline - time.monotonic()))[0]:
+                raise TimeoutError("the browser sent nothing in time")
+            chunk = os.read(self._read, 65536)
+            if not chunk:
+                raise ConnectionError("the browser closed the pipe")
+            self._buffer += chunk
+        frame, self._buffer = self._buffer.split(b"\0", 1)
+        return json.loads(frame)
+
+    def call(self, method: str, params: dict, session: str = "") -> dict:
+        self._next_id += 1
+        message = {"id": self._next_id, "method": method, "params": params}
+        if session:
+            message["sessionId"] = session
+        os.write(self._write, json.dumps(message).encode() + b"\0")
+        deadline = time.monotonic() + self.TIMEOUT
+        while True:
+            reply = self._message(deadline)
+            if reply.get("id") != self._next_id:
+                self.events.append(reply)
+                continue
+            if "error" in reply:
+                raise RuntimeError(f"{method}: {reply['error'].get('message', reply['error'])}")
+            return reply.get("result", {})
+
+    def event(self, method: str, match=lambda params: True, session: str = "") -> dict:
+        deadline = time.monotonic() + self.TIMEOUT
+        while True:
+            for message in self.events:
+                if (message.get("method") == method and message.get("sessionId", "") == session
+                        and match(message.get("params", {}))):
+                    self.events.remove(message)
+                    return message
+            self.events.append(self._message(deadline))
+
+    def open_page(self, context: str, **options) -> Tuple[str, str, str]:
+        """A new page of `context`: its target, its session and its main frame."""
+        target = self.call("Browser.newPage", {"browserContextId": context, **options})["targetId"]
+        attached = self.event("Browser.attachedToTarget", lambda p: p["targetInfo"]["targetId"] == target)
+        session = attached["params"]["sessionId"]
+        frame = self.event("Page.frameAttached", lambda p: "parentFrameId" not in p, session)
+        return target, session, frame["params"]["frameId"]
+
+    def close(self) -> None:
+        # The whole group, so no content process outlives the guard.
+        os.killpg(self.process.pid, signal.SIGKILL)
+        self.process.wait()
+        os.close(self._read)
+        os.close(self._write)

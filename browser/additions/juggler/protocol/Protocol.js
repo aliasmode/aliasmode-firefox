@@ -20,6 +20,11 @@ browserTypes.UserPreference = {
   value: t.Any,
 };
 
+browserTypes.CookiePartitionKey = {
+  topLevelSite: t.String,
+  hasCrossSiteAncestor: t.Boolean,
+};
+
 browserTypes.CookieOptions = {
   name: t.String,
   value: t.String,
@@ -30,6 +35,7 @@ browserTypes.CookieOptions = {
   httpOnly: t.Optional(t.Boolean),
   sameSite: t.Optional(t.Enum(['Strict', 'Lax', 'None'])),
   expires: t.Optional(t.Number),
+  partitionKey: t.Optional(browserTypes.CookiePartitionKey),
 };
 
 browserTypes.Cookie = {
@@ -43,6 +49,7 @@ browserTypes.Cookie = {
   secure: t.Boolean,
   session: t.Boolean,
   sameSite: t.Enum(['Strict', 'Lax', 'None']),
+  partitionKey: t.Optional(browserTypes.CookiePartitionKey),
 };
 
 browserTypes.Geolocation = {
