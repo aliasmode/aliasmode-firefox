@@ -7,10 +7,11 @@ Intel and AMD and agree across generations and OSes of one vendor
 (docs/HOST-PARITY.md, browser/tests/cpu-estimates/). libopus's PVQ search (the
 encoder) uses the same two instructions. Firefox's ARM64 build differs from
 x86-64 in far more: every Web Audio node, canvas composite operation,
-drawImage, filters and paths, Opus, VP8/VP9, relaxed SIMD wasm and the sign of
-the default NaN. cpu-vendor-estimates.patch computes the claimed CPU's results
-when general.cpu_identity names one (1 Intel, 2 AMD, 3 ARM64), on an x86-64
-or an ARM64 host; the launcher sets it from `cpu`.
+drawImage, filters and paths, a picture with a color profile, JPEG XL, Opus,
+VP8/VP9, relaxed SIMD wasm and the sign of the default NaN.
+cpu-vendor-estimates.patch computes the claimed CPU's results when
+general.cpu_identity names one (1 Intel, 2 AMD, 3 ARM64), on an x86-64 or an
+ARM64 host; the launcher sets it from `cpu`.
 
 This guard draws a gradient over a gradient with ten composite operations and
 hashes getImageData (FNV-1a), launched with cpu={"manufacturer": "intel"} and
@@ -21,8 +22,9 @@ bytes. Last, it runs the CPU probe (browser/tests/cpu-probe/page.html) for
 each claimed CPU of the other architecture: on x86-64 cpu={"arch": "arm"}, on
 ARM64 the Intel and the AMD launches. It compares every key on which stock
 Firefox's x86-64 and ARM64 Linux recordings differ with that CPU's recording,
-except WebGL, which depends on the host, and canvas text, which depends on the
-drawn devicePixelRatio.
+except WebGL, which depends on the host, canvas text, which depends on the
+drawn devicePixelRatio, and on ARM64 the JPEG XL picture, whose smallest
+transforms keep the arithmetic of the host (docs/HOST-PARITY.md).
 
 Provenance of EXPECTED: stock Firefox 159.0, headless, a fresh profile, this
 same probe page.
@@ -144,7 +146,7 @@ def arch_keys(cpu: str) -> dict:
     """The keys on which stock x86-64 and ARM64 Linux differ, with this CPU's values."""
     x86, arm, own = stock(STOCK_X86), stock(STOCK_ARM64), stock(STOCK[cpu])
     # Canvas text is rasterized at the drawn devicePixelRatio; the references are at 1.
-    host_only = {"ua", "hc", "webgl", "canvas.text"}
+    host_only = {"ua", "hc", "webgl", "canvas.text"} | ({"picture.jxl"} if cpu != "arm" else set())
     # A key only one architecture records (an encoder's error) is expected absent on the other.
     return {k: own.get(k) for k in x86.keys() | arm.keys() if x86.get(k) != arm.get(k) and k not in host_only}
 

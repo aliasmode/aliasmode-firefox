@@ -8,7 +8,8 @@ the host. This lists each one, what a page reads, and how it is closed.
 |---|---|---|---|
 | Math from the host's libm | `Math.sin/cos/tan/pow` differ from Windows 11 in the last bit (beta.40 against stock Firefox 158 on Windows 11 25H2: sin 345, cos 458, tan 753 of 33,386 inputs, about 1% of a million random ones; pow 10 of 27,249 and 398 of a million random) | the algorithms the Windows CRT uses (`javascript.options.use_ucrt_math`): for pow, Arm's optimized-routines pow (128-entry log table, 256-entry exp table, FMA in the log step), which Windows 11 24H2 and later ship; for sin/cos/tan, Cody-Waite and Payne-Hanek reduction with AMD LibM's kernels, and the CRT's NaN for an infinite argument. Tables generated from their definitions (`browser/scripts/gen-ucrt-math-tables.py`); checked bit for bit against outputs recorded from `ucrtbase.dll` (`browser/tests/ucrt-math/`) and from Windows Firefox | `windows-crt-math.patch`, launcher |
 | `Math.pow` of a macOS or Linux identity | the host's `pow`: 3,000 powers `((i + 1) * 0.000317 + 0.0001) ** 7.3` have one SHA-256 on Linux and another on macOS and Windows | glibc's and Apple's algorithms (`javascript.options.pow_library`: 1 and 2), compared with the real libraries on 10 million powers each; an Intel Mac's library differs in one of about 100,000 ordinary powers and is not copied | `zzz-identity-pow.patch`, `browser/additions/js/src/builtin/IdentityPow.*`, launcher |
-| Math of CSS, colors, SVG, DOMMatrix, canvas and pointer events | the host's C library: with a Windows identity on macOS, 40% of `new DOMMatrix().skewX(x)`, 7% of `rotate(x)`, 20% of the CSS `cos()` of large numbers, 12% of `rotateFromVector(x, y)` and two of three `lab()` colors had another last bit than stock Windows | the algorithms of the three C libraries (`ClaimedMath`), compared with the real ones on a million numbers each; a few results of `tanf`, `expf`, `logf` and `powf` still differ (at most 6 in 10,000) | `zzz-identity-math.patch`, `browser/additions/camoucfg/ClaimedMath*` |
+| Math of CSS, colors, SVG, DOMMatrix, canvas and pointer events | the host's C library: with a Windows identity on macOS, 40% of `new DOMMatrix().skewX(x)`, 7% of `rotate(x)`, 20% of the CSS `cos()` of large numbers, 12% of `rotateFromVector(x, y)` and two of three `lab()` colors had another last bit than stock Windows, and one of four lossy JPEG XL pictures had other pixels: the decoder calls `powf()` and `cbrtf()` | the algorithms of the three C libraries (`ClaimedMath`), compared with the real ones on a million numbers each; a few results of `tanf`, `expf`, `logf` and `powf` still differ (at most 6 in 10,000) | `zzz-identity-math.patch`, `browser/additions/camoucfg/ClaimedMath*` |
+| Pictures with a color profile of a Windows identity | they are converted for the display. Firefox on Windows takes the sRGB file that Windows names for a display without a profile, and on Linux and macOS its own sRGB. The colorants of the two are rounded in another way: the Display P3 color (102, 219, 155) is (11, 222, 149) on a canvas of Windows and (10, 222, 149) elsewhere | the numbers of Windows' file on every computer, so a profile of the host's display does not show either | `zzz-identity-display-profile.patch` |
 | ASTC textures of a macOS identity | `WEBGL_compressed_texture_astc` was listed, but on a card without the format (most of a PC) `compressedTexImage2D` raised INVALID_ENUM and drew black | the browser decodes the blocks, to the same bytes as an Apple chip: it keeps twelve bits of a plain value and eight of an sRGB one | `zzz-identity-astc.patch`, `browser/additions/dom/canvas/AstcDecoder.*` |
 | Letters of a macOS identity | FreeType and DirectWrite fill an outline as it is: on a canvas a word at 13 px had 213 pixels of ink where Firefox on a Mac has 252, outlined text was 34% heavier, and the tops of small letters stood between pixels | Skia draws the outlines by the rules of Core Graphics: a part that runs the wrong way, as an accent of Helvetica Neue does, is turned, the lines and the pieces of curves move out by 0.58% of the size, the empty part of each pixel is squared, and "o" and "X" of 7 to 18 px end on whole pixels. Filled letters differ from a Mac's by 0.04% of their ink on average, turned ones by 0.2% and outlined ones not at all. A letter of more than 2 megapixels, or with too many lines, which only a broken web font has, stays as the system draws it | `zzz-identity-text-macos.patch` |
 | GTK keyboard | Ctrl+Up in `<textarea>` moved up a line (Windows: line start); Alt+Backspace no undo; Shift+Delete with nothing selected did nothing; Ctrl+/ selected all; AltGr `keyCode` 225 (Windows: 18); Ctrl+Backspace on a rich-text selection deleted only the selection | `input:windowsKeyboard`: Windows' shortcut tables replace GTK's text bindings (native and the ones synthesized events get), AltGr reports Alt, Windows' caret style in HTML editors. Launch-wide; set it `false` to keep Linux behaviour. The tables, text bindings and AltGr are GTK code, so on a macOS host only the caret style changes | `windows-keyboard.patch`, launcher |
@@ -162,6 +163,9 @@ computes:
 - The JIT, the interpreter and WebAssembly make positive NaNs
   (`zzz-identity-processor.patch`), and wasm relaxed SIMD gives ARMv8's lanes
   (`JS::SetEmulateArm64`).
+- The colors of a picture with a color profile, and of every AVIF and JPEG XL, are
+  rounded as in the NEON code of `gfx/qcms`, and the JPEG XL decoder multiplies
+  and adds in one step also in vectors of 128 bits.
 - libvpx is built realtime-only for Linux and Windows arm64 (not macOS), which
   gives VP9 another bitstream and rejects VP8 with lookahead.
   `media.libvpx.realtime_only` makes that a runtime switch; the launcher sets
@@ -189,6 +193,7 @@ x86-64 build computes on an AVX2 and FMA core of that vendor:
   (`celt_x86emu.c`).
 - ffvpx's FFT runs its x86-64 AVX2 and FMA3 assembly, translated to C
   (`tx_float_x86emu.c`) by `browser/scripts/x86toc.py`.
+- `gfx/qcms` rounds the colors of a picture as its SSE2 and AVX code does.
 - The JIT and the interpreter make x86's negative default NaN (Math
   functions and constant folding included), and wasm relaxed SIMD gives the
   lanes SpiderMonkey's x64 backend gives (`JS::SetEmulateX86`).
@@ -198,3 +203,5 @@ What this does not cover:
 - WebGL. Shaders run on the host's GPU or llvmpipe; an ARM identity on Linux
   claims llvmpipe, since no Linux ARM GPU is recorded yet.
 - hardwareConcurrency and other CPU-shaped values do not yet follow the vendor.
+- JPEG XL on an aarch64 build with an x86 identity: the smallest transforms still
+  multiply and add in one step, which shows in one of 27 lossy pictures.

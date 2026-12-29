@@ -28242,3 +28242,378 @@ index 2fd36d903b..aeccbf24f5 100644
    state->multistream_encoder = opus_multistream_encoder_create(
        sample_rate_hz, channels, streams, coupled_streams, channel_mapping,
        opus_app, &error);
+diff --git a/gfx/qcms/qcms.h b/gfx/qcms/qcms.h
+--- a/gfx/qcms/qcms.h
++++ b/gfx/qcms/qcms.h
+@@ -205,6 +205,7 @@ void qcms_transform_data(qcms_transform *transform, const void *src, void *dest,
+ void qcms_transform_data_rgba_f16_to_rgba_u8(qcms_transform *transform, const uint16_t *src, uint8_t *dst, size_t num_pixels);
+ 
+ void qcms_enable_iccv4();
++void qcms_set_round_down(bool down);
+ void qcms_enable_neon();
+ void qcms_enable_avx();
+ 
+diff --git a/gfx/qcms/src/c_bindings.rs b/gfx/qcms/src/c_bindings.rs
+--- a/gfx/qcms/src/c_bindings.rs
++++ b/gfx/qcms/src/c_bindings.rs
+@@ -562,7 +562,8 @@ pub const icSigCmykData: icColorSpaceSignature = 0x434d594b; // 'CMYK'
+ 
+ pub use crate::iccread::qcms_profile_is_bogus;
+ pub use crate::transform::{
+-    qcms_enable_iccv4, qcms_profile_precache_output_transform, qcms_transform_release,
++    qcms_enable_iccv4, qcms_profile_precache_output_transform, qcms_set_round_down,
++    qcms_transform_release,
+ };
+ 
+ /// Convert f16 RGBA to u8 RGBA, applying `transform`.
+diff --git a/gfx/qcms/src/transform.rs b/gfx/qcms/src/transform.rs
+--- a/gfx/qcms/src/transform.rs
++++ b/gfx/qcms/src/transform.rs
+@@ -53,7 +53,7 @@ use crate::{
+     },
+ };
+ 
+-use std::sync::atomic::Ordering;
++use std::sync::atomic::{AtomicBool, Ordering};
+ use std::sync::Arc;
+ #[cfg(all(target_arch = "arm", feature = "neon"))]
+ use std::arch::is_arm_feature_detected;
+@@ -1579,6 +1579,17 @@ impl Transform {
+     }
+ }
+ 
++/// Whether a place in the output table is rounded down, as NEON's conversion does
++/// it, or to the nearest, as SSE2's and AVX's. A page that reads a picture with a
++/// colour profile can tell the two apart.
++pub static ROUND_DOWN: AtomicBool =
++    AtomicBool::new(cfg!(any(target_arch = "arm", target_arch = "aarch64")));
++
++#[no_mangle]
++pub extern "C" fn qcms_set_round_down(down: bool) {
++    ROUND_DOWN.store(down, Ordering::Relaxed);
++}
++
+ #[no_mangle]
+ pub extern "C" fn qcms_enable_iccv4() {
+     SUPPORTS_ICCV4.store(true, Ordering::Relaxed);
+diff --git a/gfx/qcms/src/transform_sse2.rs b/gfx/qcms/src/transform_sse2.rs
+--- a/gfx/qcms/src/transform_sse2.rs
++++ b/gfx/qcms/src/transform_sse2.rs
+@@ -1,14 +1,19 @@
+-use crate::transform::{qcms_transform, Format, BGRA, CLAMPMAXVAL, FLOATSCALE, RGB, RGBA};
++use crate::transform::{
++    qcms_transform, Format, BGRA, CLAMPMAXVAL, FLOATSCALE, RGB, RGBA, ROUND_DOWN,
++};
+ #[cfg(target_arch = "x86")]
+ pub use std::arch::x86::{
+-    __m128, __m128i, _mm_add_ps, _mm_cvtps_epi32, _mm_load_ps, _mm_load_ss, _mm_max_ps, _mm_min_ps,
+-    _mm_mul_ps, _mm_set1_ps, _mm_setzero_ps, _mm_shuffle_ps, _mm_store_si128,
++    __m128, __m128i, _mm_add_ps, _mm_cvtps_epi32, _mm_cvttps_epi32, _mm_load_ps, _mm_load_ss,
++    _mm_max_ps, _mm_min_ps, _mm_mul_ps, _mm_set1_ps, _mm_setzero_ps, _mm_shuffle_ps,
++    _mm_store_si128,
+ };
+ #[cfg(target_arch = "x86_64")]
+ pub use std::arch::x86_64::{
+-    __m128, __m128i, _mm_add_ps, _mm_cvtps_epi32, _mm_load_ps, _mm_load_ss, _mm_max_ps, _mm_min_ps,
+-    _mm_mul_ps, _mm_set1_ps, _mm_setzero_ps, _mm_shuffle_ps, _mm_store_si128,
++    __m128, __m128i, _mm_add_ps, _mm_cvtps_epi32, _mm_cvttps_epi32, _mm_load_ps, _mm_load_ss,
++    _mm_max_ps, _mm_min_ps, _mm_mul_ps, _mm_set1_ps, _mm_setzero_ps, _mm_shuffle_ps,
++    _mm_store_si128,
+ };
++use std::sync::atomic::Ordering;
+ 
+ #[repr(align(16))]
+ struct Output([u32; 4]);
+@@ -56,6 +61,7 @@ unsafe extern "C" fn qcms_transform_data_template_lut_sse2<F: Format>(
+     let min: __m128 = _mm_setzero_ps();
+     let scale: __m128 = _mm_set1_ps(FLOATSCALE);
+     let components: u32 = if F::kAIndex == 0xff { 3 } else { 4 } as u32;
++    let down = ROUND_DOWN.load(Ordering::Relaxed);
+     /* working variables */
+     let mut vec_r: __m128;
+     let mut vec_g: __m128;
+@@ -97,7 +103,12 @@ unsafe extern "C" fn qcms_transform_data_template_lut_sse2<F: Format>(
+         vec_r = _mm_min_ps(max, vec_r);
+         result = _mm_mul_ps(vec_r, scale);
+         /* store calc'd output tables indices */
+-        _mm_store_si128(output as *mut __m128i, _mm_cvtps_epi32(result));
++        let place = if down {
++            _mm_cvttps_epi32(result)
++        } else {
++            _mm_cvtps_epi32(result)
++        };
++        _mm_store_si128(output as *mut __m128i, place);
+         /* load gamma values for next loop while store completes */
+         vec_r = _mm_load_ss(&*igtbl_r.offset(*src.add(F::kRIndex) as isize));
+         vec_g = _mm_load_ss(&*igtbl_g.offset(*src.add(F::kGIndex) as isize));
+@@ -124,7 +135,12 @@ unsafe extern "C" fn qcms_transform_data_template_lut_sse2<F: Format>(
+     vec_r = _mm_max_ps(vec_r, min);
+     vec_r = _mm_min_ps(max, vec_r);
+     result = _mm_mul_ps(vec_r, scale);
+-    _mm_store_si128(output as *mut __m128i, _mm_cvtps_epi32(result));
++    let place = if down {
++        _mm_cvttps_epi32(result)
++    } else {
++        _mm_cvtps_epi32(result)
++    };
++    _mm_store_si128(output as *mut __m128i, place);
+     *dest.add(F::kRIndex) = *otdata_r.offset(*output.offset(0isize) as isize);
+     *dest.add(F::kGIndex) = *otdata_g.offset(*output.offset(1isize) as isize);
+     *dest.add(F::kBIndex) = *otdata_b.offset(*output.offset(2isize) as isize);
+diff --git a/gfx/qcms/src/transform_avx.rs b/gfx/qcms/src/transform_avx.rs
+--- a/gfx/qcms/src/transform_avx.rs
++++ b/gfx/qcms/src/transform_avx.rs
+@@ -1,18 +1,23 @@
+-use crate::transform::{qcms_transform, Format, BGRA, CLAMPMAXVAL, FLOATSCALE, RGB, RGBA};
++use crate::transform::{
++    qcms_transform, Format, BGRA, CLAMPMAXVAL, FLOATSCALE, RGB, RGBA, ROUND_DOWN,
++};
+ #[cfg(target_arch = "x86")]
+ pub use std::arch::x86::{
+     __m128, __m128i, __m256, __m256i, _mm256_add_ps, _mm256_broadcast_ps, _mm256_castps128_ps256,
+-    _mm256_castps256_ps128, _mm256_cvtps_epi32, _mm256_insertf128_ps, _mm256_max_ps, _mm256_min_ps,
+-    _mm256_mul_ps, _mm256_set1_ps, _mm256_setzero_ps, _mm256_store_si256, _mm_add_ps,
+-    _mm_broadcast_ss, _mm_cvtps_epi32, _mm_max_ps, _mm_min_ps, _mm_mul_ps, _mm_store_si128,
++    _mm256_castps256_ps128, _mm256_cvtps_epi32, _mm256_cvttps_epi32, _mm256_insertf128_ps,
++    _mm256_max_ps, _mm256_min_ps, _mm256_mul_ps, _mm256_set1_ps, _mm256_setzero_ps,
++    _mm256_store_si256, _mm_add_ps, _mm_broadcast_ss, _mm_cvtps_epi32, _mm_cvttps_epi32,
++    _mm_max_ps, _mm_min_ps, _mm_mul_ps, _mm_store_si128,
+ };
+ #[cfg(target_arch = "x86_64")]
+ pub use std::arch::x86_64::{
+     __m128, __m128i, __m256, __m256i, _mm256_add_ps, _mm256_broadcast_ps, _mm256_castps128_ps256,
+-    _mm256_castps256_ps128, _mm256_cvtps_epi32, _mm256_insertf128_ps, _mm256_max_ps, _mm256_min_ps,
+-    _mm256_mul_ps, _mm256_set1_ps, _mm256_setzero_ps, _mm256_store_si256, _mm_add_ps,
+-    _mm_broadcast_ss, _mm_cvtps_epi32, _mm_max_ps, _mm_min_ps, _mm_mul_ps, _mm_store_si128,
++    _mm256_castps256_ps128, _mm256_cvtps_epi32, _mm256_cvttps_epi32, _mm256_insertf128_ps,
++    _mm256_max_ps, _mm256_min_ps, _mm256_mul_ps, _mm256_set1_ps, _mm256_setzero_ps,
++    _mm256_store_si256, _mm_add_ps, _mm_broadcast_ss, _mm_cvtps_epi32, _mm_cvttps_epi32,
++    _mm_max_ps, _mm_min_ps, _mm_mul_ps, _mm_store_si128,
+ };
++use std::sync::atomic::Ordering;
+ 
+ #[repr(align(32))]
+ struct Output([u32; 8]);
+@@ -61,6 +66,7 @@ unsafe extern "C" fn qcms_transform_data_template_lut_avx<F: Format>(
+     let min: __m256 = _mm256_setzero_ps();
+     let scale: __m256 = _mm256_set1_ps(FLOATSCALE);
+     let components: u32 = if F::kAIndex == 0xff { 3 } else { 4 } as u32;
++    let down = ROUND_DOWN.load(Ordering::Relaxed);
+     /* working variables */
+     let mut vec_r: __m256 = _mm256_setzero_ps();
+     let mut vec_g: __m256 = _mm256_setzero_ps();
+@@ -120,7 +126,12 @@ unsafe extern "C" fn qcms_transform_data_template_lut_avx<F: Format>(
+         vec_r = _mm256_min_ps(max, vec_r);
+         result = _mm256_mul_ps(vec_r, scale);
+         /* store calc'd output tables indices */
+-        _mm256_store_si256(output as *mut __m256i, _mm256_cvtps_epi32(result));
++        let places = if down {
++            _mm256_cvttps_epi32(result)
++        } else {
++            _mm256_cvtps_epi32(result)
++        };
++        _mm256_store_si256(output as *mut __m256i, places);
+         /* load gamma values for next loop while store completes */
+         vec_r0 = _mm_broadcast_ss(&*igtbl_r.offset(*src.add(F::kRIndex) as isize));
+         vec_g0 = _mm_broadcast_ss(&*igtbl_g.offset(*src.add(F::kGIndex) as isize));
+@@ -161,7 +172,12 @@ unsafe extern "C" fn qcms_transform_data_template_lut_avx<F: Format>(
+         vec_r = _mm256_max_ps(vec_r, min);
+         vec_r = _mm256_min_ps(max, vec_r);
+         result = _mm256_mul_ps(vec_r, scale);
+-        _mm256_store_si256(output as *mut __m256i, _mm256_cvtps_epi32(result));
++        let places = if down {
++            _mm256_cvttps_epi32(result)
++        } else {
++            _mm256_cvtps_epi32(result)
++        };
++        _mm256_store_si256(output as *mut __m256i, places);
+         *dest.add(F::kRIndex) = *otdata_r.offset(*output.offset(0isize) as isize);
+         *dest.add(F::kGIndex) = *otdata_g.offset(*output.offset(1isize) as isize);
+         *dest.add(F::kBIndex) = *otdata_b.offset(*output.offset(2isize) as isize);
+@@ -190,7 +206,12 @@ unsafe extern "C" fn qcms_transform_data_template_lut_avx<F: Format>(
+         vec_r0 = _mm_max_ps(vec_r0, _mm256_castps256_ps128(min));
+         vec_r0 = _mm_min_ps(_mm256_castps256_ps128(max), vec_r0);
+         vec_r0 = _mm_mul_ps(vec_r0, _mm256_castps256_ps128(scale));
+-        _mm_store_si128(output as *mut __m128i, _mm_cvtps_epi32(vec_r0));
++        let place = if down {
++            _mm_cvttps_epi32(vec_r0)
++        } else {
++            _mm_cvtps_epi32(vec_r0)
++        };
++        _mm_store_si128(output as *mut __m128i, place);
+         *dest.add(F::kRIndex) = *otdata_r.offset(*output.offset(0isize) as isize);
+         *dest.add(F::kGIndex) = *otdata_g.offset(*output.offset(1isize) as isize);
+         *dest.add(F::kBIndex) = *otdata_b.offset(*output.offset(2isize) as isize)
+diff --git a/gfx/qcms/src/transform_neon.rs b/gfx/qcms/src/transform_neon.rs
+--- a/gfx/qcms/src/transform_neon.rs
++++ b/gfx/qcms/src/transform_neon.rs
+@@ -1,15 +1,18 @@
+-use crate::transform::{qcms_transform, Format, BGRA, CLAMPMAXVAL, FLOATSCALE, RGB, RGBA};
++use crate::transform::{
++    qcms_transform, Format, BGRA, CLAMPMAXVAL, FLOATSCALE, RGB, RGBA, ROUND_DOWN,
++};
+ #[cfg(target_arch = "aarch64")]
+ use core::arch::aarch64::{
+-    float32x4_t, int32x4_t, vaddq_f32, vcvtq_s32_f32, vgetq_lane_s32, vld1q_dup_f32, vld1q_f32,
+-    vmaxq_f32, vminq_f32, vmulq_f32,
++    float32x4_t, int32x4_t, vaddq_f32, vcvtnq_s32_f32, vcvtq_s32_f32, vgetq_lane_s32,
++    vld1q_dup_f32, vld1q_f32, vmaxq_f32, vminq_f32, vmulq_f32,
+ };
+ #[cfg(target_arch = "arm")]
+ use core::arch::arm::{
+-    float32x4_t, int32x4_t, vaddq_f32, vcvtq_s32_f32, vgetq_lane_s32, vld1q_dup_f32, vld1q_f32,
+-    vmaxq_f32, vminq_f32, vmulq_f32,
++    float32x4_t, int32x4_t, vaddq_f32, vcvtnq_s32_f32, vcvtq_s32_f32, vgetq_lane_s32,
++    vld1q_dup_f32, vld1q_f32, vmaxq_f32, vminq_f32, vmulq_f32,
+ };
+ use std::mem::zeroed;
++use std::sync::atomic::Ordering;
+ 
+ #[target_feature(enable = "neon")]
+ #[cfg_attr(target_arch = "arm", target_feature(enable = "v7"))]
+@@ -52,6 +55,7 @@ unsafe fn qcms_transform_data_template_lut_neon<F: Format>(
+     let min: float32x4_t = zeroed();
+     let scale: float32x4_t = vld1q_dup_f32(&FLOATSCALE);
+     let components: u32 = if F::kAIndex == 0xff { 3 } else { 4 } as u32;
++    let down = ROUND_DOWN.load(Ordering::Relaxed);
+     /* working variables */
+     let mut vec_r: float32x4_t;
+     let mut vec_g: float32x4_t;
+@@ -86,8 +90,12 @@ unsafe fn qcms_transform_data_template_lut_neon<F: Format>(
+         /* crunch, crunch, crunch */
+         vec_r = vaddq_f32(vec_r, vaddq_f32(vec_g, vec_b));
+         vec_r = vmaxq_f32(min, vec_r);
+-        vec_r = vminq_f32(max, vec_r);
+-        result = vcvtq_s32_f32(vmulq_f32(vec_r, scale));
++        vec_r = vmulq_f32(vminq_f32(max, vec_r), scale);
++        result = if down {
++            vcvtq_s32_f32(vec_r)
++        } else {
++            vcvtnq_s32_f32(vec_r)
++        };
+ 
+         /* use calc'd indices to output RGB values */
+         *dest.offset(F::kRIndex as isize) = *otdata_r.offset(vgetq_lane_s32(result, 0) as isize);
+@@ -112,8 +120,12 @@ unsafe fn qcms_transform_data_template_lut_neon<F: Format>(
+     }
+     vec_r = vaddq_f32(vec_r, vaddq_f32(vec_g, vec_b));
+     vec_r = vmaxq_f32(min, vec_r);
+-    vec_r = vminq_f32(max, vec_r);
+-    result = vcvtq_s32_f32(vmulq_f32(vec_r, scale));
++    vec_r = vmulq_f32(vminq_f32(max, vec_r), scale);
++    result = if down {
++        vcvtq_s32_f32(vec_r)
++    } else {
++        vcvtnq_s32_f32(vec_r)
++    };
+ 
+     *dest.offset(F::kRIndex as isize) = *otdata_r.offset(vgetq_lane_s32(result, 0) as isize);
+     *dest.offset(F::kGIndex as isize) = *otdata_g.offset(vgetq_lane_s32(result, 1) as isize);
+diff --git a/gfx/thebes/gfxPlatform.cpp b/gfx/thebes/gfxPlatform.cpp
+--- a/gfx/thebes/gfxPlatform.cpp
++++ b/gfx/thebes/gfxPlatform.cpp
+@@ -25,6 +25,7 @@
+ #include "mozilla/StaticPrefs_accessibility.h"
+ #include "mozilla/StaticPrefs_apz.h"
+ #include "mozilla/StaticPrefs_bidi.h"
++#include "mozilla/StaticPrefs_general.h"
+ #include "mozilla/StaticPrefs_gfx.h"
+ #include "mozilla/StaticPrefs_layers.h"
+ #include "mozilla/StaticPrefs_layout.h"
+@@ -1972,6 +1973,11 @@ void gfxPlatform::InitializeCMS() {
+   gCMSInitialized = true;
+   gCMSMode = GfxColorManagementMode();
+ 
++  // A picture with a colour profile is converted as on the claimed processor.
++  if (const uint32_t cpu = StaticPrefs::general_cpu_identity()) {
++    qcms_set_round_down(cpu == 3);
++  }
++
+   mCMSsRGBProfile = qcms_profile_sRGB();
+   NS_ASSERTION(!qcms_profile_is_bogus(mCMSsRGBProfile),
+                "Builtin sRGB profile tagged as bogus!!!");
+diff --git a/third_party/rust/jxl_simd/src/x86_64/sse42.rs b/third_party/rust/jxl_simd/src/x86_64/sse42.rs
+--- a/third_party/rust/jxl_simd/src/x86_64/sse42.rs
++++ b/third_party/rust/jxl_simd/src/x86_64/sse42.rs
+@@ -8,12 +8,28 @@ use std::ops::{
+     Add, AddAssign, BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, BitXorAssign, Div, DivAssign,
+     Mul, MulAssign, Neg, Sub, SubAssign,
+ };
++use std::sync::atomic::{AtomicBool, Ordering};
+ 
+ use super::super::{
+     F32SimdVec, I16SimdVec, I32SimdVec, SimdDescriptor, SimdMask, SimdMask16, U8SimdVec, U16SimdVec,
+ };
+ use crate::{U32SimdVec, U64SimdVec, impl_f32_array_interface, impl_i16_array_interface};
+ 
++/// Whether these vectors multiply and add in one step, as NEON's and the wider ones always do.
++static FUSED: AtomicBool = AtomicBool::new(false);
++
++/// Every pixel becomes the one of an ARM processor, if this processor has fma.
++#[unsafe(no_mangle)]
++pub extern "C" fn jxl_simd_fuse_128() {
++    FUSED.store(is_x86_feature_detected!("fma"), Ordering::Relaxed);
++}
++
++#[target_feature(enable = "fma")]
++#[inline]
++fn fused(a: __m128, b: __m128, c: __m128) -> __m128 {
++    _mm_fmadd_ps(a, b, c)
++}
++
+ // Safety invariant: this type is only ever constructed if sse4.2 is available.
+ #[derive(Clone, Copy, Debug)]
+ pub struct Sse42Descriptor(());
+@@ -410,10 +426,18 @@ impl F32SimdVec for F32VecSse42 {
+     }
+ 
+     fn_sse42!(this: F32VecSse42, fn mul_add(mul: F32VecSse42, add: F32VecSse42) -> F32VecSse42 {
++        if FUSED.load(Ordering::Relaxed) {
++            // SAFETY: jxl_simd_fuse_128() checked for fma.
++            return F32VecSse42(unsafe { fused(this.0, mul.0, add.0) }, this.1);
++        }
+         this * mul + add
+     });
+ 
+     fn_sse42!(this: F32VecSse42, fn neg_mul_add(mul: F32VecSse42, add: F32VecSse42) -> F32VecSse42 {
++        if FUSED.load(Ordering::Relaxed) {
++            // SAFETY: jxl_simd_fuse_128() checked for fma.
++            return F32VecSse42(unsafe { fused(this.neg().0, mul.0, add.0) }, this.1);
++        }
+         add - this * mul
+     });
+ 
+diff --git a/image/decoders/nsJXLDecoder.cpp b/image/decoders/nsJXLDecoder.cpp
+--- a/image/decoders/nsJXLDecoder.cpp
++++ b/image/decoders/nsJXLDecoder.cpp
+@@ -13,11 +13,17 @@
+ #include "SurfacePipeFactory.h"
+ #include "gfxPlatform.h"
+ #include "mozilla/CheckedInt.h"
++#include "mozilla/StaticPrefs_general.h"
+ #include "mozilla/gfx/Swizzle.h"
+ #include "mozilla/glean/ImageDecodersMetrics.h"
+ 
+ using namespace mozilla::gfx;
+ 
++#if defined(__x86_64__) || defined(_M_X64)
++// In third_party/rust/jxl_simd.
++extern "C" void jxl_simd_fuse_128();
++#endif
++
+ namespace mozilla::image {
+ 
+ static LazyLogModule sJXLLog("JXLDecoder");
+@@ -25,6 +31,12 @@ static LazyLogModule sJXLLog("JXLDecoder");
+ nsJXLDecoder::nsJXLDecoder(RasterImage* aImage) : Decoder(aImage) {
+   MOZ_LOG(sJXLLog, LogLevel::Debug,
+           ("[this=%p] nsJXLDecoder::nsJXLDecoder", this));
++#if defined(__x86_64__) || defined(_M_X64)
++  // general.cpu_identity = ARM64: every vector multiplies and adds in one step.
++  if (StaticPrefs::general_cpu_identity() == 3) {
++    jxl_simd_fuse_128();
++  }
++#endif
+ }
+ 
+ Maybe<glean::impl::MemoryDistributionMetric> nsJXLDecoder::SpeedMetric() const {

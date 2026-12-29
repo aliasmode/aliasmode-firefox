@@ -1,11 +1,13 @@
 r"""
 sin(), tan() and others in CSS, colors, SVG, DOMMatrix, canvas and pointer
-events have the last bit of the claimed OS.
+events have the last bit of the claimed OS, and so have pictures.
 
 Firefox takes them from the C library, and those of Windows, macOS and Linux
 round some results another way. zzz-identity-math.patch gives an identity of
 another OS that system's results (camoucfg/ClaimedMath.h); an identity of the
-host's own OS keeps the C library.
+host's own OS keeps the C library. The decoder of JPEG XL calls powf() and
+cbrtf(). A picture with a color profile is converted for the display, which has
+an sRGB file of its own on Windows (zzz-identity-display-profile.patch).
 
 STOCK has the start of the SHA-256 of each list from stock Firefox 163 on
 Windows (x64) and on macOS 26 (Apple chip).
@@ -23,7 +25,7 @@ from helpers import launch_kwargs  # noqa: E402
 
 # A CSS number is printed with six digits: rem() of a large multiple shows its
 # last bits.
-LISTS = r"""() => {
+LISTS = r"""async () => {
   let state;
   const mask = (1n << 64n) - 1n;
   const next = () => {
@@ -54,6 +56,13 @@ LISTS = r"""() => {
   const angle = (sum) => set("rotate", `calc(rem(${sum}, 4096deg))`);
   const color = (value) => { set("color", value); return getComputedStyle(box).color; };
   const canvas = document.createElement("canvas").getContext("2d");
+  const picture = async (type, data, colorSpaceConversion) => {
+    const blob = await (await fetch(`data:image/${type};base64,${data}`)).blob();
+    const bitmap = await createImageBitmap(blob, {colorSpaceConversion});
+    canvas.resetTransform();
+    canvas.drawImage(bitmap, 0, 0);
+    return [...canvas.getImageData(0, 0, bitmap.width, bitmap.height).data];
+  };
   svg.innerHTML = '<path id="line"/><text font-size="10"><textPath href="#line">i</textPath></text><g/>';
   const [line, text, group] = svg.children;
   return {
@@ -64,6 +73,9 @@ LISTS = r"""() => {
     "acos": list(17, 400, () => angle(`acos(${random(-1, 1)}) * ${2 ** 18}`)),
     "atan": list(18, 400, () => angle(`atan(${random(-6, 6)}) * ${2 ** 18}`)),
     "atan2": list(19, 400, () => angle(`atan2(${random(-20, 20)}, ${random(-20, 20)}) * ${2 ** 17}`)),
+    // Sixteen colors of Display P3, and noise. No pixel shows the processor.
+    "color profile": await picture("png", "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAABGNJQ1AMDQABbgPj7wAAAD9JREFUeNoBNADL/wFm25tPhRcLyA48RBAAlN2qIfnvuAH+X5vqARL3KKQzZhpTsevmhAFhI6YPzURPX1ML8fVNJBcY9DOp1QAAAABJRU5ErkJggg==", "default"),
+    "JPEG XL": await picture("jxl", "/wpHBkAWiAYADAGRVB8AgAqVUcYNXs71fPmhw2LaxnWGttq2sIQx8YyDhYQT8OaDWs0T3+7vyZf2NTdFYSYLAKiEEtPNdhp/xQbgUsgN", "none"),
     // Here only the numbers of Windows are not the nearest ones.
     "chosen": ["tan(-0.743357658)", "tan(1.28252017)", "exp(5.67048788)", "exp(4.5111537)", "log(6.30125141)", "log(3.92975211)",
       "pow(2.01831889, 1.61205804)", "pow(0.24092631, -2.54653525)"].map((sum) => width(`${sum} * ${2 ** 20}`)),
@@ -89,6 +101,8 @@ STOCK = {
     "acos": ("b41f80f7af75d25f", "fafc24df340b5e92"),
     "atan": ("db6de0cdd6af2b70", "e589cdd086b23367"),
     "atan2": ("fde7d9ce39aae1ea", "eaacd13403a56c14"),
+    "color profile": ("1daa05a261cf13c5", "0cdb6a61f4c417f2"),
+    "JPEG XL": ("36040da6d848fdf6", "892c1ea38eb61a4f"),
     "chosen": ("ec876da253a7127a", "d9a0d731428b21d1"),
     "lab color": ("0c6105432890ecd1", "8fb37fd01d58e135"),
     "hue": ("d8685b19fc3ce116", "0af5fe619367109e"),
@@ -108,7 +122,8 @@ HOST = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
 def digests(os_name: str) -> dict:
     from camoufox.sync_api import Camoufox
 
-    with Camoufox(**launch_kwargs(os=os_name, i_know_what_im_doing=True)) as browser:
+    # The launcher covers the canvas of an identity of another OS with random data.
+    with Camoufox(**launch_kwargs(os=os_name, canvas_noise=False, i_know_what_im_doing=True)) as browser:
         page = browser.new_page()
         page.set_content("<!doctype html><body></body>")
         lists = page.evaluate(LISTS)
@@ -125,9 +140,9 @@ def main() -> int:
         print(f"{'FAIL' if wrong else 'ok  '} {os_name} identity: {len(STOCK) - len(wrong)} of {len(STOCK)} lists {wrong}")
         failures += bool(wrong)
     if HOST == "linux":
-        # The positive control: this host's own library has other last bits. Only these sines are the same as on macOS.
+        # The positive control: this host's own library has other last bits. Only these sines and the pictures are the same as on macOS.
         got = digests("linux")
-        same = [name for name, stock in STOCK.items() if name != "sin" and got[name] in stock]
+        same = [name for name, stock in STOCK.items() if name not in ("sin", "color profile", "JPEG XL") and got[name] in stock]
         print(f"{'FAIL' if same else 'ok  '} linux identity: the C library of this computer {same}")
         failures += bool(same)
     return 1 if failures else 0

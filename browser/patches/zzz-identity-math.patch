@@ -672,3 +672,118 @@ diff --git a/widget/WidgetEventImpl.cpp b/widget/WidgetEventImpl.cpp
        0.5);
  }
  
+diff --git a/third_party/rust/jxl/src/util/mod.rs b/third_party/rust/jxl/src/util/mod.rs
+--- a/third_party/rust/jxl/src/util/mod.rs
++++ b/third_party/rust/jxl/src/util/mod.rs
+@@ -34,3 +34,28 @@ pub use shift_right_ceil::*;
+ pub use smallvec::*;
+ pub use vec_helpers::*;
+ pub use xorshift128plus::*;
++
++// `f32::powf` and `f32::cbrt` with the last bits that they have on the claimed system:
++// camoucfg/ClaimedMath.h.
++#[allow(unsafe_code)]
++unsafe extern "C" {
++    safe fn ClaimedMath_IsOfAnotherSystem() -> bool;
++    safe fn ClaimedMath_Powf(x: f32, y: f32) -> f32;
++    safe fn ClaimedMath_Cbrt(x: f32) -> f32;
++}
++
++pub fn claimed_powf(x: f32, y: f32) -> f32 {
++    if ClaimedMath_IsOfAnotherSystem() {
++        ClaimedMath_Powf(x, y)
++    } else {
++        x.powf(y)
++    }
++}
++
++pub fn claimed_cbrtf(x: f32) -> f32 {
++    if ClaimedMath_IsOfAnotherSystem() {
++        ClaimedMath_Cbrt(x)
++    } else {
++        x.cbrt()
++    }
++}
+diff --git a/third_party/rust/jxl/src/frame/quant_weights.rs b/third_party/rust/jxl/src/frame/quant_weights.rs
+--- a/third_party/rust/jxl/src/frame/quant_weights.rs
++++ b/third_party/rust/jxl/src/frame/quant_weights.rs
+@@ -18,7 +18,7 @@ use crate::error::Result;
+ use crate::frame::LfGlobalState;
+ use crate::frame::modular::decode_quant_table;
+ use crate::headers::frame_header::FrameHeader;
+-use crate::util::f16;
++use crate::util::{claimed_powf, f16};
+ use crate::{BLOCK_DIM, BLOCK_SIZE};
+ 
+ pub const INV_LF_QUANT: [f32; 3] = [4096.0, 512.0, 256.0];
+@@ -1174,7 +1174,7 @@ fn interpolate_vec(scaled_pos: f32, array: &[f32]) -> f32 {
+     let idx = idxf32 as usize;
+     let a = array[idx];
+     let b = array[1..][idx];
+-    (b / a).powf(frac) * a
++    claimed_powf(b / a, frac) * a
+ }
+ 
+ fn interpolate(pos: f32, max: f32, array: &[f32]) -> f32 {
+@@ -1182,7 +1182,7 @@ fn interpolate(pos: f32, max: f32, array: &[f32]) -> f32 {
+     let idx = scaled_pos as usize;
+     let a = array[idx];
+     let b = array[idx + 1];
+-    a * (b / a).powf(scaled_pos - idx as f32)
++    a * claimed_powf(b / a, scaled_pos - idx as f32)
+ }
+ 
+ fn mult(v: f32) -> f32 {
+diff --git a/third_party/rust/jxl/src/frame/group.rs b/third_party/rust/jxl/src/frame/group.rs
+--- a/third_party/rust/jxl/src/frame/group.rs
++++ b/third_party/rust/jxl/src/frame/group.rs
+@@ -6,7 +6,6 @@
+ use jxl_simd::{F32SimdVec, I32SimdVec, SimdDescriptor, SimdMask, simd_function};
+ use jxl_transforms::transform::*;
+ use jxl_transforms::transform_map::*;
+-use num_traits::Float;
+ 
+ use crate::bit_reader::BitReader;
+ use crate::entropy_coding::decode::{Codes, Histograms, SymbolReader, unpack_signed};
+@@ -21,7 +20,8 @@ use crate::image::{Image, ImageRect, Rect};
+ use crate::render::low_memory_pipeline::row_buffers::RowBuffer;
+ use crate::util::tracing_wrappers::*;
+ use crate::util::{
+-    CacheLine, CeilLog2, ShiftRightCeil, SmallVec, num_cache_lines_for, slice_from_cachelines_mut,
++    CacheLine, CeilLog2, ShiftRightCeil, SmallVec, claimed_powf, num_cache_lines_for,
++    slice_from_cachelines_mut,
+ };
+ use crate::{BLOCK_DIM, BLOCK_SIZE, GROUP_DIM};
+ 
+@@ -801,8 +801,8 @@ pub fn decode_vardct_group(
+     pixels: &mut Option<[Image<f32>; 3]>,
+     buffers: &mut VarDctBuffers,
+ ) -> Result<(), Error> {
+-    let x_dm_multiplier = (1.0 / (1.25)).powf(frame_header.x_qm_scale as f32 - 2.0);
+-    let b_dm_multiplier = (1.0 / (1.25)).powf(frame_header.b_qm_scale as f32 - 2.0);
++    let x_dm_multiplier = claimed_powf(1.0 / (1.25), frame_header.x_qm_scale as f32 - 2.0);
++    let b_dm_multiplier = claimed_powf(1.0 / (1.25), frame_header.b_qm_scale as f32 - 2.0);
+ 
+     let block_group_rect = frame_header.block_group_rect(group);
+     debug!(?block_group_rect);
+diff --git a/third_party/rust/jxl/src/render/stages/xyb.rs b/third_party/rust/jxl/src/render/stages/xyb.rs
+--- a/third_party/rust/jxl/src/render/stages/xyb.rs
++++ b/third_party/rust/jxl/src/render/stages/xyb.rs
+@@ -13,7 +13,7 @@ use crate::color::tf::{self, TransferFunction};
+ use crate::error::Result;
+ use crate::headers::{FileHeader, OpsinInverseMatrix};
+ use crate::render::{ErasedLocalState, RenderPipelineInPlaceStage};
+-use crate::util::{Matrix3x3, inv_3x3_matrix, mul_3x3_matrix};
++use crate::util::{Matrix3x3, claimed_cbrtf, inv_3x3_matrix, mul_3x3_matrix};
+ 
+ const SRGB_LUMINANCES: [f32; 3] = [0.2126, 0.7152, 0.0722];
+ 
+@@ -156,7 +156,7 @@ impl XybParams {
+         let intensity_scale = 255.0 / intensity_target;
+         Self {
+             mat: opsin.inverse_matrix,
+-            bias_cbrt: opsin.opsin_biases.map(|x| x.cbrt()),
++            bias_cbrt: opsin.opsin_biases.map(|x| claimed_cbrtf(x)),
+             scaled_bias: opsin.opsin_biases.map(|x| x * intensity_scale),
+             intensity_scale,
+         }

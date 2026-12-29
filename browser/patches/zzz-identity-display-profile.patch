@@ -1,0 +1,79 @@
+AliasMode: a Windows identity converts pictures with a color profile for the
+display that a Windows computer has: one without a profile of its own, for
+which Windows names its sRGB file. Firefox takes that file on Windows and its
+own sRGB on Linux and macOS, and a page reads the difference from a canvas.
+
+diff --git a/gfx/qcms/src/iccread.rs b/gfx/qcms/src/iccread.rs
+--- a/gfx/qcms/src/iccread.rs
++++ b/gfx/qcms/src/iccread.rs
+@@ -1558,6 +1558,18 @@ impl Profile {
+         srgb
+     }
+ 
++    /// The sRGB file that Windows names for a monitor without a profile of its
++    /// own. Its colorants are rounded in another way than those of new_sRGB().
++    pub fn new_sRGB_of_windows() -> Box<Profile> {
++        let colorant = |X, Y, Z| XYZNumber { X, Y, Z };
++        let mut srgb = Profile::new_sRGB();
++        srgb.redColorant = colorant(0x6fa2, 0x38f5, 0x0390);
++        srgb.greenColorant = colorant(0x6299, 0xb785, 0x18da);
++        srgb.blueColorant = colorant(0x24a0, 0x0f84, 0xb6cf);
++        srgb.is_srgb = false;
++        srgb
++    }
++
+     /// Returns true if this profile is sRGB
+     pub fn is_sRGB(&self) -> bool {
+         self.is_srgb
+diff --git a/gfx/qcms/src/c_bindings.rs b/gfx/qcms/src/c_bindings.rs
+--- a/gfx/qcms/src/c_bindings.rs
++++ b/gfx/qcms/src/c_bindings.rs
+@@ -120,6 +120,11 @@ pub unsafe extern "C" fn qcms_profile_from_memory_curves_only(
+ }
+ 
+ 
++#[no_mangle]
++pub extern "C" fn qcms_profile_sRGB_of_windows() -> *mut Profile {
++    Box::into_raw(Profile::new_sRGB_of_windows())
++}
++
+ #[no_mangle]
+ pub extern "C" fn qcms_profile_get_rendering_intent(profile: &Profile) -> Intent {
+     profile.rendering_intent
+diff --git a/gfx/qcms/qcms.h b/gfx/qcms/qcms.h
+--- a/gfx/qcms/qcms.h
++++ b/gfx/qcms/qcms.h
+@@ -177,6 +177,7 @@ void qcms_data_from_unicode_path(const wchar_t *path, void **mem, size_t *size);
+ 
+ qcms_CIE_xyY qcms_white_point_sRGB(void);
+ qcms_profile* qcms_profile_sRGB(void);
++qcms_profile* qcms_profile_sRGB_of_windows(void);
+ qcms_profile* qcms_profile_displayP3(void);
+ 
+ void qcms_profile_release(qcms_profile *profile);
+diff --git a/gfx/thebes/gfxPlatform.cpp b/gfx/thebes/gfxPlatform.cpp
+--- a/gfx/thebes/gfxPlatform.cpp
++++ b/gfx/thebes/gfxPlatform.cpp
+@@ -5,6 +5,7 @@
+ #include "gfxPlatform.h"
+ 
+ #include "GfxDriverInfo.h"
++#include "MaskConfig.hpp"
+ #include "VRProcessManager.h"
+ #include "VRThread.h"
+ #include "gfxBlur.h"
+@@ -1989,8 +1990,12 @@ void gfxPlatform::InitializeCMS() {
+      of this preference, which means nsIPrefBranch::GetBoolPref will
+      typically throw (and leave its out-param untouched).
+    */
+-  if (StaticPrefs::gfx_color_management_force_srgb() ||
+-      StaticPrefs::gfx_color_management_native_srgb()) {
++  if (MaskConfig::GetSpoofedOS() == MaskConfig::SpoofedOS::Windows) {
++    // The display of a Windows identity has no profile of its own.
++    mCMSOutputProfile = qcms_profile_sRGB_of_windows();
++    mCMSOutputProfileStatus = CMSOutputProfileStatus::ForcedSRGB;
++  } else if (StaticPrefs::gfx_color_management_force_srgb() ||
++             StaticPrefs::gfx_color_management_native_srgb()) {
+     mCMSOutputProfile = mCMSsRGBProfile;
+     mCMSOutputProfileStatus = CMSOutputProfileStatus::ForcedSRGB;
+   }

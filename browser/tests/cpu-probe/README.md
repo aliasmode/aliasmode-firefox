@@ -10,9 +10,9 @@ prints the JSON. `compare.py` groups each key's values across result files.
 
 Tests: Math functions (NaN results hashed as one value; NaN's bits are the
 `nan` key), DOMMatrix, layout and SVG geometry with two webfonts, canvas (18
-composite operations, gradients, paths, filter, drawImage, text), a WebGL
-shader, WebAssembly relaxed SIMD (`relaxed.b64`), Web Audio nodes rendered
-offline, and WebCodecs encoders.
+composite operations, gradients, paths, filter, drawImage, text), a PNG with
+the colors of Display P3, a JPEG XL picture, a WebGL shader, WebAssembly relaxed
+SIMD (`relaxed.b64`), Web Audio nodes rendered offline, and WebCodecs encoders.
 
 The two webfonts come from Firefox's `layout/reftests/fonts`:
 `DejaVuSansMono.woff` (Bitstream Vera license, DejaVu changes public domain)
