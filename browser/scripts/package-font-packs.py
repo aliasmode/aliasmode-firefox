@@ -39,8 +39,9 @@ A face whose only full-Unicode cmap is a Unicode-platform format 12 subtable
 (Geneva, Apple Symbols, Big Caslon, STHeiti) gets a (3,10) copy of it. Firefox
 reads that subtable only on macOS (gfxFontUtils.cpp, FindPreferredSubtable), so
 on Linux and Windows those faces mapped no character and measured as not
-installed. The mapping itself is unchanged. And some composed letters (ầ of Times) get
-another box, because only Core Text drew them at their place (for_every_system).
+installed. The mapping itself is unchanged. And some composed letters (ầ of Times, ç of
+Times New Roman) get another box or other places for their parts, because only Core Text
+drew them at their place (for_every_system).
 
 Beside the fonts the macOS pack has two tables, measured on that macOS:
 - mac-fonts.tsv: which font a Mac takes for a name, a style and a character.
@@ -150,7 +151,7 @@ def readable_off_mac(cmap):
 
 
 def for_every_system(data):
-    """The font as systems without Core Text need it; `data` itself when it is right already."""
+    """A font file of a Mac as systems without Core Text need it; `data` itself when nothing changes."""
     def add_cmap(face):
         """A (3,10) copy of a Unicode-platform format 12 cmap that only macOS Firefox could read."""
         if 'cmap' not in face or readable_off_mac(face['cmap']):
@@ -167,19 +168,46 @@ def for_every_system(data):
 
     def place_letters(face):
         """A composed letter stands where it is drawn. FreeType, Fontations and DirectWrite move it so that
-        the box of its outline begins at its side bearing, and Core Text does not. For some letters that is
-        another place (a fifth of the size for the ầ of Times). There the box moves to the side bearing,
-        and not the reverse: Firefox measures a letter from the side bearing on every system."""
+        the box of its outline begins at its side bearing. Core Text does so with each simple part and not
+        with the whole. For some letters that is another place (a fifth of the size for the ầ of Times, a
+        hair for the ç of Times New Roman). There the parts and the box move, and not the side bearing:
+        Firefox measures a letter from it on every system."""
         if 'glyf' not in face:
             return False
         outlines, places, metrics = bytearray(face.reader['glyf']), face['loca'].locations, face['hmtx'].metrics
+        names = face.getGlyphOrder()
+        starts = {name: start for name, start, end in zip(names, places, places[1:]) if start != end}
+
+        def parts(start):
+            at, flags = start + 10, 0x20
+            while flags & 0x20:
+                flags, part = struct.unpack_from('>HH', outlines, at)
+                yield at + 4, flags, names[part]
+                at += 4 + (4 if flags & 1 else 2) + (2 if flags & 8 else 4 if flags & 0x40 else 8 if flags & 0x80 else 0)
+
+        def moved(name):
+            """How far all but Core Text move a letter: by its own numbers or by those of the part it names."""
+            if name not in starts:
+                return 0
+            contours, left = struct.unpack_from('>2h', outlines, starts[name])
+            own = [part for _, flags, part in parts(starts[name]) if flags & 0x200] if contours < 0 else []
+            return moved(own[-1]) if own else metrics[name][1] - left
+
         changed = False
-        for name, start, end in zip(face.getGlyphOrder(), places, places[1:]):
-            contours, left, bottom, right = struct.unpack_from('>4h', outlines, start) if start != end else (0,) * 4
-            if contours < 0 and left != metrics[name][1]:
-                move = metrics[name][1] - left
-                struct.pack_into('>4h', outlines, start, contours, left + move, bottom, right + move)
+        letters = [(name, start) for name, start in starts.items() if struct.unpack_from('>h', outlines, start)[0] < 0]
+        for name, start in letters:
+            left, bottom, right = struct.unpack_from('>3h', outlines, start + 2)
+            if left != metrics[name][1]:
+                struct.pack_into('>3h', outlines, start + 2, metrics[name][1], bottom, right + metrics[name][1] - left)
                 changed = True
+        for name, start in letters:
+            for at, flags, part in parts(start):
+                kind, move = '>h' if flags & 1 else '>b', moved(part) - moved(name)
+                place = struct.unpack_from(kind, outlines, at)[0] + move
+                # A part without flag 2 names points, not a place. The ŉ of Baskerville has one byte, too small.
+                if move and flags & 2 and (kind == '>h' or -128 <= place < 128):
+                    struct.pack_into(kind, outlines, at, place)
+                    changed = True
         if changed:
             face['glyf'] = DefaultTable('glyf')
             face['glyf'].data = bytes(outlines)

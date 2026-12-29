@@ -10,7 +10,7 @@ cbrtf(). A picture with a color profile is converted for the display, which has
 an sRGB file of its own on Windows (zzz-identity-display-profile.patch).
 
 STOCK has the start of the SHA-256 of each list from stock Firefox 163 on
-Windows (x64) and on macOS 26 (Apple chip).
+Windows (x64) and on macOS 15 (Apple chip).
 
     python browser/tests/playwright/patches/identity-math.py
 """
@@ -76,6 +76,25 @@ LISTS = r"""async () => {
     // Sixteen colors of Display P3, and noise. No pixel shows the processor.
     "color profile": await picture("png", "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAABGNJQ1AMDQABbgPj7wAAAD9JREFUeNoBNADL/wFm25tPhRcLyA48RBAAlN2qIfnvuAH+X5vqARL3KKQzZhpTsevmhAFhI6YPzURPX1ML8fVNJBcY9DOp1QAAAABJRU5ErkJggg==", "default"),
     "JPEG XL": await picture("jxl", "/wpHBkAWiAYADAGRVB8AgAqVUcYNXs71fPmhw2LaxnWGttq2sIQx8YyDhYQT8OaDWs0T3+7vyZf2NTdFYSYLAKiEEtPNdhp/xQbgUsgN", "none"),
+    // Linux has other weights for two of these blurs.
+    "blur": list(130, 1, () => {
+      const noise = Uint8ClampedArray.from({length: 4 * 300 * 150}, (_, i) => i % 4 == 3 ? 255 : random(0, 256));
+      const source = new OffscreenCanvas(300, 150), pixels = source.getContext("2d");
+      for (let i = 0; i < 300 * 150; i++) {
+        pixels.fillStyle = `rgb(${noise.slice(4 * i, 4 * i + 3).join()})`;
+        pixels.fillRect(i % 300, Math.floor(i / 300), 1, 1);
+      }
+      group.innerHTML = '<filter id="blur" color-interpolation-filters="sRGB"><feGaussianBlur/></filter>';
+      return [0.887, 1.672, 1.774].map((radius) => {
+        group.querySelector("feGaussianBlur").setAttribute("stdDeviation", radius);
+        canvas.resetTransform();
+        canvas.clearRect(0, 0, 300, 150);
+        canvas.filter = "url(#blur)";
+        canvas.drawImage(source, 0, 0);
+        canvas.filter = "none";
+        return [...canvas.getImageData(8, 8, 284, 134).data].reduce((sum, value) => (sum * 31 + value) | 0, 7);
+      });
+    }),
     // Here only the numbers of Windows are not the nearest ones.
     "chosen": ["tan(-0.743357658)", "tan(1.28252017)", "exp(5.67048788)", "exp(4.5111537)", "log(6.30125141)", "log(3.92975211)",
       "pow(2.01831889, 1.61205804)", "pow(0.24092631, -2.54653525)"].map((sum) => width(`${sum} * ${2 ** 20}`)),
@@ -108,7 +127,7 @@ LISTS = r"""async () => {
 
 STOCK = {
     "sin": ("b3eb8a5d2896ce00", "3fb8a3be85774e6b"),
-    "cos": ("c614e122bf5161d4", "e3b2300bc35150dd"),
+    "cos": ("c614e122bf5161d4", "b95b6524370c9294"),
     "tan": ("ea19b7e607a16f6a", "d1f60d4ce83f2074"),
     "asin": ("6de41229f23eefa7", "2a7886d079708963"),
     "acos": ("b41f80f7af75d25f", "fafc24df340b5e92"),
@@ -116,6 +135,7 @@ STOCK = {
     "atan2": ("fde7d9ce39aae1ea", "eaacd13403a56c14"),
     "color profile": ("1daa05a261cf13c5", "0cdb6a61f4c417f2"),
     "JPEG XL": ("36040da6d848fdf6", "892c1ea38eb61a4f"),
+    "blur": ("44c42246f06e6d05", "44c42246f06e6d05"),
     "chosen": ("ec876da253a7127a", "d9a0d731428b21d1"),
     "lab color": ("0c6105432890ecd1", "8fb37fd01d58e135"),
     "hue": ("d8685b19fc3ce116", "0af5fe619367109e"),

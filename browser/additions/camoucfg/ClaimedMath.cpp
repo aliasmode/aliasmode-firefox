@@ -83,6 +83,15 @@ double Tan(double x) {
                                                      : std::tan(x);
 }
 
+float Tan(float x) {
+  const Library* claimed = ClaimedLibrary();
+  if (!claimed) {
+    return std::tan(x);
+  }
+  return claimed->tanf && std::isfinite(x) ? claimed->tanf(x)
+                                           : Round(Tan(double{x}));
+}
+
 double Atan(double x) {
   const Library* claimed = ClaimedLibrary();
   return claimed && IsBetween(0x1p-60, x, kInfinity) ? claimed->atan(x)
@@ -106,6 +115,15 @@ float Atan2(float y, float x) {
                  (x != 0 || y != 0)
              ? claimed->atan2f(y, x)
              : Round(std::atan2(double{y}, double{x}));
+}
+
+float Exp(float x) {
+  const Library* claimed = ClaimedLibrary();
+  if (!claimed) {
+    return std::exp(x);
+  }
+  return claimed->expf && std::abs(x) < 128 ? claimed->expf(x)
+                                            : Round(std::exp(double{x}));
 }
 
 double Hypot(double x, double y) {
@@ -143,11 +161,7 @@ void ClaimedMath_SinAndCos(float x, float* sine, float* cosine) {
   *cosine = both.cosine;
 }
 
-float ClaimedMath_Tan(float x) {
-  const Library& claimed = *ClaimedLibrary();
-  return claimed.tanf && std::isfinite(x) ? claimed.tanf(x)
-                                          : Round(Tan(double{x}));
-}
+float ClaimedMath_Tan(float x) { return Tan(x); }
 
 float ClaimedMath_Asin(float x) {
   const Library& claimed = *ClaimedLibrary();
@@ -169,11 +183,7 @@ float ClaimedMath_Atan(float x) {
 
 float ClaimedMath_Atan2(float y, float x) { return Atan2(y, x); }
 
-float ClaimedMath_Exp(float x) {
-  const Library& claimed = *ClaimedLibrary();
-  return claimed.expf && std::abs(x) < 128 ? claimed.expf(x)
-                                           : Round(std::exp(double{x}));
-}
+float ClaimedMath_Exp(float x) { return Exp(x); }
 
 float ClaimedMath_Ln(float x) {
   const Library& claimed = *ClaimedLibrary();

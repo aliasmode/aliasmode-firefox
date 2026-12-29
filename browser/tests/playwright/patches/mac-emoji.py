@@ -3,7 +3,7 @@ Emoji of a macOS identity measure and look as on a Mac.
 
 Core Text draws the pictures of Apple Color Emoji larger than the font up to 24 px,
 puts them on whole pixels and gives them widths of their own. The numbers here are
-those of stock Firefox 159.0.1 on macOS 15 (zzz-identity-mac-emoji.patch). Firefox
+those of stock Firefox 163 on macOS 15 (zzz-identity-mac-emoji.patch). Firefox
 on Windows draws no fonts of bitmaps itself, and an identity of macOS there had no
 emoji. The font of this guard is built as Apple's and has its name: a striped picture
 in five sizes, of which a Mac makes the others smaller, and a digit without a picture.
@@ -56,7 +56,8 @@ PAGE = """<!doctype html><title>EMOJI</title><style>input {padding: 0; border: 0
   for (const s of SIZES) {
     x.font = `${s}px "Apple Color Emoji"`; const m = x.measureText(face);
     out[s] = {width: m.width, box: [m.actualBoundingBoxLeft, m.actualBoundingBoxRight, m.actualBoundingBoxAscent,
-      m.actualBoundingBoxDescent], space: x.measureText(" ").width, digitWidth: x.measureText("0").width};
+      m.actualBoundingBoxDescent], space: x.measureText(" ").width, digitWidth: x.measureText("0").width,
+      noBreakSpace: x.measureText("\\u00a0").width, missing: x.measureText("\\u{1FAFF}").width};
     for (const [name, left, line] of [["ink", 20, 80], ["between", 20.25, 80.5]]) {
       const at = ink(() => x.fillText(face, left, line)); out[s][name] = [...at, sum(at)]; }
     out[s].digit = middle(() => x.fillText("0", 20, 80));
@@ -98,7 +99,8 @@ def main() -> int:
         got = seen[str(size)]
         print(f"  {size:3} px {got}")
         extra = 0.25 + 0.75 * size / 48 if size < 48 else size / 48  # of simulated bold: gfxFont::GetSyntheticBoldOffset
-        want = {"width": width, "digitWidth": width, "space": size, "bold": [width + extra, size + extra + 1],
+        want = {"width": width, "digitWidth": width, "space": size, "noBreakSpace": width,
+                "missing": max(17, 733 / 800 * size), "bold": [width + extra, size + extra + 1],
                 "box": [1, size + 1, size, math.ceil(size * 0.3125)]}
         failures += [f"{size} px: {k} {got[k]}, macOS has {v}" for k, v in want.items()
                      if not all(abs(a - b) < 0.02 for a, b in zip(*[x if isinstance(x, list) else [x] for x in (got[k], v)]))]
@@ -115,8 +117,8 @@ def main() -> int:
             failures.append(f"{name}: {seen[name]}, macOS has {ink}")
     if seen["page"] != [21, 21]:
         failures.append(f"in the page an emoji of 16 px is {seen['page']}, macOS has [21, 21]")
-    if any(abs(a - b) > 0.02 for a, b in zip(seen["fields"], (400.333, 411.333))):
-        failures.append(f"a text field of 20 px is {seen['fields']} wide, on macOS 400.333, and 411.333 in bold")
+    if any(abs(a - b) > 0.02 for a, b in zip(seen["fields"], (400, 411.333))):
+        failures.append(f"a text field of 20 px is {seen['fields']} wide, on macOS 400, and 411.333 in bold")
     for failure in failures:
         print(f"FAIL {failure}")
     if not failures:

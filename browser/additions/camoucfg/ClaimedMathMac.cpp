@@ -4,7 +4,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-// The functions of the C library of macOS 15 and 26 on an Apple chip.
+// The functions of the C library of macOS 15 on an Apple chip. That of macOS 26
+// has a few other results for angles over 120.
 
 #include <algorithm>
 #include <utility>
@@ -486,16 +487,12 @@ struct Mac {
 
   MOZ_ALWAYS_INLINE static float Cosf(float x) {
     const double y = std::abs(x);
-    if (y >= 0x1p+26) {
+    if (y >= 120) {
       return SinOfLarge(y, 0.5);
     }
     if (y >= 0x1.921fb6p-1) {
       const double n = std::nearbyint(y * 0x1.45f306dc9c883p-1);
-      double r = Fma(-n, kHalfPi, y);
-      if (y >= 120) {
-        r = Fma(-n, kHalfPiRest, r);
-      }
-      return ShortSin(r, static_cast<int>(n) + 1);
+      return ShortSin(Fma(-n, kHalfPi, y), static_cast<int>(n) + 1);
     }
     return y < 0x1p-12 ? 1 : static_cast<float>(ShortCos(y));
   }

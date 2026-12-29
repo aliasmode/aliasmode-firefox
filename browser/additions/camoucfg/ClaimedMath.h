@@ -36,9 +36,11 @@ SineAndCosine<float> SinAndCos(float x);
 double Sin(double x);
 double Cos(double x);
 double Tan(double x);
+float Tan(float x);
 double Atan(double x);
 double Atan2(double y, double x);
 float Atan2(float y, float x);
+float Exp(float x);
 double Hypot(double x, double y);
 
 }  // namespace ClaimedMath

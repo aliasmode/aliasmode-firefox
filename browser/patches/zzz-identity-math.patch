@@ -5,8 +5,9 @@ Firefox takes these functions from the C library, and those of Windows, macOS
 and Linux round a few results in a hundred another way. A page reads the last
 bit in a computed style or a matrix, and could tell a claimed OS from the real
 one by it. In a path the last bit decides whether half an ellipse gets two
-segments or three, which have other lengths. An identity of this computer's own
-OS keeps the C library (camoucfg/ClaimedMath.h).
+segments or three, which have other lengths, and in a blur below 2 px it moves a
+few pixels. An identity of this computer's own OS keeps the C library
+(camoucfg/ClaimedMath.h).
 Builds on windows-crt-math.patch for the functions of Windows.
 
 diff --git a/dom/base/DOMMatrix.cpp b/dom/base/DOMMatrix.cpp
@@ -835,6 +836,15 @@ diff --git a/gfx/2d/PathHelpers.h b/gfx/2d/PathHelpers.h
  #include "2D.h"
  #include "UserData.h"
  
+@@ -22,7 +23,7 @@ const Float kKappaFactor = 0.55191497064665766025f;
+ // tangent will actually ensure this is negative for a counter clockwise
+ // sweep, so changing signs later isn't needed.
+ inline Float ComputeKappaFactor(Float aAngle) {
+-  return (4.0f / 3.0f) * tanf(aAngle / 4.0f);
++  return (4.0f / 3.0f) * ClaimedMath::Tan(aAngle / 4.0f);
+ }
+ 
+ /**
 @@ -80,6 +81,11 @@ inline void AcuteArcToBezier(T* aSink, const Point& aOrigin,
                     ComputeKappaFactor(aEndAngle - aStartAngle));
  }
@@ -885,3 +895,23 @@ diff --git a/servo/components/style/values/animated/transform.rs b/servo/compone
          ),
      })
  }
+diff --git a/gfx/skia/skia/src/core/SkBlurEngine.cpp b/gfx/skia/skia/src/core/SkBlurEngine.cpp
+--- a/gfx/skia/skia/src/core/SkBlurEngine.cpp
++++ b/gfx/skia/skia/src/core/SkBlurEngine.cpp
+@@ -7,6 +7,7 @@
+ 
+ #include "src/core/SkBlurEngine.h"
+ 
++#include "ClaimedMath.h"
+ #include "include/core/SkAlphaType.h"
+ #include "include/core/SkBitmap.h"
+ #include "include/core/SkBlendMode.h"
+@@ -1349,7 +1350,7 @@ void SkShaderBlurAlgorithm::Compute2DBlurKernel(SkSize sigma,
+         xTerm = xTerm * xTerm * sigmaXDenom;
+         for (int y = 0; y < height; y++) {
+             float yTerm = static_cast<float>(y - radius.height());
+-            float xyTerm = std::exp(-(xTerm + yTerm * yTerm * sigmaYDenom));
++            float xyTerm = ClaimedMath::Exp(-(xTerm + yTerm * yTerm * sigmaYDenom));
+             // Note that the constant term (1/(sqrt(2*pi*sigma^2)) of the Gaussian
+             // is dropped here, since we renormalize the kernel below.
+             kernel[y * width + x] = xyTerm;

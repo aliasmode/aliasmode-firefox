@@ -292,17 +292,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
  void gfxFont::ColorGlyphCache::SetPalette(FontPalette* aPalette) {
    if (aPalette != mPalette) {
      mCache.clear();
-@@ -3815,7 +4026,8 @@ void gfxFont::PostShapingFixup(uint32_t aOffset, uint32_t aLength,
-   if (SyntheticBoldAddsWidth()) {
-     const Metrics& metrics = GetMetrics(aVertical ? nsFontMetrics::eVertical
-                                                   : nsFontMetrics::eHorizontal);
--    if (metrics.maxAdvance > metrics.aveCharWidth) {
-+    // AliasMode: the emoji font of macOS has wider glyphs than the font pack's.
-+    if (metrics.maxAdvance > metrics.aveCharWidth || mClaimedEmoji) {
-       aShapedText->ApplyTrackingToClusters(GetSyntheticBoldOffset(), aOffset,
-                                            aLength);
-     }
-@@ -4795,10 +5007,12 @@ void gfxFont::InitClaimedMetrics() {
+@@ -4795,10 +5006,12 @@ void gfxFont::InitClaimedMetrics() {
      return mFontEntry->HasFontTable(aTag);
    };
    const uint32_t upem = mFontEntry->UnitsPerEm();
@@ -316,7 +306,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
        !(has(TRUETYPE_TAG('g', 'l', 'y', 'f')) ||
          has(TRUETYPE_TAG('C', 'F', 'F', ' ')) ||
          has(TRUETYPE_TAG('C', 'F', 'F', '2')))) {
-@@ -4814,6 +5028,7 @@ void gfxFont::InitClaimedMetrics() {
+@@ -4814,6 +5027,7 @@ void gfxFont::InitClaimedMetrics() {
  
    mAdjustedSize = GetAdjustedSize();
    mFUnitsConvFactor = float(mAdjustedSize / upem);
@@ -324,22 +314,11 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
  
    // DirectWrite simulates bold for fonts of the computer
    // (gfx.font_rendering.directwrite.bold_simulation); all others are drawn more
-@@ -4830,6 +5045,10 @@ void gfxFont::InitClaimedMetrics() {
-   if (os == ClaimedOS::MacOS) {
-     // gfxMacFont::InitMetricsFromPlatform.
-     InitMetricsFromSfntTables();
-+    if (mClaimedEmoji) {
-+      // One em of macOS, which is a hair more than the size at some sizes.
-+      mMetrics.aveCharWidth = upem * gfxFloat(mFUnitsConvFactor);
-+    }
-     return;
-   }
- 
-@@ -4957,6 +5176,11 @@ bool gfxFont::HasBitmapsForSize(int32_t aSize) const {
+@@ -4957,6 +5171,11 @@ bool gfxFont::HasBitmapsForSize(int32_t aSize) const {
  
  int32_t gfxFont::GetClaimedGlyphAdvance(uint32_t aGID) const {
    int32_t units = hb_font_get_glyph_h_advance(mDesignFont, aGID);
-+  if (mClaimedEmoji && units > 0 && aGID != mSpaceGlyph) {
++  if (mClaimedEmoji && units > 0) {
 +    return int32_t(floor(profile_raster::EmojiSide(mAdjustedSize) +
 +                         profile_raster::EmojiTracking(mAdjustedSize) + 0.5)) *
 +           65536;
@@ -347,7 +326,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
    if (mClaimedBitmapSize) {
      // GDI makes whole pixels of the width. In a font of one width a wide
      // character has twice those of a letter, and simulated bold adds one to
-@@ -4990,6 +5214,17 @@ int32_t gfxFont::GetClaimedGlyphAdvance(uint32_t aGID) const {
+@@ -4990,6 +5209,17 @@ int32_t gfxFont::GetClaimedGlyphAdvance(uint32_t aGID) const {
  }
  
  bool gfxFont::GetClaimedGlyphBounds(uint16_t aGID, gfxRect* aBounds) const {
