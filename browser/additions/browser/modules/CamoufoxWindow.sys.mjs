@@ -328,12 +328,12 @@ function applyWindowSize(win) {
   // The real window is resized to the identity's size; pinning the document
   // instead deadlocks Juggler's viewport handshake (daijro/camoufox#666).
   // Without an identity size, stock's own startup sizing applies. So it does
-  // for a window a page opened: stock gives it the size its window.open()
-  // features ask for.
+  // for a window that a page or an add-on (a popup: it has no toolbar) opened:
+  // stock gives it the size that was asked for.
   const appWindow = win.docShell.treeOwner
     .QueryInterface(Ci.nsIInterfaceRequestor)
     .getInterface(Ci.nsIAppWindow);
-  if (appWindow.initialOpenWindowInfo) {
+  if (appWindow.initialOpenWindowInfo || !win.toolbar.visible) {
     keepInsideClaimedScreen(win);
     return;
   }

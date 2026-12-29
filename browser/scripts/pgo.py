@@ -5,11 +5,13 @@ the same Firefox, so Camoufox's unpatched code is optimized as stock's is.
 
 Mozilla trains one profile per shippable platform (taskcluster kind
 generate-profile) and builds the release with it. data/pgo-profiles.json pins
-each one by Taskcluster task and sha256 for the Firefox in upstream.sh.
+each one by Taskcluster task and sha256 for the Firefox in upstream.sh, with the
+build ID of that release: an add-on reads it, so `make build` gives it to ours.
 
 Run:
     python3 scripts/pgo.py pin            # after a Firefox version bump
     python3 scripts/pgo.py fetch linux x86_64
+    python3 scripts/pgo.py buildid
 """
 
 import hashlib
@@ -114,13 +116,17 @@ def pin(version):
     commit = release_commit(version)
     branch = 'mozilla-beta' if 'b' in version else 'mozilla-release'
     profiles = {}
+    buildids = set()
     for platform in sorted(set(PROFILE_FOR.values())):
         index = f'gecko.v2.{branch}.revision.{commit}.firefox.{platform}-profile'
         task = _get_json(f'{TASKCLUSTER}/index/v1/task/{index}')['taskId']
         cot = _get_json(f'{TASKCLUSTER}/queue/v1/task/{task}/artifacts/public/chain-of-trust.json')
         profiles[platform] = {'task': task, 'sha256': cot['artifacts'][ARTIFACT]['sha256']}
+        # Every task of a release has the date that is its build ID.
+        buildids.add(_get_json(f'{TASKCLUSTER}/queue/v1/task/{task}')['payload']['env']['MOZ_BUILD_DATE'])
+    buildid, = buildids
     with open(PIN, 'w', encoding='utf-8') as fh:
-        json.dump({'firefox': version, 'commit': commit, 'profiles': profiles}, fh, indent=2)
+        json.dump({'firefox': version, 'commit': commit, 'buildid': buildid, 'profiles': profiles}, fh, indent=2)
         fh.write('\n')
     print(f'pinned the profiles of Firefox {version} ({commit[:12]}) in {PIN}')
 
@@ -135,5 +141,7 @@ if __name__ == '__main__':
         pin(upstream_version())
     elif sys.argv[1:2] == ['fetch'] and len(sys.argv) == 4:
         print(fetch(sys.argv[2], sys.argv[3], upstream_version()))
+    elif sys.argv[1:] == ['buildid']:
+        print(load_pin(upstream_version())['buildid'])
     else:
         sys.exit(__doc__)

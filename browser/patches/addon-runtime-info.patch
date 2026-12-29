@@ -1,0 +1,42 @@
+addon-runtime-info: an add-on is told what a page is told
+
+browser.runtime.getBrowserInfo() and getPlatformInfo() need no permission. The
+first named this build, with its version suffix; the second named the computer's
+own system, beside a navigator.platform of another one.
+
+diff --git a/toolkit/components/extensions/parent/ext-runtime.js b/toolkit/components/extensions/parent/ext-runtime.js
+--- a/toolkit/components/extensions/parent/ext-runtime.js
++++ b/toolkit/components/extensions/parent/ext-runtime.js
+@@ -333,13 +333,29 @@
+         },
+ 
+         getBrowserInfo: function () {
+-          const { name, vendor, version, appBuildID } = Services.appinfo;
+-          const info = { name, vendor, version, buildID: appBuildID };
++          const { platformVersion, appBuildID } = Services.appinfo;
++          const info = {
++            name: "Firefox",
++            vendor: "Mozilla",
++            version: platformVersion,
++            buildID: appBuildID,
++          };
+           return Promise.resolve(info);
+         },
+ 
+         getPlatformInfo: function () {
+-          return Promise.resolve(ExtensionParent.PlatformInfo);
++          // The system of navigator.platform, and the processor of
++          // general.cpu_identity (1 Intel, 2 AMD, 3 ARM; 0 is this one).
++          const platform =
++            ChromeUtils.camouGetString("navigator.platform") || "";
++          const systems = { Win: "win", Mac: "mac", Lin: "linux" };
++          const cpu = Services.prefs.getIntPref("general.cpu_identity", 0);
++          let { os, arch } = ExtensionParent.PlatformInfo;
++          os = systems[platform.slice(0, 3)] ?? os;
++          if (cpu) {
++            arch = cpu == 3 ? "arm64" : "x86-64";
++          }
++          return Promise.resolve({ os, arch });
+         },
+ 
+         openOptionsPage: function () {

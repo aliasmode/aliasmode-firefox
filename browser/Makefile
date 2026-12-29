@@ -165,7 +165,8 @@ build: unbusy
 	@if [ ! -f $(cf_source_dir)/_READY ]; then \
 		make dir; \
 	fi
-	cd $(cf_source_dir) && ./mach build $(_ARGS)
+	buildid=$$(python3 scripts/pgo.py buildid) && cd $(cf_source_dir) && \
+		MOZ_BUILD_DATE=$$buildid ./mach build $(_ARGS)
 
 preflight:
 	@if [ ! -f $(cf_source_dir)/_READY ]; then \
