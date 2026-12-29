@@ -89,6 +89,19 @@ LISTS = r"""async () => {
     "SVGMatrix vector": list(60, 100, () => plane(svg.createSVGMatrix().rotateFromVector(random(-20, 20), random(-20, 20)))),
     "text on a path": list(111, 400, () => { line.setAttribute("d", `M0 0 L${random(-90, 90)} ${random(-90, 90)}`); return bits(text.getRotationOfChar(0)); }),
     "motion on a path": list(115, 60, () => { group.innerHTML = `<animateMotion path='M0 0 L${random(-90, 90)} ${random(-90, 90)}' rotate='auto' dur='1s' fill='freeze'/>`; svg.setCurrentTime(2); const m = group.getCTM(); return [bits(m.a), bits(m.b)]; }),
+    // The last bits decide whether half an ellipse is drawn in two pieces or in three.
+    "SVG arc": ["10.367 7.280 226.416 0 0 7.195 77.630", "4.029 10.594 12.835 0 1 30.948 51.405", "13.858 8.477 22.989 1 1 60.418 62.113",
+      "2.050 9.552 239.994 1 0 -24.466 -6.605", "12.848 3.691 313.849 1 1 67.512 -37.953", "9.567 20.937 248.209 0 1 60.033 24.304"]
+      .map((arc) => { line.setAttribute("d", `M0 0 A${arc}`); return bits(line.getTotalLength()); }),
+    "matrix animation": list(118, 400, () => {
+      const matrix = () => ({transform: `matrix(${[0, 0, 0, 0].map(() => random(-2, 2))}, 0, 0)`});
+      const animation = svg.animate([matrix(), matrix()], 3);
+      animation.pause();
+      animation.currentTime = 1;
+      const {transform} = getComputedStyle(svg);
+      animation.cancel();
+      return transform;
+    }),
     "pointer": list(64, 200, () => { const e = new PointerEvent("pointermove", {tiltX: Math.round(random(-89, 89)), tiltY: Math.round(random(-89, 89))}); return [bits(e.altitudeAngle), bits(e.azimuthAngle)]; }),
   };
 }"""
@@ -114,6 +127,8 @@ STOCK = {
     "SVGMatrix vector": ("92b842cb6c29edda", "81ed2ac6cfc2815b"),
     "text on a path": ("dd4be5a0d9e17903", "3600ed9dd7522992"),
     "motion on a path": ("67751c73a4a8dbc4", "cd41e1be1d50dae5"),
+    "SVG arc": ("652b4b8a20a64a4c", "5eb7a853f2a67bd5"),
+    "matrix animation": ("92f4826c501860a2", "5afad4628a401c59"),
     "pointer": ("775af008c01ab84d", "5070fc410daf1975"),
 }
 HOST = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")

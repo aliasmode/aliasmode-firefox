@@ -74,7 +74,8 @@ def copy_of_font(name: str) -> bytes:
     if name != FONT.name:
         for encoding in ("ascii", "utf-16-be"):
             font = font.replace("Apple".encode(encoding), name[:5].encode(encoding))
-    record = font.index(b"hhea")
+    records = range(12, 12 + 16 * int.from_bytes(font[4:6], "big"), 16)
+    record = next(at for at in records if font[at:at + 4] == b"hhea")
     place = int.from_bytes(font[record + 8:record + 12], "big") + 10
     return font[:place] + (1600).to_bytes(2, "big") + font[place + 2:]
 

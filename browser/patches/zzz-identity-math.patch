@@ -4,8 +4,9 @@ pointer events give the last bit of the claimed OS.
 Firefox takes these functions from the C library, and those of Windows, macOS
 and Linux round a few results in a hundred another way. A page reads the last
 bit in a computed style or a matrix, and could tell a claimed OS from the real
-one by it. An identity of this computer's own OS keeps the C library
-(camoucfg/ClaimedMath.h).
+one by it. In a path the last bit decides whether half an ellipse gets two
+segments or three, which have other lengths. An identity of this computer's own
+OS keeps the C library (camoucfg/ClaimedMath.h).
 Builds on windows-crt-math.patch for the functions of Windows.
 
 diff --git a/dom/base/DOMMatrix.cpp b/dom/base/DOMMatrix.cpp
@@ -787,3 +788,100 @@ diff --git a/third_party/rust/jxl/src/render/stages/xyb.rs b/third_party/rust/jx
              scaled_bias: opsin.opsin_biases.map(|x| x * intensity_scale),
              intensity_scale,
          }
+diff --git a/dom/svg/SVGArcConverter.cpp b/dom/svg/SVGArcConverter.cpp
+--- a/dom/svg/SVGArcConverter.cpp
++++ b/dom/svg/SVGArcConverter.cpp
+@@ -4,6 +4,7 @@
+ 
+ #include "SVGArcConverter.h"
+ 
++#include "ClaimedMath.h"
+ #include "mozilla/gfx/Matrix.h"
+ 
+ using namespace mozilla::gfx;
+@@ -13,8 +14,8 @@ namespace mozilla {
+ //-----------------------------------------------------------------------
+ 
+ static double CalcVectorAngle(double ux, double uy, double vx, double vy) {
+-  double ta = atan2(uy, ux);
+-  double tb = atan2(vy, vx);
++  double ta = ClaimedMath::Atan2(uy, ux);
++  double tb = ClaimedMath::Atan2(vy, vx);
+   if (tb >= ta) return tb - ta;
+   return 2 * M_PI - (ta - tb);
+ }
+@@ -36,8 +37,11 @@ SVGArcConverter::SVGArcConverter(const Point& from, const Point& to,
+   mRx = std::abs(radii.x);
+   mRy = std::abs(radii.y);
+ 
+-  mSinPhi = sin(angle * kRadPerDegree);
+-  mCosPhi = cos(angle * kRadPerDegree);
++  // AliasMode: the last bits decide whether half an ellipse gets two segments
++  // or three.
++  const auto [sine, cosine] = ClaimedMath::SinAndCos(angle * kRadPerDegree);
++  mSinPhi = sine;
++  mCosPhi = cosine;
+ 
+   double dx = double(from.x) - double(to.x);
+   double dy = double(from.y) - double(to.y);
+diff --git a/gfx/2d/PathHelpers.h b/gfx/2d/PathHelpers.h
+--- a/gfx/2d/PathHelpers.h
++++ b/gfx/2d/PathHelpers.h
+@@ -7,6 +7,7 @@
+ 
+ #include <cmath>
+ 
++#include "ClaimedMath.h"
+ #include "2D.h"
+ #include "UserData.h"
+ 
+@@ -80,6 +81,11 @@ inline void AcuteArcToBezier(T* aSink, const Point& aOrigin,
+                    ComputeKappaFactor(aEndAngle - aStartAngle));
+ }
+ 
++inline Point PointOnUnitCircle(Float aAngle) {
++  const auto [sine, cosine] = ClaimedMath::SinAndCos(aAngle);
++  return Point(cosine, sine);
++}
++
+ template <typename T>
+ void ArcToBezier(T* aSink, const Point& aOrigin, const Size& aRadius,
+                  float aStartAngle, float aEndAngle, bool aAntiClockwise,
+@@ -102,7 +108,7 @@ void ArcToBezier(T* aSink, const Point& aOrigin, const Size& aRadius,
+   }
+ 
+   Float currentStartAngle = aStartAngle;
+-  Point currentStartOffset(cosf(aStartAngle), sinf(aStartAngle));
++  Point currentStartOffset = PointOnUnitCircle(aStartAngle);
+   Matrix transform = Matrix::Scaling(aRadius.width, aRadius.height);
+   if (aRotation != 0.0f) {
+     transform *= Matrix::Rotation(aRotation);
+@@ -115,7 +121,7 @@ void ArcToBezier(T* aSink, const Point& aOrigin, const Size& aRadius,
+     Float currentEndAngle =
+         currentStartAngle +
+         std::min(arcSweepLeft, Float(M_PI / 2.0f)) * sweepDirection;
+-    Point currentEndOffset(cosf(currentEndAngle), sinf(currentEndAngle));
++    Point currentEndOffset = PointOnUnitCircle(currentEndAngle);
+ 
+     PartialArcToBezier(aSink, currentStartOffset, currentEndOffset, transform,
+                        ComputeKappaFactor(currentEndAngle - currentStartAngle));
+diff --git a/servo/components/style/values/animated/transform.rs b/servo/components/style/values/animated/transform.rs
+--- a/servo/components/style/values/animated/transform.rs
++++ b/servo/components/style/values/animated/transform.rs
+@@ -9,6 +9,7 @@
+ use super::animate_multiplicative_factor;
+ use super::{Animate, Procedure, ToAnimatedZero};
+ use crate::Zero;
++use crate::claimed_math;
+ use crate::derives::*;
+ use crate::values::CSSFloat;
+ use crate::values::computed::Angle;
+@@ -869,7 +870,7 @@ fn decompose_2d_matrix(matrix: &Matrix3D) -> Result<MatrixDecomposed3D, ()> {
+         perspective: Perspective(0., 0., 0., 1.),
+         quaternion: Quaternion::from_direction_and_angle(
+             &DirectionVector::new(0., 0., 1.),
+-            m12.atan2(m11) as f64,
++            claimed_math::atan2(m12, m11) as f64,
+         ),
+     })
+ }

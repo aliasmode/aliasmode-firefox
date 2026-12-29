@@ -8,9 +8,10 @@ page can read from a canvas. Skia now draws the outlines of such an identity by
 the rules of Core Graphics, which first turns a part that runs the wrong way, as
 the accents of Helvetica Neue do. Only the page chooses thin letters
 (-moz-osx-font-smoothing), not the settings of the computer, and simulated bold
-is several strikes, as on a Mac. The digits of the emoji font are thin. A canvas
-on the GPU is drawn in another process than the page, so the text is thin or not
-by its own drawing options.
+is several strikes, as on a Mac. The digits of the emoji font are thin; FreeType
+gave them no outlines, because the font also has pictures. A canvas on the GPU
+is drawn in another process than the page, so the text is thin or not by its own
+drawing options.
 
 diff --git a/dom/canvas/DrawTargetWebgl.cpp b/dom/canvas/DrawTargetWebgl.cpp
 --- a/dom/canvas/DrawTargetWebgl.cpp
@@ -906,3 +907,45 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
  
    if (mStyle.baselineOffset != 0.0) {
      baseline +=
+diff --git a/gfx/2d/Factory.cpp b/gfx/2d/Factory.cpp
+--- a/gfx/2d/Factory.cpp
++++ b/gfx/2d/Factory.cpp
+@@ -53,6 +53,7 @@
+ #include "DrawTargetOffset.h"
+ #include "DrawTargetRecording.h"
+ #include "PathRecording.h"
++#include "ProfileRaster.h"
+ #include "SourceSurfaceRawData.h"
+ #include "mozilla/CheckedInt.h"
+ #include "mozilla/PodOperations.h"
+@@ -60,6 +61,9 @@
+ #ifdef MOZ_ENABLE_FREETYPE
+ #  include "ft2build.h"
+ #  include FT_FREETYPE_H
++#  ifndef FT_PARAM_TAG_IGNORE_SBIX  // FreeType 2.12
++#    define FT_PARAM_TAG_IGNORE_SBIX FT_MAKE_TAG('i', 's', 'b', 'x')
++#  endif
+ #endif
+ #include "mozilla/StaticPrefs_gfx.h"
+ 
+@@ -539,8 +543,19 @@ FT_Face Factory::NewFTFace(FT_Library aFTLibrary, const char* aFileName,
+   if (!aFTLibrary) {
+     aFTLibrary = mFTLibrary;
+   }
++  // AliasMode: FreeType takes a font with pictures for one without outlines, but
++  // the digits of the emoji font of macOS have them. gfxFont draws the pictures.
++  FT_Parameter ignorePictures = {FT_PARAM_TAG_IGNORE_SBIX, nullptr};
++  FT_Open_Args args = {};
++  args.flags = FT_OPEN_PATHNAME;
++  args.pathname = const_cast<char*>(aFileName);
++  if (profile_raster::ClaimsMacOS()) {
++    args.flags |= FT_OPEN_PARAMS;
++    args.num_params = 1;
++    args.params = &ignorePictures;
++  }
+   FT_Face face;
+-  if (FT_New_Face(aFTLibrary, aFileName, aFaceIndex, &face) != FT_Err_Ok) {
++  if (FT_Open_Face(aFTLibrary, &args, aFaceIndex, &face) != FT_Err_Ok) {
+     return nullptr;
+   }
+   return face;
