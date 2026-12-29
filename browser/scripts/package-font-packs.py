@@ -25,14 +25,16 @@ Firefox has it in its package on those systems and not on macOS, where a page of
 Windows identity missed the family "Twemoji Mozilla".
 
 macOS, revision 3: every font file a macOS 15 installs (--macos,
-/System/Library/Fonts of a macos-15-intel runner), without two large ones: Apple
-Color Emoji (188 MB) and DecoType Nastaleeq Urdu (33 MB, used for one character).
-Many files of the r4 set were those of an older macOS (another San Francisco, New
-York, Kohinoor Bangla, Mukta Mahee). Two files are still of that set:
-- AppleColorEmoji.ttf, a conversion of Apple's pictures to a format that all
-  engines draw. It gets the numbers that macOS has (with_core_text_numbers).
-- PingFang.ttc. It gets the characters and widths of PingFangUI.ttc, the file of
-  macOS 15, whose outlines only macOS can draw (with_new_pingfang).
+/System/Library/Fonts of a macos-15-intel runner), without DecoType Nastaleeq Urdu
+(33 MB, used for one character). Many files of the r4 set were those of an older
+macOS (another San Francisco, New York, Kohinoor Bangla, Mukta Mahee), and its
+emoji were a reduced copy of Apple's: 256 colours in one size, so no Mac drew them.
+Two files are not as they are on the Mac:
+- AppleColorEmoji.ttf is the first face of Apple Color Emoji.ttc, with a picture
+  for each emoji that macOS mirrors by itself (with_mirrored_pictures).
+- PingFang.ttc is still of the r4 set. It gets the characters and widths of
+  PingFangUI.ttc, the file of macOS 15, whose outlines only macOS can draw
+  (with_new_pingfang).
 A face whose only full-Unicode cmap is a Unicode-platform format 12 subtable
 (Geneva, Apple Symbols, Big Caslon, STHeiti) gets a (3,10) copy of it. Firefox
 reads that subtable only on macOS (gfxFontUtils.cpp, FindPreferredSubtable), so
@@ -73,6 +75,7 @@ from fontTools.ttLib.tables import otTables
 from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
 from fontTools.varLib.models import normalizeLocation, piecewiseLinearMap
 from fontTools.varLib.varStore import VarStoreInstancer
+from PIL import Image, ImageOps
 
 from package import ascii_file_names
 
@@ -172,36 +175,27 @@ def with_windows_ucs4_cmap(data):
     return out.getvalue()
 
 
-def with_core_text_numbers(data):
-    """Apple Color Emoji with the numbers that macOS has for it, measured in stock Chrome and Firefox:
-    800 units, every glyph one em wide, ascent 1 em, descent 5/16 em. The file is a conversion with
-    the numbers of Noto Color Emoji."""
-    font = TTFont(io.BytesIO(data), recalcTimestamp=False)
-    em, descent = 800, 250
-    head, os2 = font['head'], font['OS/2']
-    head.unitsPerEm = em
-    # The pictures are up to 1.25 em wide, below 16 px.
-    head.xMin, head.yMin, head.xMax, head.yMax = 0, -descent, em * 5 // 4, em
-    for table in (font['hhea'], font['vhea']):
-        table.lineGap = 0
-    font['hhea'].ascent, font['hhea'].descent, font['hhea'].advanceWidthMax = em, -descent, em
-    font['vhea'].ascent, font['vhea'].descent, font['vhea'].advanceHeightMax = em // 2, -em // 2, em
-    os2.sTypoAscender, os2.sTypoDescender, os2.sTypoLineGap = em, -descent, 0
-    os2.usWinAscent, os2.usWinDescent = em, descent
-    os2.sxHeight, os2.sCapHeight, os2.xAvgCharWidth = em * 5 // 8, em, em
-    post = font['post']
-    post.underlinePosition, post.underlineThickness = -em * 5 // 32, em // 16
-    for table in (font['hmtx'], font['vmtx']):
-        table.metrics = {glyph: (em if advance else 0, 0) for glyph, (advance, _) in table.metrics.items()}
+def with_mirrored_pictures(data):
+    """Apple Color Emoji as every system can draw it: the first face of the file, which is the one of pages.
+    For some emoji that look to the right the file has no picture, only a note that they are another one
+    mirrored (`flip`). Core Text alone knows that, so here they are pictures too."""
+    font = TTCollection(io.BytesIO(data), recalcTimestamp=False).fonts[0]
+    for strike in font['sbix'].strikes.values():
+        for glyph in strike.glyphs.values():
+            if glyph.graphicType == 'flip':
+                picture, out = Image.open(io.BytesIO(strike.glyphs[glyph.referenceGlyphName].imageData)), io.BytesIO()
+                ImageOps.mirror(picture).save(out, 'PNG', optimize=True)
+                glyph.graphicType, glyph.referenceGlyphName, glyph.imageData = 'png ', None, out.getvalue()
     out = io.BytesIO()
     font.save(out)
     return out.getvalue()
 
 
 def with_new_pingfang(data, new):
-    """PingFang with the characters and the widths that `new`, the file of a current macOS, has. The
-    pack cannot have that file itself: its outlines are in a format of Apple's own that only macOS
-    draws. It has each face twice, and the weights of the hidden one (.PingFang) are right for both."""
+    """PingFang with the characters, the widths and the underline that `new`, the file of a current
+    macOS, has. The pack cannot have that file itself: its outlines are in a format of Apple's own
+    that only macOS draws. It has each face twice, and the weights of the hidden one (.PingFang) are
+    right for both."""
     fonts = TTCollection(io.BytesIO(data), recalcTimestamp=False, recalcBBoxes=False)
     instances = {face['name'].getDebugName(instance.postscriptNameID): (face, instance.coordinates)
                  for face in TTCollection(io.BytesIO(new), lazy=True) for instance in face['fvar'].instances}
@@ -226,6 +220,8 @@ def with_new_pingfang(data, new):
                 table.cmap = {c: glyph for c, glyph in table.cmap.items() if c in characters}
         # Firefox makes a text field as wide as the widest letter allows.
         font['hhea'].advanceWidthMax = face['hhea'].advanceWidthMax
+        for number in ('underlinePosition', 'underlineThickness'):
+            setattr(font['post'], number, getattr(face['post'], number))
         if name.startswith('.'):
             for number in ('ascent', 'descent', 'lineGap'):
                 setattr(font['hhea'], number, getattr(face['hhea'], number))
@@ -250,7 +246,7 @@ def with_new_pingfang(data, new):
 def macos_files(ref, directory):
     files = mac_files(directory)
     old = dict(font_files(ref, 'macos'))
-    files['AppleColorEmoji.ttf'] = with_core_text_numbers(old['AppleColorEmoji.ttf'])
+    files['AppleColorEmoji.ttf'] = with_mirrored_pictures(files.pop('Apple Color Emoji.ttc'))
     files['PingFang.ttc'] = with_new_pingfang(old['PingFang.ttc'], files.pop('PingFangUI.ttc'))
     for name, data in files.items():
         files[name] = with_windows_ucs4_cmap(data)

@@ -32,12 +32,16 @@ Revision 3 changed the Windows and the macOS pack; the Linux pack stays at 2:
   workflow's `macos-fonts` job on a `macos-15-intel` runner; the manifest
   (`aliasmode-fonts-<rev>.json`, `macosSource`) records that macOS release. The r4
   set had San Francisco, New York and others of an older macOS, and lacked hidden
-  fonts that macOS uses for the letters its system font has not. Only two files
-  are still of the r4 set, because no other system can draw Apple's: the emoji
-  font, with the numbers that macOS has for it, and PingFang, with the characters,
-  the widths and the faces for Macau of macOS 15. `DecoTypeNastaleeqUrdu.ttc` (33 MB, used for one
-  character) is left out. Locally: `make font-packs macos_fonts=<folder>
-  macos_fonts_source=<macOS version>`.
+  fonts that macOS uses for the letters its system font has not. Only PingFang is
+  still of the r4 set, because no other system can draw Apple's outlines; it has the
+  characters, the widths and the faces for Macau of macOS 15.
+  `DecoTypeNastaleeqUrdu.ttc` (33 MB, used for one character) is left out. Locally:
+  `make font-packs macos_fonts=<folder> macos_fonts_source=<macOS version>`.
+- The emoji font is Apple's, 193 MB of pictures in nine sizes. The r4 set had them
+  in one size and 256 colours, so no Mac drew them that way, and they ended at Emoji
+  15.1. For some emoji that look to the right the file only says that they are
+  another one mirrored, which Core Text alone understands, so the pack has these
+  pictures too. The engine scales the pictures (`zzz-identity-mac-emoji.patch`).
 - A macOS face whose only full-Unicode cmap is a Unicode-platform format 12
   subtable (Geneva, Apple Symbols, Big Caslon, STHeiti) gets a (3,10) copy of it,
   written with fontTools. Firefox reads the Unicode-platform record only on macOS

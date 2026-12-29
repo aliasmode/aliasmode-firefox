@@ -7,8 +7,9 @@ identity was 12% lighter than on a Mac, and outlined text 55% heavier, which a
 page can read from a canvas. Skia now draws the outlines of such an identity by
 the rules of Core Graphics. Only the page chooses thin letters
 (-moz-osx-font-smoothing), not the settings of the computer, and simulated bold
-is several strikes, as on a Mac. A canvas on the GPU is drawn in another
-process than the page, so the text is thin or not by its own drawing options.
+is several strikes, as on a Mac. The digits of the emoji font are thin. A canvas
+on the GPU is drawn in another process than the page, so the text is thin or not
+by its own drawing options.
 
 diff --git a/dom/canvas/DrawTargetWebgl.cpp b/dom/canvas/DrawTargetWebgl.cpp
 --- a/dom/canvas/DrawTargetWebgl.cpp
@@ -86,7 +87,7 @@ diff --git a/gfx/skia/skia/src/core/SkCoreGraphicsText.h b/gfx/skia/skia/src/cor
 new file mode 100644
 --- /dev/null
 +++ b/gfx/skia/skia/src/core/SkCoreGraphicsText.h
-@@ -0,0 +1,460 @@
+@@ -0,0 +1,479 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -408,11 +409,16 @@ new file mode 100644
 +    }
 +
 +    /** As SkTypeface_Mac::onFilterRec() with "some" smoothing, which every Mac has today. */
-+    static void FilterRec(SkScalerContextRec* rec) {
++    static void FilterRec(const SkTypeface& typeface, SkScalerContextRec* rec) {
 +        rec->fFlags &=
 +                ~(SkScalerContext::kForceAutohinting_Flag |
 +                  SkScalerContext::kEmbeddedBitmapText_Flag | SkScalerContext::kEmbolden_Flag |
 +                  SkScalerContext::kLCD_BGROrder_Flag | SkScalerContext::kLCD_Vertical_Flag);
++        // Text in a font of pictures is always thin.
++        if (HasPictures(typeface)) {
++            rec->fMaskFormat = SkMask::kA8_Format;
++            rec->setHinting(SkFontHinting::kNone);
++        }
 +        if (rec->fMaskFormat == SkMask::kA8_Format && rec->getHinting() == SkFontHinting::kNone) {
 +            rec->ignorePreBlend();
 +            return;
@@ -442,6 +448,14 @@ new file mode 100644
 +            fMatrix == SkMatrix::Scale(size, size)) {
 +            fHeights = this->heights(typeface, size);
 +        }
++        // Turned text has the size of upright text.
++        const double em = std::sqrt(std::abs(double(fMatrix.getScaleX()) * fMatrix.getScaleY() -
++                                             double(fMatrix.getSkewX()) * fMatrix.getSkewY()));
++        if (HasPictures(typeface) && em > 0) {
++            // A digit stands where the picture of an emoji does.
++            fStart = mozilla::gfx::profile_raster::EmojiStart(em) / em;
++            fDepth = mozilla::gfx::profile_raster::EmojiDepth(em) / em;
++        }
 +    }
 +
 +    /** The glyph's outline in whole font units, set in the size and place of the text. */
@@ -452,7 +466,8 @@ new file mode 100644
 +            const SkPath& design = outline->path;
 +            std::vector<SkPoint> points(design.points().begin(), design.points().end());
 +            for (SkPoint& point : points) {
-+                const double x = double(point.fX) / fUnits, y = double(point.fY) / fUnits;
++                const double x = double(point.fX) / fUnits + fStart,
++                             y = double(point.fY) / fUnits + fDepth;
 +                point = {float(x * fMatrix.getScaleX() + y * fMatrix.getSkewX()),
 +                         float(x * fMatrix.getSkewY() + y * fMatrix.getScaleY())};
 +            }
@@ -497,6 +512,10 @@ new file mode 100644
 +    }
 +
 +private:
++    static bool HasPictures(const SkTypeface& typeface) {
++        return typeface.getTableSize(SkSetFourByteTag('s', 'b', 'i', 'x')) > 0;
++    }
++
 +    /** Apple's fonts say in their table "meta" which glyphs are "X" and "o", and how thick a
 +     *  horizontal stem is. Others say it by the names of the glyphs.
 +     */
@@ -543,6 +562,7 @@ new file mode 100644
 +    const SkMatrix fMatrix;
 +    std::unique_ptr<SkScalerContext> fDesign;
 +    float fOut = 0;
++    double fStart = 0, fDepth = 0;  // In em.
 +    SkCoreGraphicsHeights fHeights;
 +};
 +
@@ -558,20 +578,20 @@ diff --git a/gfx/skia/skia/src/core/SkScalerContext.cpp b/gfx/skia/skia/src/core
  #include "src/core/SkDescriptor.h"
  #include "src/core/SkDraw.h"
  #include "src/core/SkFontPriv.h"
-@@ -64,7 +65,11 @@
+@@ -64,7 +65,11 @@ SkScalerContextRec SkScalerContext::PreprocessRec(const SkTypeface& typeface,
              *static_cast<const SkScalerContextRec*>(desc.findEntry(kRec_SkDescriptorTag, nullptr));
  
      // Allow the typeface to adjust the rec.
 -    typeface.onFilterRec(&rec);
 +    if (SkCoreGraphicsText::Draws(rec)) {
-+        SkCoreGraphicsText::FilterRec(&rec);
++        SkCoreGraphicsText::FilterRec(typeface, &rec);
 +    } else {
 +        typeface.onFilterRec(&rec);
 +    }
  
      if (effects.fMaskFilter) {
          // Pre-blend is not currently applied to filtered text.
-@@ -106,6 +111,9 @@
+@@ -106,6 +111,9 @@ SkScalerContext::SkScalerContext(SkTypeface& typeface, const SkScalerContextEffe
  
      , fPreBlend(fMaskFilter ? SkMaskGamma::PreBlend() : SkScalerContext::GetMaskPreBlend(fRec))
  {
@@ -581,7 +601,7 @@ diff --git a/gfx/skia/skia/src/core/SkScalerContext.cpp b/gfx/skia/skia/src/core
      if constexpr (kSkScalerContextDumpRec) {
          SkDebugf("SkScalerContext checksum %x count %u length %u\n",
                   desc->getChecksum(), desc->getCount(), desc->getLength());
-@@ -271,6 +279,15 @@
+@@ -271,6 +279,15 @@ SkGlyph SkScalerContext::internalMakeGlyph(SkPackedGlyphID packedID, SkMask::For
      glyph.fMaskFormat = format; // subclass may return a different value
      GlyphMetrics mx = this->generateMetrics(glyph, alloc);
      SkASSERT(!mx.neverRequestPath || !mx.computeFromPath);
@@ -597,7 +617,7 @@ diff --git a/gfx/skia/skia/src/core/SkScalerContext.cpp b/gfx/skia/skia/src/core
  
      glyph.fAdvanceX = mx.advance.fX;
      glyph.fAdvanceY = mx.advance.fY;
-@@ -611,9 +628,14 @@
+@@ -611,9 +628,14 @@ void SkScalerContext::GenerateImageFromPath(
      }
  }
  
@@ -613,7 +633,7 @@ diff --git a/gfx/skia/skia/src/core/SkScalerContext.cpp b/gfx/skia/skia/src/core
      return outline ? outline->path.makeOffset(SkFixedToScalar(glyph.getSubXFixed()),
                                                SkFixedToScalar(glyph.getSubYFixed()))
                     : SkPath();
-@@ -667,7 +689,19 @@
+@@ -667,7 +689,19 @@ void SkScalerContext::getImage(const SkGlyph& origGlyph) {
          unfilteredGlyph = &tmpGlyph;
      }
  
@@ -634,7 +654,7 @@ diff --git a/gfx/skia/skia/src/core/SkScalerContext.cpp b/gfx/skia/skia/src/core
          generateImage(*unfilteredGlyph, unfilteredGlyph->fImage);
          this->profileImage(*unfilteredGlyph);
      } else {
-@@ -818,7 +852,7 @@
+@@ -818,7 +852,7 @@ void SkScalerContext::internalGetPath(SkGlyph& glyph, SkArenaAlloc* alloc,
      }
  
      if (!generatedPath) {

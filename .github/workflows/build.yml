@@ -77,8 +77,8 @@ jobs:
           compression-level: 0
 
   macos-fonts:
-    # The font files of a current macOS 15, without two large ones that the pack
-    # does not need. Only the copy runs on a Mac: the packs are built on Linux.
+    # The font files of a current macOS 15, without a large one that the pack does
+    # not need. Only the copy runs on a Mac: the packs are built on Linux.
     if: ${{ inputs.font_packs }}
     runs-on: macos-15-intel
     outputs:
@@ -88,7 +88,7 @@ jobs:
         id: copy
         run: |
           mkdir macos-fonts
-          find /System/Library/Fonts -type f ! -name 'Apple Color Emoji.ttc' ! -name 'DecoTypeNastaleeqUrdu.ttc' -exec cp {} macos-fonts/ \;
+          find /System/Library/Fonts -type f ! -name 'DecoTypeNastaleeqUrdu.ttc' -exec cp {} macos-fonts/ \;
           cp /System/Library/PrivateFrameworks/FontServices.framework/Resources/Reserved/PingFangUI.ttc macos-fonts/
           ls -l macos-fonts
           echo "source=macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion)), runner image $ImageOS $ImageVersion" >> "$GITHUB_OUTPUT"
@@ -148,11 +148,12 @@ jobs:
           path: ${{ runner.temp }}/windows-fonts
 
       - name: Install fontTools
-        # It rewrites tables of the macOS fonts that other systems cannot read.
+        # It rewrites tables of the macOS fonts that other systems cannot read,
+        # and Pillow the emoji that macOS mirrors by itself.
         # A venv of the system python3, whose zlib built the revision 1 zips.
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install fonttools==4.69.1
+          "$RUNNER_TEMP/venv/bin/pip" install fonttools==4.69.1 pillow==13.0.0
           echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
 
       - name: Build font packs

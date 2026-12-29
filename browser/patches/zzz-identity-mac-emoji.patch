@@ -1,13 +1,14 @@
 AliasMode: emoji of a macOS identity look and measure as on a Mac.
 
-The glyphs of Apple Color Emoji are pictures. Core Text draws them larger than
-the font up to 24 px and gives them widths of their own in whole pixels, while
-the font pack's font had one factor for all sizes, so a page could measure that
-the computer is no Mac. On Windows Firefox did not draw them at all: its
-rasterizers know no fonts of bitmaps. For an identity of macOS on another OS the
-widths, the boxes and the pictures now follow the rules of macOS, measured in
-stock Firefox at 550 sizes, and Firefox draws the pictures itself. Needs the
-macOS font pack 3, whose emoji font has the ascent and the units of Apple's.
+The glyphs of Apple Color Emoji are pictures in nine sizes. Core Text draws them
+larger than the font up to 24 px, makes them of the next larger picture with a
+filter of its own, and gives them widths of their own in whole pixels, so a page
+could measure and see that the computer is no Mac. On Windows Firefox did not
+draw them at all: its rasterizers know no fonts of bitmaps. For an identity of
+macOS on another OS the widths, the boxes and the pictures now follow the rules
+of macOS, measured in stock Firefox at 550 sizes, and Firefox draws the pictures
+itself. A digit has no picture and stands as low as one. Needs the macOS font
+pack 3, whose emoji font is that of a Mac.
 
 diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 --- a/gfx/thebes/gfxFont.cpp
@@ -27,8 +28,16 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 +#include "imgIContainer.h"
  #include "mozilla/AppUnits.h"
  #include "mozilla/DebugOnly.h"
- #include "mozilla/FontPropertyTypes.h"
-@@ -45,6 +47,7 @@
+ #include "mozilla/EndianUtils.h"
+@@ -39,6 +41,7 @@
+ #include "mozilla/StaticPrefs_gfx.h"
+ #include "mozilla/Utf16.h"
+ #include "mozilla/gfx/2D.h"
++#include "mozilla/gfx/ProfileRaster.h"
+ #include "mozilla/glean/GfxMetrics.h"
+ #include "mozilla/intl/Segmenter.h"
+ #include "nsCRT.h"
+@@ -46,6 +49,7 @@
  #include "nsGkAtoms.h"
  #include "nsITimer.h"
  #include "nsSpecialCasingData.h"
@@ -36,11 +45,22 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
  #include "nsStyleConsts.h"
  #include "nsTextRunTransformations.h"
  #include "nsUGenCategory.h"
-@@ -2417,6 +2420,22 @@ void gfxFont::DrawOneGlyph(uint32_t aGlyphID, const gfx::Point& aPt,
+@@ -59,7 +63,9 @@
+ #include <algorithm>
+ #include <cmath>
+ #include <limits>
++#include <numbers>
+ #include <numeric>
++#include <vector>
+ 
+ using namespace mozilla;
+ using namespace mozilla::gfx;
+@@ -2424,6 +2430,23 @@ void gfxFont::DrawOneGlyph(uint32_t aGlyphID, const gfx::Point& aPt,
        }
      }
  
-+    if (mClaimedEmoji) {
++    // A digit or a sign without a picture is drawn as a letter.
++    if (mClaimedEmoji && HasEmojiPicture(aGlyphID)) {
 +      // A stroke draws no pictures on macOS, and bold draws them once more, a
 +      // pixel further.
 +      if (runParams.drawMode & DrawMode::GLYPH_FILL) {
@@ -59,7 +79,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
      if (fontParams.haveColorGlyphs && !UseNativeColrFontSupport() &&
          RenderColorGlyph(runParams.dt, runParams.context, textDrawer,
                           fontParams, devPt, aGlyphID)) {
-@@ -2723,7 +2742,9 @@ void gfxFont::Draw(const gfxTextRun* aTextRun, uint32_t aStart, uint32_t aEnd,
+@@ -2730,7 +2753,9 @@ void gfxFont::Draw(const gfxTextRun* aTextRun, uint32_t aStart, uint32_t aEnd,
    // (these values are only needed if ApplySyntheticBold() is true).
    // If drawing via webrender, it will do multistrike internally so we don't
    // need to handle it here.
@@ -70,7 +90,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
    if (doMultistrikeBold) {
      // For screen display, we want to try and repeat strikes with an offset of
      // one device pixel, accounting for zoom or other transforms that may be
-@@ -2813,7 +2834,7 @@ void gfxFont::Draw(const gfxTextRun* aTextRun, uint32_t aStart, uint32_t aEnd,
+@@ -2820,7 +2845,7 @@ void gfxFont::Draw(const gfxTextRun* aTextRun, uint32_t aStart, uint32_t aEnd,
      // is specified.
      GlyphBufferAzure buffer(aRunParams, fontParams, aImgParams);
      if (fontParams.haveSVGGlyphs || fontParams.haveColorGlyphs ||
@@ -79,34 +99,101 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
          (fontParams.obliqueSkew != 0.0f && fontParams.isVerticalFont &&
           !textDrawer)) {
        if (aRunParams.spacing) {
-@@ -3047,6 +3068,126 @@ bool gfxFont::RenderColorGlyph(DrawTarget* aDrawTarget, gfxContext* aContext,
+@@ -3054,6 +3079,191 @@ bool gfxFont::RenderColorGlyph(DrawTarget* aDrawTarget, gfxContext* aContext,
        aFontParams.palette->Colors());
  }
  
-+// AliasMode: how Core Text scales the pictures of Apple Color Emoji, measured in
-+// stock Firefox at 550 sizes: the side of a picture, how far it reaches below
-+// the line, and the tracking, which counts for the width of the glyph.
-+static gfxFloat EmojiSide(gfxFloat aSize) {
-+  return aSize < 16.0 ? aSize * 1.25 : aSize < 24.0 ? aSize / 2 + 12.0 : aSize;
-+}
-+
-+static gfxFloat EmojiDepth(gfxFloat aSize) {
-+  return aSize < 16.0   ? aSize / 4
-+         : aSize < 24.0 ? 6.0 - aSize / 8
-+                        : aSize / 8;
-+}
-+
-+static gfxFloat EmojiTracking(gfxFloat aSize) {
-+  static constexpr gfxFloat kSizes[] = {6, 10, 18, 28, 100};
-+  static constexpr gfxFloat kTracking[] = {36, 65.6, 50.5, 3.2, 0};
-+  const gfxFloat size = std::clamp(aSize, kSizes[0], std::end(kSizes)[-1]);
-+  size_t i = 1;
-+  while (size > kSizes[i]) {
-+    ++i;
++// AliasMode: the picture of an emoji with `aSide` pixels as Core Graphics makes
++// it of a larger one: in whole numbers, the rows first, with the middle of the
++// first and of the last pixel in place. The weights are those of Lanczos with
++// two lobes, but the pixel at the place itself counts as one.
++static already_AddRefed<SourceSurface> CoreGraphicsPicture(
++    SourceSurface* aPicture, int32_t aSide) {
++  const int32_t from = aPicture->GetSize().width;
++  const int32_t side = aSide > 1 ? std::min(aSide, from) : from;
++  RefPtr<DataSourceSurface> picture = aPicture->GetDataSurface();
++  RefPtr<DataSourceSurface> result = Factory::CreateDataSourceSurface(
++      IntSize(side, side), SurfaceFormat::B8G8R8A8);
++  if (!picture || !result || aPicture->GetSize().height != from) {
++    return nullptr;
 +  }
-+  return aSize / 800 *
-+         std::lerp(kTracking[i - 1], kTracking[i],
-+                   (size - kSizes[i - 1]) / (kSizes[i] - kSizes[i - 1]));
++  DataSourceSurface::ScopedMap in(picture, DataSourceSurface::READ);
++  DataSourceSurface::ScopedMap out(result, DataSourceSurface::WRITE);
++  if (!in.IsMapped() || !out.IsMapped()) {
++    return nullptr;
++  }
++  std::vector<uint8_t> pixels(4 * from * from);
++  for (int32_t y = 0; y < from; ++y) {
++    memcpy(&pixels[4 * from * y], in.GetData() + in.GetStride() * y, 4 * from);
++  }
++
++  if (side < from) {
++    struct Sample {
++      int32_t mFirst;
++      std::vector<int32_t> mWeights;
++    };
++    std::vector<Sample> samples;
++    const double scale = (side - 1.0) / (from - 1), step = 1 / scale;
++    double place = 0;
++    for (int32_t i = 0; i < side; ++i, place += step) {
++      double at = (std::floor(place) - place) * scale;
++      const int32_t before = int32_t((at + 2) / scale);
++      Sample sample = {int32_t(place) - before, {}};
++      at -= before * scale;
++      if (at <= -2) {
++        at += scale;
++        ++sample.mFirst;
++      }
++      std::vector<double> weights;
++      for (; at < 2; at += scale) {
++        const double angle = at * std::numbers::pi / 2;
++        const double sinc = std::sin(angle) / angle;
++        weights.push_back(
++            std::abs(at) < 0.5 * scale ? 1 : sinc * sinc * std::cos(angle));
++      }
++      const double one =
++          16384 / std::accumulate(weights.begin(), weights.end(), 0.0);
++      for (double weight : weights) {
++        sample.mWeights.push_back(int32_t(std::lround(weight * one)));
++      }
++      // The largest weights take what is missing to one.
++      auto& all = sample.mWeights;
++      const int32_t rest = 16384 - std::accumulate(all.begin(), all.end(), 0);
++      const auto top = std::max_element(all.begin(), all.end());
++      const int32_t count = int32_t(std::count(top, all.end(), *top));
++      std::for_each(top, top + count,
++                    [&](int32_t& aWeight) { aWeight += rest / count; });
++      top[count / 2] += rest % count;
++      samples.push_back(std::move(sample));
++    }
++    // Makes the lines shorter and turns the picture, so the second call does
++    // the columns.
++    const auto shorten = [&](const std::vector<uint8_t>& aLines) {
++      const size_t count = aLines.size() / (4 * from);
++      std::vector<uint8_t> shorter(4 * side * count);
++      for (size_t i = 0; i < shorter.size(); ++i) {
++        const Sample& sample = samples[i / 4 / count];
++        const uint8_t* line = &aLines[4 * from * (i / 4 % count) + i % 4];
++        int32_t sum = 1 << 13;
++        for (size_t k = 0; k < sample.mWeights.size(); ++k) {
++          sum += sample.mWeights[k] *
++                 line[4 * std::clamp(sample.mFirst + int32_t(k), 0, from - 1)];
++        }
++        shorter[i] = uint8_t(std::clamp(sum >> 14, 0, 255));
++      }
++      return shorter;
++    };
++    pixels = shorten(shorten(pixels));
++    for (size_t i = 0; i < pixels.size(); i += 4) {
++      pixels[i + 3] = *std::max_element(&pixels[i], &pixels[i] + 4);
++    }
++  }
++
++  for (int32_t y = 0; y < side; ++y) {
++    memcpy(out.GetData() + out.GetStride() * y, &pixels[4 * side * y],
++           4 * side);
++  }
++  return result.forget();
 +}
 +
 +bool gfxFont::HasEmojiPicture(uint32_t aGID) const {
@@ -131,7 +218,8 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 +    return;
 +  }
 +  const gfxFloat size = GetAdjustedSize() * scale;
-+  const Float side = Float(std::max(floor(EmojiSide(size) + 0.5), 1.0));
++  const Float side =
++      Float(std::max(floor(profile_raster::EmojiSide(size) + 0.5), 1.0));
 +  constexpr int32_t kPictureSide = 160;
 +  const int32_t pixels = std::min(int32_t(side), kPictureSide);
 +
@@ -144,27 +232,24 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 +    const uint32_t key = aGlyphId | uint32_t(pixels) << 16;
 +    picture = mColorGlyphCache->Lookup(key, sRGBColor());
 +    if (!picture) {
++      // The font has each picture in nine sizes. macOS makes the next larger
++      // one smaller.
++      hb_font_t* font = hb_font_create_sub_font(mDesignFont);
++      hb_font_set_ppem(font, pixels, pixels);
 +      gfxFontUtils::AutoHBBlob png(
-+          hb_ot_color_glyph_reference_png(mDesignFont, aGlyphId));
++          hb_ot_color_glyph_reference_png(font, aGlyphId));
++      hb_font_destroy(font);
 +      uint32_t length = 0;
 +      const char* data = hb_blob_get_data(png, &length);
 +      nsCOMPtr<nsIInputStream> stream;
-+      if (length && NS_SUCCEEDED(NS_NewByteInputStream(
-+                        getter_AddRefs(stream), Span(data, length),
-+                        NS_ASSIGNMENT_DEPEND))) {
++      if (length && NS_SUCCEEDED(NS_NewByteInputStream(getter_AddRefs(stream),
++                                                       Span(data, length),
++                                                       NS_ASSIGNMENT_DEPEND))) {
 +        RefPtr<SourceSurface> decoded = image::ImageOps::DecodeToSurface(
 +            stream.forget(), "image/png"_ns,
-+            imgIContainer::FLAG_DECODE_NO_COLORSPACE_CONVERSION,
-+            pixels < kPictureSide ? Some(IntSize(pixels, pixels)) : Nothing());
-+        // A copy, because a decoded picture is shared memory.
-+        RefPtr<DrawTarget> target =
-+            decoded ? Factory::CreateDrawTarget(BackendType::SKIA,
-+                                                decoded->GetSize(),
-+                                                SurfaceFormat::B8G8R8A8)
-+                    : nullptr;
-+        if (target) {
-+          target->CopySurface(decoded, decoded->GetRect(), IntPoint());
-+          picture = target->Snapshot();
++            imgIContainer::FLAG_DECODE_NO_COLORSPACE_CONVERSION);
++        picture = decoded ? CoreGraphicsPicture(decoded, pixels) : nullptr;
++        if (picture) {
 +          mColorGlyphCache->Put(key, Nothing(), picture);
 +        }
 +      }
@@ -181,8 +266,8 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 +  }
 +
 +  // Where the picture begins from the origin of the glyph, in pixels.
-+  const Point start(Float(EmojiTracking(size) * 0.39),
-+                    Float(ceil(EmojiDepth(size) - 0.5)) - side);
++  const Point start(Float(profile_raster::EmojiStart(size)),
++                    Float(ceil(profile_raster::EmojiDepth(size) - 0.5)) - side);
 +  Rect place(aPoint + start / Float(scale), Size(side, side) / Float(scale));
 +  const bool upright = FuzzyEqual(transform._12, 0.0f) &&
 +                       FuzzyEqual(transform._21, 0.0f) &&
@@ -206,7 +291,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
  void gfxFont::ColorGlyphCache::SetPalette(FontPalette* aPalette) {
    if (aPalette != mPalette) {
      mCache.clear();
-@@ -3808,7 +3949,8 @@ void gfxFont::PostShapingFixup(uint32_t aOffset, uint32_t aLength,
+@@ -3815,7 +4025,8 @@ void gfxFont::PostShapingFixup(uint32_t aOffset, uint32_t aLength,
    if (SyntheticBoldAddsWidth()) {
      const Metrics& metrics = GetMetrics(aVertical ? nsFontMetrics::eVertical
                                                    : nsFontMetrics::eHorizontal);
@@ -216,22 +301,21 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
        aShapedText->ApplyTrackingToClusters(GetSyntheticBoldOffset(), aOffset,
                                             aLength);
      }
-@@ -4786,11 +4928,13 @@ void gfxFont::InitClaimedMetrics() {
+@@ -4795,10 +5006,12 @@ void gfxFont::InitClaimedMetrics() {
      return mFontEntry->HasFontTable(aTag);
    };
    const uint32_t upem = mFontEntry->UnitsPerEm();
 +  const bool isEmoji = os == ClaimedOS::MacOS && !mFontEntry->mIsDataUserFont &&
-+                       has(TRUETYPE_TAG('C', 'B', 'D', 'T'));
++                       has(TRUETYPE_TAG('s', 'b', 'i', 'x'));
    // A font of bitmaps has the numbers of its strikes on every OS.
    if (!hhea || upem == gfxFontEntry::kInvalidUPEM ||
        !has(TRUETYPE_TAG('h', 'm', 't', 'x')) ||
-       has(TRUETYPE_TAG('s', 'b', 'i', 'x')) ||
--      !(has(TRUETYPE_TAG('g', 'l', 'y', 'f')) ||
-+      !(isEmoji || has(TRUETYPE_TAG('g', 'l', 'y', 'f')) ||
+-      has(TRUETYPE_TAG('s', 'b', 'i', 'x')) ||
++      (has(TRUETYPE_TAG('s', 'b', 'i', 'x')) && !isEmoji) ||
+       !(has(TRUETYPE_TAG('g', 'l', 'y', 'f')) ||
          has(TRUETYPE_TAG('C', 'F', 'F', ' ')) ||
          has(TRUETYPE_TAG('C', 'F', 'F', '2')))) {
-     return;
-@@ -4805,6 +4949,7 @@ void gfxFont::InitClaimedMetrics() {
+@@ -4814,6 +5027,7 @@ void gfxFont::InitClaimedMetrics() {
  
    mAdjustedSize = GetAdjustedSize();
    mFUnitsConvFactor = float(mAdjustedSize / upem);
@@ -239,7 +323,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
  
    // DirectWrite simulates bold for fonts of the computer
    // (gfx.font_rendering.directwrite.bold_simulation); all others are drawn more
-@@ -4821,6 +4966,10 @@ void gfxFont::InitClaimedMetrics() {
+@@ -4830,6 +5044,10 @@ void gfxFont::InitClaimedMetrics() {
    if (os == ClaimedOS::MacOS) {
      // gfxMacFont::InitMetricsFromPlatform.
      InitMetricsFromSfntTables();
@@ -250,19 +334,19 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
      return;
    }
  
-@@ -4902,6 +5051,11 @@ void gfxFont::InitClaimedMetrics() {
+@@ -4957,6 +5175,11 @@ bool gfxFont::HasBitmapsForSize(int32_t aSize) const {
  
  int32_t gfxFont::GetClaimedGlyphAdvance(uint32_t aGID) const {
    int32_t units = hb_font_get_glyph_h_advance(mDesignFont, aGID);
-+  if (mClaimedEmoji && units > 0 && HasEmojiPicture(aGID)) {
-+    return int32_t(floor(EmojiSide(mAdjustedSize) +
-+                         EmojiTracking(mAdjustedSize) + 0.5)) *
++  if (mClaimedEmoji && units > 0 && aGID != mSpaceGlyph) {
++    return int32_t(floor(profile_raster::EmojiSide(mAdjustedSize) +
++                         profile_raster::EmojiTracking(mAdjustedSize) + 0.5)) *
 +           65536;
 +  }
    if (mClaimedBitmapSize) {
      // GDI makes whole pixels of the width. In a font of one width a wide
      // character has twice those of a letter, and simulated bold adds one to
-@@ -4917,6 +5071,17 @@ int32_t gfxFont::GetClaimedGlyphAdvance(uint32_t aGID) const {
+@@ -4990,6 +5213,17 @@ int32_t gfxFont::GetClaimedGlyphAdvance(uint32_t aGID) const {
  }
  
  bool gfxFont::GetClaimedGlyphBounds(uint16_t aGID, gfxRect* aBounds) const {
@@ -320,3 +404,55 @@ diff --git a/gfx/thebes/gfxTextRun.cpp b/gfx/thebes/gfxTextRun.cpp
      return true;
    }
    gfxFontEntry* fe = aFont->GetFontEntry();
+diff --git a/gfx/2d/ProfileRaster.h b/gfx/2d/ProfileRaster.h
+--- a/gfx/2d/ProfileRaster.h
++++ b/gfx/2d/ProfileRaster.h
+@@ -42,6 +42,15 @@ uint64_t Seed();
+ // a way that does not change if the picture is mirrored or turned.
+ int GlyphStep(int aCover, int aLeft, int aRight, int aAbove, int aBelow);
+ 
++// How Core Text draws Apple Color Emoji by the size of the text in pixels,
++// measured in stock Firefox at 550 sizes: the side of a picture, the tracking,
++// which counts for the width of a glyph, and how far below the line and right
++// of its place a glyph is.
++double EmojiSide(double aSize);
++double EmojiTracking(double aSize);
++double EmojiDepth(double aSize);
++double EmojiStart(double aSize);
++
+ // The weights of the wave that moves the covers of a path drawn on the GPU, or
+ // none for anything else.
+ const Array<float, 8>& CoverWave(bool aPath);
+diff --git a/gfx/2d/ProfileRaster.cpp b/gfx/2d/ProfileRaster.cpp
+--- a/gfx/2d/ProfileRaster.cpp
++++ b/gfx/2d/ProfileRaster.cpp
+@@ -71,6 +71,29 @@ int GlyphStep(int aCover, int aLeft, int aRight, int aAbove, int aBelow) {
+   return (state & 2) ? 0 : (state & 1) ? 1 : -1;
+ }
+ 
++double EmojiSide(double aSize) {
++  return aSize < 16 ? aSize * 1.25 : aSize < 24 ? aSize / 2 + 12 : aSize;
++}
++
++double EmojiTracking(double aSize) {
++  static constexpr double kSizes[] = {6, 10, 18, 28, 100};
++  static constexpr double kTracking[] = {36, 65.6, 50.5, 3.2, 0};
++  const double size = std::clamp(aSize, kSizes[0], std::end(kSizes)[-1]);
++  size_t i = 1;
++  while (size > kSizes[i]) {
++    ++i;
++  }
++  return aSize / 800 *
++         std::lerp(kTracking[i - 1], kTracking[i],
++                   (size - kSizes[i - 1]) / (kSizes[i] - kSizes[i - 1]));
++}
++
++double EmojiDepth(double aSize) {
++  return aSize < 16 ? aSize / 4 : aSize < 24 ? 6 - aSize / 8 : aSize / 8;
++}
++
++double EmojiStart(double aSize) { return EmojiTracking(aSize) * 0.39; }
++
+ const Array<float, 8>& CoverWave(bool aPath) {
+   static const Array<float, 8> none{};
+   if (!aPath || !Seed()) {
