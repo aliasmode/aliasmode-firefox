@@ -266,11 +266,26 @@ async function codecTests() {
   for (const c of ["vp8", "vp09.00.10.08", "av01.0.04M.08", "avc1.42001f"]) await step("codec." + c, async () => { out["codec." + c] = await videoEncode(c); });
 }
 
+// ---------- pictures ----------
+// A PNG with the colors of Display P3, which gfx/qcms converts, and a JPEG XL.
+async function pictureTests() {
+  const files = {
+    "png.p3": ["png", "iVBORw0KGgoAAAANSUhEUgAAAEAAAAAgCAIAAAAt/+nTAAAABGNJQ1AMDQABbgPj7wAAADtJREFUeNrtz8EJACAMBLAr+nD/faVuIRQCWSBVq3fuZKeTwQQEBAQEBAQEBAQEBAQEBAQEBAQEBAT+e/Jt+mFIz6MGAAAAAElFTkSuQmCC"],
+    "jxl": ["jxl", "/woHBwAViAYArAHZVBgAgAqVUcYNXs71fPmhw2LaxnWGttq2sIQx8YyDhQC0BgBYMVKbS8JUAaz/D0IM9nMnQPH/gSep/2E3fwBFHwH+evGlDcPnhG/CugC4GAFrkzCARaMAEP5Xig4MxnLXAGcdlSSGJC8uAA=="],
+  };
+  for (const [name, [type, data]] of Object.entries(files)) await step("picture." + name, async () => {
+    const image = new Image(); image.src = `data:image/${type};base64,${data}`; await image.decode();
+    const [c, ctx] = canvas(image.width, image.height); ctx.drawImage(image, 0, 0);
+    out["picture." + name] = fnv(ctx.getImageData(0, 0, c.width, c.height).data);
+  });
+}
+
 (async () => {
   await step("math", mathTests);
   await step("dommatrix", matrixTests);
   await step("layout", layoutTests);
   await step("canvas", canvasTests);
+  await step("picture", pictureTests);
   await step("webgl", webglTests);
   await step("wasm", wasmTests);
   await step("audio", audioTests);
