@@ -1,0 +1,49 @@
+AliasMode: nothing starts the program again without the configuration of its profile.
+
+diff --git a/toolkit/xre/nsNativeAppSupportUnix.cpp b/toolkit/xre/nsNativeAppSupportUnix.cpp
+--- a/toolkit/xre/nsNativeAppSupportUnix.cpp
++++ b/toolkit/xre/nsNativeAppSupportUnix.cpp
+@@ -849,6 +849,11 @@ nsNativeAppSupportDBus::Enable() {
+ // through SESSION_MANAGER is followed through it also on Wayland, unless
+ // MOZ_DBUS_SESSION_MANAGEMENT=1 selects the Inhibit portal.
+ static bool UseXSMP() {
++  // AliasMode: the session manager would start the program again after the next
++  // sign-in, without the configuration of its profile.
++  if (PR_GetEnv("CAMOU_CONFIG_1")) {
++    return false;
++  }
+   const char* dbus = PR_GetEnv("MOZ_DBUS_SESSION_MANAGEMENT");
+   if (dbus && *dbus == '1') {
+     return false;
+diff --git a/widget/cocoa/nsAppShell.mm b/widget/cocoa/nsAppShell.mm
+--- a/widget/cocoa/nsAppShell.mm
++++ b/widget/cocoa/nsAppShell.mm
+@@ -502,6 +502,11 @@ nsresult nsAppShell::Init() {
+     [[NSBundle mainBundle] loadNibNamed:@"res/MainMenu"
+                                   owner:[GeckoNSApplication sharedApplication]
+                         topLevelObjects:nil];
++    // AliasMode: macOS opens the running programs again after the next sign-in,
++    // without the configuration of their profile.
++    if (XRE_IsParentProcess() && PR_GetEnv("CAMOU_CONFIG_1")) {
++      [NSApp disableRelaunchOnLogin];
++    }
+   }
+ 
+   mDelegate = [[AppShellDelegate alloc] initWithAppShell:this];
+diff --git a/widget/windows/nsWindow.cpp b/widget/windows/nsWindow.cpp
+--- a/widget/windows/nsWindow.cpp
++++ b/widget/windows/nsWindow.cpp
+@@ -1137,6 +1137,13 @@ nsresult nsWindow::Create(nsIWidget* aParent, const LayoutDeviceIntRect& aRect,
+     if (!FAILED(SHGetPropertyStoreForWindow(mWnd, IID_IPropertyStore,
+                                             getter_AddRefs(pPropStore)))) {
+       PROPVARIANT pv;
++      // AliasMode: a pin of this window, or a middle click on its taskbar
++      // button, would start the program without the configuration of its
++      // profile. Windows reads this before the AUMID.
++      if (PR_GetEnv("CAMOU_CONFIG_1") &&
++          !FAILED(InitPropVariantFromBoolean(TRUE, &pv))) {
++        pPropStore->SetValue(PKEY_AppUserModel_PreventPinning, pv);
++      }
+       nsAutoString aumid;
+       // Make sure we're using the correct AUMID so that taskbar
+       // grouping works properly

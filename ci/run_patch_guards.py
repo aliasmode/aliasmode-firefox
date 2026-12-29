@@ -169,7 +169,7 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
         "linux-own-avcodec",
         "nimbus-without-normandy",
         "no-background-traffic",
-        "no-start-menu-entry",
+        "no-bare-relaunch",
         "playwright-window-size",
         "pointer-lock-unadjusted",
         "popup-blocker-parity",
