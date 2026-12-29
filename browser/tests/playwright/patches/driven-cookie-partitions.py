@@ -4,7 +4,8 @@ A driver that copies the cookies of one profile to another gives the sites back 
 A site that another site embeds keeps its cookies there in a partition, apart from those that it sets when it
 is visited. Juggler read and wrote cookies without the partition, so a copied session had the cookie of the
 embedded site in place of the site's own one of the same name. It also passed on a cookie for more than 400
-days as it was, and Firefox drops such a cookie without an error.
+days as it was, and Firefox drops such a cookie without an error. And it listed a changed cookie last, so the
+copy got it at another place in the Cookie header.
 
 The guard copies the cookies of one context to another one and compares what the site gets in both.
 
@@ -42,7 +43,9 @@ class _Site(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         if _Site.set_cookies and self.path in ("/own", "/embedded"):
-            self.send_header("Set-Cookie", f"who={self.path[1:]}; Max-Age={DAY}")
+            # A changed cookie keeps its place in the Cookie header.
+            for cookie in ("who=nobody", "later=1", f"who={self.path[1:]}"):
+                self.send_header("Set-Cookie", f"{cookie}; Max-Age={DAY}")
         self.end_headers()
         body = PAGES.get(self.path, "").replace("{port}", str(self.server.server_address[1]))
         self.wfile.write(f"<!doctype html>{body}".encode())
@@ -87,11 +90,12 @@ def main() -> int:
             cookies_sent(juggler, first, port)  # the site sets its cookies
             _Site.set_cookies = False
             before = cookies_sent(juggler, first, port)
-            check("the first context sends", before, {"/own": "who=own", "/embedded": "who=embedded"})
+            check("the first context sends", before, {"/own": "who=own; later=1", "/embedded": "who=embedded; later=1"})
 
             cookies = juggler.call("Browser.getCookies", {"browserContextId": first})["cookies"]
-            check("the driver reads", sorted((c["value"], (c.get("partitionKey") or {}).get("topLevelSite")) for c in cookies),
-                  [("embedded", "http://localhost"), ("own", None)])
+            check("the driver reads", {c["value"]: (c.get("partitionKey") or {}).get("topLevelSite")
+                                       for c in cookies if c["name"] == "who"},
+                  {"own": None, "embedded": "http://localhost"})
             read_only = ("size", "session")
             juggler.call("Browser.setCookies", {"browserContextId": second, "cookies": [
                 {name: value for name, value in cookie.items() if name not in read_only} for cookie in cookies]})
@@ -111,7 +115,7 @@ def main() -> int:
     for failure in failures:
         print(f"FAIL: {failure}")
     if not failures:
-        print("PASS: copied cookies keep their partition, and one for 800 days stays for 400")
+        print("PASS: copied cookies keep their partition and order, and one for 800 days stays for 400")
     return 1 if failures else 0
 
 

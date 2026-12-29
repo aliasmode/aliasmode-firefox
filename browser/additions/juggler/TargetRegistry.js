@@ -1953,7 +1953,9 @@ class BrowserContext {
       [Ci.nsICookie.SAMESITE_LAX]: 'Lax',
       [Ci.nsICookie.SAMESITE_STRICT]: 'Strict',
     };
-    for (let cookie of Services.cookies.cookies) {
+    // Oldest first, as a site gets them, so a copied session keeps their order in the Cookie header.
+    const cookies = Services.cookies.cookies.sort((a, b) => a.creationTime - b.creationTime);
+    for (let cookie of cookies) {
       if (cookie.originAttributes.userContextId !== this.userContextId)
         continue;
       if (cookie.host === 'addons.mozilla.org')
