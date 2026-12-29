@@ -1,0 +1,23 @@
+AliasMode: Windows has no motion sensor, as Linux.
+
+A laptop that folds to a tablet has an accelerometer, and a page reads it in
+devicemotion events without a question. All profiles of such a laptop felt the
+same tilt, and one of another OS had a sensor that Firefox does not read there.
+Most Windows computers have none.
+
+diff --git a/hal/moz.build b/hal/moz.build
+--- a/hal/moz.build
++++ b/hal/moz.build
+@@ -67,11 +67,11 @@
+         ]
+ elif CONFIG["OS_TARGET"] == "WINNT":
+     UNIFIED_SOURCES += [
++        "fallback/FallbackSensor.cpp",
+         "fallback/FallbackVibration.cpp",
+         "windows/WindowsHeterogeneousCpuInfo.cpp",
+         "windows/WindowsProcessPriority.cpp",
+         "windows/WindowsScreenConfiguration.cpp",
+-        "windows/WindowsSensor.cpp",
+     ]
+     # WindowsBattery.cpp cannot be built in unified mode because it relies on HalImpl.h.
+     SOURCES += [
