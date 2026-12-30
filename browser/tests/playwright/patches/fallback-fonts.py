@@ -35,6 +35,7 @@ FACES = {
         ("Family02", "Noto Sans Brahmi", False, 62),
         ("Family03", "System Font", False, 63),
         ("Family04", "System Font", True, 0),
+        ("Standard", "Helvetica", False, 0),
         ("Thousand", "Thousand", False, 0),
     ],
     "windows": [
@@ -55,6 +56,8 @@ MISSING = [
     ("macos", [*FACES["macos"], ("Family05", "Lucida Grande", False, 65)], {"100px Thousand": "\ua71b"}, [65]),
     ("windows", FACES["windows"], {"100px Thousand": "\ua71b", "italic 100px Thousand": "\ua71b"}, [61, 64]),
 ]
+# A Windows profile on Windows has the fonts and the DirectWrite of the computer, not these packs.
+SYSTEMS = ("macos",) if sys.platform == "win32" else ("macos", "windows")
 # In an Arabic page the lists of Firefox name no font of these packs for a symbol.
 PROBE = """(texts) => {
   document.documentElement.lang = "ar";
@@ -104,7 +107,7 @@ def main() -> int:
             return browser.new_page().evaluate(PROBE, texts)
 
     failures = 0
-    for os in ("macos", "windows"):
+    for os in SYSTEMS:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             (Path(folder) / WITH).write_bytes((FONTS / WITH).read_bytes())
             got = widths(os, folder, [WITH_NAME], {f"100px {WITH_NAME}": "\ua71b\U00020000"})
@@ -113,8 +116,7 @@ def main() -> int:
             failures += 1
             print(f"FAIL {os} {'reads' if os == 'macos' else 'does not read'} the characters beyond U+FFFF there")
     for os, faces, texts, want in MISSING:
-        # Windows asks its own DirectWrite, which knows no font pack.
-        if os == "windows" and sys.platform == "win32":
+        if os not in SYSTEMS:
             continue
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             make_pack(Path(folder), os, faces)

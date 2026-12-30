@@ -21,7 +21,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
  
  #define LOG_FONTLIST(args) \
    MOZ_LOG(gfxPlatform::GetLog(eGfxLog_fontlist), LogLevel::Debug, args)
-@@ -1418,13 +1419,290 @@ already_AddRefed<gfxFont> gfxPlatformFontList::SystemFindFontForChar(
+@@ -1418,13 +1419,292 @@ already_AddRefed<gfxFont> gfxPlatformFontList::SystemFindFontForChar(
  
  #define NUM_FALLBACK_FONTS 8
  
@@ -159,6 +159,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
 +  uint32_t mLast;
 +  const char* mFamily;
 +} kCoreTextFallback[] = {
++    {0x0358, 0x035C, "Helvetica"},
 +    {0x0370, 0x0373, "Athelas"},
 +    {0x0376, 0x0377, "Athelas"},
 +    {0x03CF, 0x03CF, "Athelas"},
@@ -177,7 +178,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
 +    {0x1DA3, 0x1DA3, "Euphemia UCAS"},
 +    {0x1DB8, 0x1DB8, "Arial"},
 +    {0x1D9B, 0x1DBE, "Menlo"},
-+    {0x1DBF, 0x1DC1, "Helvetica"},
++    {0x1DBF, 0x1DCA, "Helvetica"},
 +    {0x1E9C, 0x1E9D, "STIX Two Math"},
 +    {0x1E9E, 0x1E9E, "Tamil Sangam MN"},
 +    {0x1E9F, 0x1E9F, "Menlo"},
@@ -197,6 +198,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
 +    {0xA792, 0xA792, "STIX Two Math"},
 +    {0xA7AF, 0xA7AF, "-apple-system"},
 +    {0xA830, 0xA835, "Mukta Mahee"},
++    {0xA92E, 0xA92E, "Noto Sans Myanmar"},
 +    {0xFFF9, 0xFFFB, "Menlo"},
 +    {0x11070, 0x11075, "Tamil Sangam MN"},
 +    {0x11300, 0x11374, "Tamil Sangam MN"},
@@ -314,7 +316,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
    GlobalFontMatch data(aCh, aNextCh, *aMatchStyle, aPresentation);
    FontVisibility level = aFontVisibilityProvider
                               ? aFontVisibilityProvider->GetFontVisibility()
-@@ -1453,9 +1731,16 @@ already_AddRefed<gfxFont> gfxPlatformFontList::CommonFontFallback(
+@@ -1453,9 +1733,16 @@ already_AddRefed<gfxFont> gfxPlatformFontList::CommonFontFallback(
    };
  
    if (SharedFontList()) {
@@ -333,7 +335,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
        if (!family || !IsVisibleToCSS(*family, level)) {
          continue;
        }
-@@ -1512,9 +1797,13 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
+@@ -1512,9 +1799,13 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
    // Let the platform choose, then hold its choice to the mask below; a blocked
    // family still drops through to the cmap scan, which is what the forced path
    // used to do for every character.
@@ -349,7 +351,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
    FontVisibility level = aFontVisibilityProvider
                               ? aFontVisibilityProvider->GetFontVisibility()
                               : FontVisibility::User;
-@@ -1568,6 +1857,41 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
+@@ -1568,6 +1859,41 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
      }
    }
  
