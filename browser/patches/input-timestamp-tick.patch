@@ -195,20 +195,21 @@ diff --git a/widget/moz.build b/widget/moz.build
 diff --git a/widget/gtk/nsGtkKeyUtils.cpp b/widget/gtk/nsGtkKeyUtils.cpp
 --- a/widget/gtk/nsGtkKeyUtils.cpp
 +++ b/widget/gtk/nsGtkKeyUtils.cpp
-@@ -2050,6 +2050,12 @@ void KeymapWrapper::InitKeyEvent(
+@@ -2050,6 +2050,13 @@ void KeymapWrapper::InitKeyEvent(
  
    const guint modifierState = GetModifierState(aGdkKeyEvent, keymapWrapper);
    InitInputEvent(aKeyEvent, modifierState);
 +  // AliasMode: Windows and macOS give both events of a key the time of the
 +  // native one. GTK leaves each the moment at which it was made.
-+  if (MaskConfig::ClaimedOS() != MaskConfig::SpoofedOS::None) {
++  if (aKeyEvent.mWidget &&
++      MaskConfig::ClaimedOS() != MaskConfig::SpoofedOS::None) {
 +    aKeyEvent.AssignEventTime(static_cast<nsWindow*>(aKeyEvent.mWidget.get())
 +                                  ->GetWidgetEventTime(aGdkKeyEvent->time));
 +  }
  
    switch (aGdkKeyEvent->keyval) {
      case GDK_Shift_L:
-@@ -2159,6 +2165,8 @@ void KeymapWrapper::InitKeyEventFromCommitString(
+@@ -2159,6 +2166,8 @@ void KeymapWrapper::InitKeyEventFromCommitString(
  
    guint modifierState = GetCurrentModifierState();
    InitInputEvent(aKeyEvent, modifierState);
