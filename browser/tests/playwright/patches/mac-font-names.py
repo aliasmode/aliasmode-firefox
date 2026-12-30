@@ -24,13 +24,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from helpers import font_folder, launch_kwargs  # noqa: E402
 
 FONT = Path(__file__).resolve().parent / "assets" / "picture-emoji" / "AppleColorEmoji.ttf"
-# The PostScript name, weight, width, italic, one width, file, number in the file, number of families, families, names.
-TABLE = "\t".join(["AppleColorEmoji", "900", "100", "0", "1", FONT.name, "0", "2", "Apple Color Emoji", "Zweite Familie",
-                   "Name in the Table", "Ein Zweiter Name"]) + "\n"
-# The font of a family that does not exist: the same with another name, the first in the list.
+# The font of a family that does not exist: the same with another name and half as wide.
 OTHER = "AnderColorEmoji.ttf"
+# The PostScript name, weight, width, italic, one width, file, number in the file, number of families, families, names.
+TABLE = [
+    ["AppleColorEmoji", "900", "100", "0", "1", FONT.name, "0", "2", "Apple Color Emoji", "Zweite Familie",
+     "Name in the Table", "Ein Zweiter Name"],
+    ["AnderColorEmoji", "400", "100", "0", "1", OTHER, "0", "1", "Ander Color Emoji", "Ander Color Emoji"],
+]
 # The families that the page may use.
-FAMILIES = ["Apple Color Emoji", "Zweite Familie"]
+FAMILIES = ["Apple Color Emoji", "Zweite Familie", "Ander Color Emoji"]
 PAGE = b"<!doctype html><title>NAMES</title>"
 PROBE = """async () => {
   const x = document.createElement("canvas").getContext("2d", {willReadFrequently: true});
@@ -45,7 +48,7 @@ PROBE = """async () => {
   field.style = "font: 32px 'Apple Color Emoji'; padding: 0; border: 0";
   out.field = field.getBoundingClientRect().width;
   const space = (family) => {
-    x.font = `32px '${family}'`;
+    x.font = `32px '${family}', 'Ander Color Emoji'`;
     const {fontBoundingBoxAscent, width} = x.measureText(" ");
     return `${fontBoundingBoxAscent} ${width}`;
   };
@@ -75,13 +78,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
 def copy_of_font(name: str) -> bytes:
     """The font with the family name of its file; its widest glyph, says the font, is two em."""
     font = FONT.read_bytes()
+    numbers = {b"hhea": (10, 1600)}
     if name != FONT.name:
+        numbers[b"hmtx"] = (0, 400)
         for encoding in ("ascii", "utf-16-be"):
             font = font.replace("Apple".encode(encoding), name[:5].encode(encoding))
-    records = range(12, 12 + 16 * int.from_bytes(font[4:6], "big"), 16)
-    record = next(at for at in records if font[at:at + 4] == b"hhea")
-    place = int.from_bytes(font[record + 8:record + 12], "big") + 10
-    return font[:place] + (1600).to_bytes(2, "big") + font[place + 2:]
+    for record in range(12, 12 + 16 * int.from_bytes(font[4:6], "big"), 16):
+        offset, number = numbers.get(font[record:record + 4], (0, None))
+        if number:
+            place = int.from_bytes(font[record + 8:record + 12], "big") + offset
+            font = font[:place] + number.to_bytes(2, "big") + font[place + 2:]
+    return font
 
 
 def main() -> int:
@@ -98,7 +105,8 @@ def main() -> int:
             for name in (FONT.name, OTHER):
                 (Path(folder) / name).write_bytes(copy_of_font(name))
             if table:
-                (Path(folder) / "mac-names.tsv").write_text(TABLE, encoding="utf-8", newline="\n")
+                rows = "".join("\t".join(row) + "\n" for row in TABLE)
+                (Path(folder) / "mac-names.tsv").write_text(rows, encoding="utf-8", newline="\n")
             options = font_folder(Path(folder).resolve())
             with Camoufox(**launch_kwargs(os="macos", fonts=FAMILIES, canvas_noise=False, i_know_what_im_doing=True, **options)) as browser:
                 page = browser.new_page()
