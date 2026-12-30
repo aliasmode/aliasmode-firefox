@@ -25,11 +25,11 @@ Firefox has it in its package on those systems and not on macOS, where a page of
 Windows identity missed the family "Twemoji Mozilla".
 
 macOS, revision 3: every font file a macOS 15 installs (--macos,
-/System/Library/Fonts of a macos-15-intel runner), without DecoType Nastaleeq Urdu
-(33 MB, used for one character). Many files of the r4 set were those of an older
-macOS (another San Francisco, New York, Kohinoor Bangla, Mukta Mahee), and its
-emoji were a reduced copy of Apple's: 256 colours in one size, so no Mac drew them.
-Three files are not as they are on the Mac:
+/System/Library/Fonts of a macos-15-intel runner). Many files of the r4 set were
+those of an older macOS (another San Francisco, New York, Kohinoor Bangla, Mukta
+Mahee), and its emoji were a reduced copy of Apple's: 256 colours in one size, so no
+Mac drew them.
+Four files are not as they are on the Mac:
 - AppleColorEmoji.ttf is the first face of Apple Color Emoji.ttc, with a picture
   for each emoji that macOS mirrors by itself (with_mirrored_pictures).
 - PingFang.ttc is still of the r4 set. It gets the characters and widths of
@@ -37,6 +37,8 @@ Three files are not as they are on the Mac:
   (with_new_pingfang).
 - NISC18030.ttf (GB18030 Bitmap) has the sizes of its letters, but not their pictures,
   which stand in tables that only Core Text reads (with_sizes_only).
+- DecoTypeNastaleeqUrdu.ttc (33 MB) has only the character that a Mac takes it for
+  (with_one_character).
 A face whose only full-Unicode cmap is a Unicode-platform format 12 subtable
 (Geneva, Apple Symbols, Big Caslon, STHeiti) gets a (3,10) copy of it. Firefox
 reads that subtable only on macOS (gfxFontUtils.cpp, FindPreferredSubtable), so
@@ -75,6 +77,7 @@ import tempfile
 import urllib.request
 import zipfile
 
+from fontTools import subset
 from fontTools.fontBuilder import FontBuilder
 from fontTools.ttLib import TTCollection, TTFont, newTable
 from fontTools.ttLib.tables import otTables
@@ -322,12 +325,25 @@ def with_sizes_only(data):
     return out.getvalue()
 
 
+def with_one_character(data, character):
+    """A font file cut down to one character, for fonts that a Mac hides and takes for nothing else."""
+    font = TTCollection(io.BytesIO(data), recalcTimestamp=False)
+    for face in font.fonts:
+        cutter = subset.Subsetter(subset.Options(layout_features=[], name_IDs=['*'], notdef_outline=True))
+        cutter.populate(unicodes=[character])
+        cutter.subset(face)
+    out = io.BytesIO()
+    font.save(out)
+    return out.getvalue()
+
+
 def macos_files(ref, directory):
     files = mac_files(directory)
     old = dict(font_files(ref, 'macos'))
     files['AppleColorEmoji.ttf'] = with_mirrored_pictures(files.pop('Apple Color Emoji.ttc'))
     files['PingFang.ttc'] = with_new_pingfang(old['PingFang.ttc'], files.pop('PingFangUI.ttc'))
     files['NISC18030.ttf'] = with_sizes_only(files['NISC18030.ttf'])
+    files['DecoTypeNastaleeqUrdu.ttc'] = with_one_character(files['DecoTypeNastaleeqUrdu.ttc'], 0x061D)
     for name, data in files.items():
         files[name] = for_every_system(data)
         if files[name] is not data:

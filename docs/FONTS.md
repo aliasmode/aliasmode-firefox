@@ -35,7 +35,7 @@ Revision 3 changed the Windows and the macOS pack; the Linux pack stays at 2:
   fonts that macOS uses for the letters its system font has not. Only PingFang is
   still of the r4 set, because no other system can draw Apple's outlines; it has the
   characters, the widths and the faces for Macau of macOS 15.
-  `DecoTypeNastaleeqUrdu.ttc` (33 MB, used for one character) is left out. Locally:
+  `DecoTypeNastaleeqUrdu.ttc` (33 MB) has only the one character that a Mac takes it for. Locally:
   `make font-packs macos_fonts=<folder> macos_fonts_source=<macOS version>`.
 - The emoji font is Apple's, 193 MB of pictures in nine sizes. The r4 set had them
   in one size and 256 colours, so no Mac drew them that way, and they ended at Emoji

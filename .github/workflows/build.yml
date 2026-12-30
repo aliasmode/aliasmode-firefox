@@ -77,8 +77,8 @@ jobs:
           compression-level: 0
 
   macos-fonts:
-    # The font files of a current macOS 15, without a large one that the pack does
-    # not need. Only the copy runs on a Mac: the packs are built on Linux.
+    # The font files of a current macOS 15. Only the copy runs on a Mac: the packs
+    # are built on Linux.
     if: ${{ inputs.font_packs }}
     runs-on: macos-15-intel
     outputs:
@@ -88,7 +88,7 @@ jobs:
         id: copy
         run: |
           mkdir macos-fonts
-          find /System/Library/Fonts -type f ! -name 'DecoTypeNastaleeqUrdu.ttc' -exec cp {} macos-fonts/ \;
+          find /System/Library/Fonts -type f -exec cp {} macos-fonts/ \;
           cp /System/Library/PrivateFrameworks/FontServices.framework/Resources/Reserved/PingFangUI.ttc macos-fonts/
           ls -l macos-fonts
           echo "source=macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion)), runner image $ImageOS $ImageVersion" >> "$GITHUB_OUTPUT"
