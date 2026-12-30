@@ -1,12 +1,13 @@
-AliasMode: Linux decodes AAC, H.264 and HEVC without the system's FFmpeg.
+AliasMode: Linux plays AAC, H.264 and HEVC and records H.264 without the system's FFmpeg.
 
-Windows and macOS have these decoders, and Firefox asks the system for them. On
+Windows and macOS have these codecs, and Firefox asks the system for them. On
 Linux it looks for the system's libavcodec, which a server or a fresh desktop
 does not have. There a page of a Windows or macOS identity saw "" for
 canPlayType("audio/aac") and 16 other types that every Firefox of these systems
-plays, and videos had no sound. The Linux package now has a library with these
-three decoders (scripts/build-avcodec.sh). A libavcodec of the system still
-comes first: it also uses the decoders of the graphics card.
+plays, videos had no sound, and VideoEncoder supported no H.264. The Linux
+package now has a library with these three decoders and OpenH264's encoder
+(scripts/build-avcodec.sh). A libavcodec of the system still comes first: it also
+uses the decoders of the graphics card.
 
 diff --git a/dom/media/platforms/ffmpeg/FFmpegRuntimeLinker.cpp b/dom/media/platforms/ffmpeg/FFmpegRuntimeLinker.cpp
 --- a/dom/media/platforms/ffmpeg/FFmpegRuntimeLinker.cpp

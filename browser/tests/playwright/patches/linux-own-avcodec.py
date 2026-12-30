@@ -1,16 +1,18 @@
 r"""
-A Linux computer without FFmpeg decodes AAC, H.264 and HEVC like Windows and macOS.
+A Linux computer without FFmpeg plays AAC, H.264 and HEVC and records H.264 like Windows and macOS.
 
-Firefox takes these decoders from the system. On Linux that is libavcodec, which
+Firefox takes these codecs from the system. On Linux that is libavcodec, which
 a server or a fresh desktop does not have, and Firefox knows it two seconds after
 its start: canPlayType("audio/aac") changes from "maybe" to "", which no Firefox
-on Windows or macOS says. The Linux package has a library with the three decoders
-for this case (linux-own-avcodec.patch, scripts/build-avcodec.sh).
+on Windows or macOS says. VideoEncoder.isConfigSupported() said no to every H.264
+configuration there. The Linux package has a library with the three decoders and
+an H.264 encoder for this case (linux-own-avcodec.patch, scripts/build-avcodec.sh).
 
 EXPECTED: stock Firefox 159.0.1 on Windows 11 and on macOS 15.
 What PASS means: an identity of Windows and one of macOS give these answers five
-seconds after the start of the browser, and decodeAudioData() gives the tone that
-is in the AAC file. On a host with an own libavcodec Firefox uses that one.
+seconds after the start of the browser, decodeAudioData() gives the tone that is in
+the AAC file, and a VideoEncoder makes one H.264 chunk of one picture. On a host with
+an own libavcodec Firefox uses that one.
 
     python browser/tests/playwright/patches/linux-own-avcodec.py
 """
@@ -22,6 +24,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from helpers import launch_kwargs  # noqa: E402
 
+# WebCodecs needs a secure page.
+ORIGIN = "https://camoufox.test/"
 EXPECTED = {
     "audio/aac": "maybe",
     'audio/mp4; codecs="mp4a.40.2"': "probably",
@@ -49,6 +53,17 @@ PROBE = r"""async ([types, tone]) => {
     out.peak = samples.reduce((a, b) => Math.max(a, Math.abs(b)), 0);
     out.waves = samples.filter((v, i) => i && v >= 0 && samples[i - 1] < 0).length;
   } catch (e) { out.error = String(e); }
+  try {
+    out.chunks = 0;
+    const encoder = new VideoEncoder({output: () => { out.chunks++; }, error: () => {}});
+    encoder.configure({codec: "avc1.42E01F", width: 64, height: 64});
+    const picture = new OffscreenCanvas(64, 64);
+    picture.getContext("2d").fillRect(0, 0, 32, 32);
+    const frame = new VideoFrame(picture, {timestamp: 0});
+    encoder.encode(frame);
+    frame.close();
+    await encoder.flush();
+  } catch (e) { out.recording = String(e); }
   return out;
 }"""
 
@@ -63,7 +78,8 @@ def main() -> int:
     for claimed in ("windows", "macos"):
         with Camoufox(**launch_kwargs(os=claimed)) as browser:
             page = browser.new_page()
-            page.goto("about:blank")
+            page.route(ORIGIN, lambda route: route.fulfill(content_type="text/html", body="x"))
+            page.goto(ORIGIN)
             page.evaluate(PROBE, [list(EXPECTED), TONE])
             page.wait_for_timeout(5000)
             got = page.evaluate(PROBE, [list(EXPECTED), TONE])
@@ -71,12 +87,14 @@ def main() -> int:
         # 440 waves a second in 2,400 of 44,100 samples.
         if not (22 <= got.get("waves", 0) <= 26 and 0.3 < got.get("peak", 0) < 0.7):
             wrong["the tone"] = got.get("error") or f"{got['waves']} waves, peak {got['peak']:.2f}"
+        if got["chunks"] != 1:
+            wrong["the H.264 recording"] = got.get("recording") or f"{got['chunks']} chunks"
         print(f"  {claimed}: {len(EXPECTED) - len([t for t in wrong if t in EXPECTED])}/{len(EXPECTED)} answers of stock Firefox")
         if wrong:
             failed += 1
             print(f"FAIL: {wrong}")
     if not failed:
-        print("PASS: AAC, H.264 and HEVC play as on Windows and macOS.")
+        print("PASS: AAC, H.264 and HEVC play and H.264 is recorded as on Windows and macOS.")
     return int(bool(failed))
 
 
