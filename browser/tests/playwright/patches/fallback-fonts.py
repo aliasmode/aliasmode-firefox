@@ -6,6 +6,7 @@ They name a family, and its face for the style of the text counts if it has the
 character. Otherwise the first fitting font of all counts (zzz-identity-fonts-
 fallback.patch). In the font packs of this guard the first family of the alphabet has
 every character, and the slanted face of the system's font has none, so both ways show.
+Core Text names Lucida Grande, about which it is asked, for all that this font has.
 
 And only macOS reads the characters beyond U+FFFF that a font lists for the Unicode
 platform alone, as PingFang and Songti do (zzz-identity-font-numbers.patch).
@@ -43,12 +44,21 @@ FACES = {
         ("Thousand", "Thousand", False, 0),
     ],
 }
-MISSING = {
-    "macos": ({"100px Thousand": "\ua71b\U00011005\u2095", "italic 100px Thousand": "\u2095"}, [61, 62, 63, 64]),
-    "windows": ({"100px Thousand": "\ua71b", "italic 100px Thousand": "\ua71b"}, [61, 64]),
-}
+# Each case: OS, faces, texts, and the widths of their characters.
+MISSING = [
+    (
+        "macos",
+        FACES["macos"],
+        {"100px Thousand": "\ua71b\U00011005\u2095", "italic 100px Thousand": "\u2095"},
+        [61, 62, 63, 64],
+    ),
+    ("macos", [*FACES["macos"], ("Family05", "Lucida Grande", False, 65)], {"100px Thousand": "\ua71b"}, [65]),
+    ("windows", FACES["windows"], {"100px Thousand": "\ua71b", "italic 100px Thousand": "\ua71b"}, [61, 64]),
+]
+# In an Arabic page the lists of Firefox name no font of these packs for a symbol.
 PROBE = """(texts) => {
-  const x = document.createElement("canvas").getContext("2d");
+  document.documentElement.lang = "ar";
+  const x = document.body.appendChild(document.createElement("canvas")).getContext("2d");
   return Object.entries(texts).flatMap(([font, text]) => {
     x.font = font;
     return [...text].map((letter) => Math.round(x.measureText(letter).width));
@@ -71,9 +81,9 @@ def make_font(name: str, slanted: bool, width: int) -> bytes:
     return font
 
 
-def make_pack(folder: Path, os: str) -> None:
+def make_pack(folder: Path, os: str, faces: list) -> None:
     table = ""
-    for number, (name, family, slanted, width) in enumerate(FACES[os]):
+    for number, (name, family, slanted, width) in enumerate(faces):
         (folder / f"{number}.ttf").write_bytes(make_font(name, slanted, width))
         table += "\t".join([name, "400", "100", str(int(slanted)), "0", f"{number}.ttf", "0", "1", family]) + "\n"
     if os == "macos":  # see mac-font-names.py
@@ -102,13 +112,13 @@ def main() -> int:
         if got[0] != 90 or (got[1] == 90) != (os == "macos"):
             failures += 1
             print(f"FAIL {os} {'reads' if os == 'macos' else 'does not read'} the characters beyond U+FFFF there")
+    for os, faces, texts, want in MISSING:
         # Windows asks its own DirectWrite, which knows no font pack.
         if os == "windows" and sys.platform == "win32":
             continue
-        texts, want = MISSING[os]
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
-            make_pack(Path(folder), os)
-            got = widths(os, folder, sorted({face[1] for face in FACES[os]}), texts)
+            make_pack(Path(folder), os, faces)
+            got = widths(os, folder, sorted({face[1] for face in faces}), texts)
         print(f"  {os}, characters that no list has: {got}")
         if got != want:
             failures += 1

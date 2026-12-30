@@ -21,7 +21,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
  
  #define LOG_FONTLIST(args) \
    MOZ_LOG(gfxPlatform::GetLog(eGfxLog_fontlist), LogLevel::Debug, args)
-@@ -1418,13 +1419,267 @@ already_AddRefed<gfxFont> gfxPlatformFontList::SystemFindFontForChar(
+@@ -1418,13 +1419,290 @@ already_AddRefed<gfxFont> gfxPlatformFontList::SystemFindFontForChar(
  
  #define NUM_FALLBACK_FONTS 8
  
@@ -60,6 +60,8 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
 +    {Script::GURMUKHI, "Nirmala UI"},
 +    {Script::KANNADA, "Nirmala UI"},
 +    {Script::MALAYALAM, "Nirmala UI"},
++    {Script::SINHALA, "Nirmala UI"},
++    {Script::BUGINESE, "Leelawadee UI"},
 +    {Script::ORIYA, "Nirmala UI"},
 +    {Script::TAMIL, "Nirmala UI"},
 +    {Script::TELUGU, "Nirmala UI"},
@@ -165,6 +167,17 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
 +    {0x051A, 0x051D, "Menlo"},
 +    {0x051E, 0x0523, "Bradley Hand"},
 +    {0x1CD0, 0x1CF9, "Tamil Sangam MN"},
++    {0x1D81, 0x1D81, "STIX Two Math"},
++    {0x1D84, 0x1D84, "STIX Two Math"},
++    {0x1D85, 0x1D85, "Menlo"},
++    {0x1D8A, 0x1D8A, "STIX Two Math"},
++    {0x1D8D, 0x1D8E, "STIX Two Math"},
++    {0x1D98, 0x1D98, "STIX Two Math"},
++    {0x1D80, 0x1D9A, "Arial"},
++    {0x1DA3, 0x1DA3, "Euphemia UCAS"},
++    {0x1DB8, 0x1DB8, "Arial"},
++    {0x1D9B, 0x1DBE, "Menlo"},
++    {0x1DBF, 0x1DC1, "Helvetica"},
 +    {0x1E9C, 0x1E9D, "STIX Two Math"},
 +    {0x1E9E, 0x1E9E, "Tamil Sangam MN"},
 +    {0x1E9F, 0x1E9F, "Menlo"},
@@ -176,6 +189,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
 +    {0x2DE0, 0x2DFF, "Bradley Hand"},
 +    {0x2E3A, 0x2E3B, "-apple-system"},
 +    {0xA640, 0xA69F, "Bradley Hand"},
++    {0xA717, 0xA71A, "Helvetica"},
 +    {0xA71B, 0xA71F, "Menlo"},
 +    {0xA727, 0xA727, "STIX Two Math"},
 +    {0xA730, 0xA731, "-apple-system"},
@@ -253,16 +267,25 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
 +                                  nsTArray<const char*>& aFontList) {
 +  if (aOS == MaskConfig::SpoofedOS::Windows) {
 +    // DirectWrite has other first choices for a few blocks: compatibility
-+    // ideographs and forms, small forms; description characters and strokes.
++    // ideographs and forms, small forms; description characters and strokes;
++    // Lao and Khmer; the svasti signs.
 +    if ((aCh >= 0xF900 && aCh <= 0xFAFF) || (aCh >= 0xFE30 && aCh <= 0xFE6F)) {
 +      aFontList.AppendElement("Microsoft JhengHei UI");
 +    } else if ((aCh >= 0x2FF0 && aCh <= 0x2FFF) ||
 +               (aCh >= 0x31C0 && aCh <= 0x31EF)) {
 +      aFontList.AppendElement("SimSun");
++    } else if ((aCh >= 0x0E80 && aCh <= 0x0EFF) ||
++               (aCh >= 0x1780 && aCh <= 0x17FF)) {
++      aFontList.AppendElement("Leelawadee UI");
++    } else if (aCh >= 0x0FD5 && aCh <= 0x0FD8) {
++      aFontList.AppendElement("Nirmala Text");
 +    }
 +    aFontList.AppendElements(kDirectWriteFallback,
 +                             std::size(kDirectWriteFallback));
 +  } else if (aOS == MaskConfig::SpoofedOS::MacOS) {
++    // The font that CoreTextFontList asks Core Text about: it names this one
++    // for each character that it has.
++    aFontList.AppendElement("Lucida Grande");
 +    for (const auto& font : kCoreTextFallback) {
 +      if (aCh >= font.mFirst && aCh <= font.mLast) {
 +        aFontList.AppendElement(font.mFamily);
@@ -291,7 +314,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
    GlobalFontMatch data(aCh, aNextCh, *aMatchStyle, aPresentation);
    FontVisibility level = aFontVisibilityProvider
                               ? aFontVisibilityProvider->GetFontVisibility()
-@@ -1453,9 +1708,16 @@ already_AddRefed<gfxFont> gfxPlatformFontList::CommonFontFallback(
+@@ -1453,9 +1731,16 @@ already_AddRefed<gfxFont> gfxPlatformFontList::CommonFontFallback(
    };
  
    if (SharedFontList()) {
@@ -310,7 +333,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
        if (!family || !IsVisibleToCSS(*family, level)) {
          continue;
        }
-@@ -1512,9 +1774,13 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
+@@ -1512,9 +1797,13 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
    // Let the platform choose, then hold its choice to the mask below; a blocked
    // family still drops through to the cmap scan, which is what the forced path
    // used to do for every character.
@@ -326,7 +349,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
    FontVisibility level = aFontVisibilityProvider
                               ? aFontVisibilityProvider->GetFontVisibility()
                               : FontVisibility::User;
-@@ -1568,6 +1834,41 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
+@@ -1568,6 +1857,41 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
      }
    }
  
