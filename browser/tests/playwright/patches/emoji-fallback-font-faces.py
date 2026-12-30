@@ -57,6 +57,9 @@ def most_mapped_font(psutil):
 
 
 def main() -> int:
+    if sys.platform != "linux":
+        print("SKIP: reads /proc/<pid>/maps")
+        return 0
     import psutil
     from camoufox.sync_api import Camoufox
 

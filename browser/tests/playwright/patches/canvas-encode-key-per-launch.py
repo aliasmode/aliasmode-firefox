@@ -49,7 +49,7 @@ def identity(seed: int) -> dict:
     """Launch options with one identity drawn once, as a profile keeps it."""
     from camoufox.utils import launch_options
     kwargs = dict(headless=True, os="linux", config={"aliasmode:canvasSeed": seed},
-                  i_know_what_im_doing=True)
+                  canvas_noise=False, i_know_what_im_doing=True)
     if os.environ.get("CAMOUFOX_EXECUTABLE_PATH"):
         kwargs["executable_path"] = os.environ["CAMOUFOX_EXECUTABLE_PATH"]
     return launch_options(**kwargs)
@@ -83,6 +83,10 @@ def main() -> int:
     port = server.server_address[1]
     try:
         options = identity(1234567)
+        # The first browser on a new Windows fills the system's font cache, and draws a few
+        # pixels of its letters unlike every later one, without a seed too.
+        if sys.platform == "win32":
+            encode(port, options)
         first, second = encode(port, options), encode(port, options)
     finally:
         server.shutdown()

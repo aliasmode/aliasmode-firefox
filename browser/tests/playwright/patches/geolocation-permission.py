@@ -89,7 +89,9 @@ async def main() -> int:
              "geo.provider.network.url": f"{origin}/geo",
              "geo.provider.network.timeToWaitBeforeSending": 0,
              "geo.provider.use_geoclue": False,
-             # The system's own services ask the user first, and nobody answers in a test.
+             # The system's own services ask the user first, and nobody answers in a test. So does
+             # Firefox where Windows has its location service switched off.
+             "geo.prompt.open_system_prefs": False,
              "geo.provider.use_corelocation": False,
              "geo.provider.ms-windows-location": False}
     failures = []

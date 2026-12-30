@@ -242,13 +242,18 @@ def main() -> int:
     port = server.server_address[1]
     failed = []
     try:
-        with Camoufox(executable_path=str(resolve_binary()), headless=True, os="linux") as browser:
-            page = browser.new_page()
-            shared, names = same_process(page, port)
-            print(f"{'FAIL' if shared else 'ok'}  the other site's frame has its own process {names if shared else ''}")
-            if shared:
-                failed.append("site isolation")
-            page.close()
+        # Where Windows has its location service switched off, Firefox asks the user before a page gets an answer.
+        with Camoufox(executable_path=str(resolve_binary()), headless=True, os="linux",
+                      firefox_user_prefs={"geo.prompt.open_system_prefs": False}) as browser:
+            if sys.platform == "linux":
+                page = browser.new_page()
+                shared, names = same_process(page, port)
+                print(f"{'FAIL' if shared else 'ok'}  the other site's frame has its own process {names if shared else ''}")
+                if shared:
+                    failed.append("site isolation")
+                page.close()
+            else:
+                print("SKIP  the other site's frame has its own process: read from /proc")
             page = browser.new_page()
             page.set_default_timeout(15_000)
             try:
