@@ -56,6 +56,7 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
         "identity-astc",
         "identity-math",
         "identity-pow",
+        "identity-refused-connections",
         "ipv4-only-network",
         "accept-languages-stock",
         "locale-explicit-names",

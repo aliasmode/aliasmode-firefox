@@ -1,0 +1,153 @@
+AliasMode: a refused connection takes the time it takes on the OS a page is told.
+
+Windows asks a port that refuses four more times, each 500 ms after the answer,
+and only then reports the refusal, so a closed port of the computer itself takes
+two seconds. Linux and macOS report the first answer. A page can time that with
+any fetch or WebSocket. A Windows identity on Linux or macOS now waits as long,
+for a server that refuses too, and on Windows an identity of another OS learns at
+once that a port of the computer is closed. localhost has both its addresses for
+an identity of another OS, as on every Windows and macOS computer; the hosts file
+of a Linux computer often names only 127.0.0.1.
+
+diff --git a/netwerk/base/nsSocketTransport2.cpp b/netwerk/base/nsSocketTransport2.cpp
+--- a/netwerk/base/nsSocketTransport2.cpp
++++ b/netwerk/base/nsSocketTransport2.cpp
+@@ -6,6 +6,7 @@
+ 
+ #include <algorithm>
+ 
++#include "MaskConfig.hpp"
+ #include "MockNetworkLayer.h"
+ #include "MockNetworkLayerController.h"
+ #include "NSSErrorsService.h"
+@@ -1629,6 +1630,16 @@ nsresult nsSocketTransport::InitiateSocket() {
+       NS_WARNING("Socket could not be set non-blocking!");
+       return NS_ERROR_FAILURE;
+     }
++    // AliasMode: Linux and macOS report a closed port of this computer at once.
++    // Windows asks it again for two seconds, unless told not to.
++    if (mNetAddr.IsLoopbackAddr() &&
++        MaskConfig::ClaimedOS() != MaskConfig::SpoofedOS::None) {
++      TCP_INITIAL_RTO_PARAMETERS once{TCP_INITIAL_RTO_DEFAULT_RTT,
++                                      TCP_INITIAL_RTO_NO_SYN_RETRANSMISSIONS};
++      DWORD bytes = 0;
++      WSAIoctl(osfd, SIO_TCP_INITIAL_RTO, &once, sizeof(once), nullptr, 0,
++               &bytes, nullptr, nullptr);
++    }
+   }
+ #endif
+ 
+@@ -1677,6 +1688,7 @@ nsresult nsSocketTransport::InitiateSocket() {
+   }
+ #endif
+ 
++  mConnectStart = TimeStamp::Now();
+   // Camoufox: fail as the kernel of a host with no IPv6 route does.
+   if (mNetAddr.IsUnreachableOnIPv4OnlyNetwork()) {
+     PR_SetError(PR_NETWORK_UNREACHABLE_ERROR, 0);
+@@ -1751,11 +1763,37 @@ nsresult nsSocketTransport::InitiateSocket() {
+       if ((rv == NS_ERROR_CONNECTION_REFUSED) && !mProxyHost.IsEmpty()) {
+         rv = NS_ERROR_PROXY_CONNECTION_REFUSED;
+       }
++      if (DelayRefusal(code, rv)) {
++        rv = NS_OK;
++      }
+     }
+   }
+   return rv;
+ }
+ 
++// AliasMode: a page can time a refused connection. Windows asks the port again
++// four times, each 500 ms after the last answer, and only then reports the
++// refusal. Linux and macOS report the first one, so there the socket of a
++// Windows identity stays idle for as long as Windows would ask.
++bool nsSocketTransport::DelayRefusal(PRErrorCode aCode, nsresult aReason) {
++  if (aCode != PR_CONNECT_REFUSED_ERROR ||
++      MaskConfig::ClaimedOS() != MaskConfig::SpoofedOS::Windows) {
++    return false;
++  }
++  const double answer = (TimeStamp::Now() - mConnectStart).ToMilliseconds();
++  mPollFlags = 0;
++  return NS_SUCCEEDED(NS_DelayedDispatchToCurrentThread(
++      NS_NewRunnableFunction("nsSocketTransport::DelayRefusal",
++                             [self = RefPtr{this}, aReason] {
++                               if (self->mAttached &&
++                                   self->mState == STATE_CONNECTING &&
++                                   NS_SUCCEEDED(self->mCondition)) {
++                                 self->mCondition = aReason;
++                               }
++                             }),
++      uint32_t(4 * (500 + answer))));
++}
++
+ bool nsSocketTransport::RecoverFromError() {
+   NS_ASSERTION(NS_FAILED(mCondition), "there should be something wrong");
+ 
+@@ -2363,6 +2401,9 @@ void nsSocketTransport::OnSocketReady(PRFileDesc* fd, int16_t outFlags) {
+ #endif
+         SOCKET_LOG(("  connection failed! [reason=%" PRIx32 "]\n",
+                     static_cast<uint32_t>(mCondition)));
++        if (DelayRefusal(code, mCondition)) {
++          mCondition = NS_OK;
++        }
+       }
+     }
+   } else if ((mState == STATE_CONNECTING) && gIOService->IsNetTearingDown()) {
+diff --git a/netwerk/base/nsSocketTransport2.h b/netwerk/base/nsSocketTransport2.h
+--- a/netwerk/base/nsSocketTransport2.h
++++ b/netwerk/base/nsSocketTransport2.h
+@@ -13,6 +13,7 @@
+ 
+ #include "mozilla/Atomics.h"
+ #include "mozilla/Mutex.h"
++#include "mozilla/TimeStamp.h"
+ #include "mozilla/glean/NetwerkMetrics.h"
+ #include "mozilla/net/DNS.h"
+ #include "nsASocketHandler.h"
+@@ -285,6 +286,11 @@ class nsSocketTransport final : public nsASocketHandler,
+   nsresult InitiateSocket();
+   bool RecoverFromError();
+ 
++  // AliasMode: whether a refused connection keeps waiting, as on Windows, and
++  // reports aReason later.
++  bool DelayRefusal(PRErrorCode aCode, nsresult aReason);
++  TimeStamp mConnectStart;
++
+   void OnMsgInputPending() {
+     MOZ_ASSERT(OnSocketThread(), "not on socket thread");
+     if (mState == STATE_TRANSFERRING) {
+diff --git a/netwerk/dns/GetAddrInfo.cpp b/netwerk/dns/GetAddrInfo.cpp
+--- a/netwerk/dns/GetAddrInfo.cpp
++++ b/netwerk/dns/GetAddrInfo.cpp
+@@ -24,6 +24,7 @@
+ 
+ #include <algorithm>
+ 
++#include "MaskConfig.hpp"
+ #include "mozilla/ClearOnShutdown.h"
+ #include "mozilla/Logging.h"
+ #include "mozilla/StaticMutex.h"
+@@ -283,6 +284,23 @@ _GetAddrInfo_Portable(const nsACString& aCanonHost, uint16_t aAddressFamily,
+   }
+ #endif
+ 
++  // AliasMode: localhost has both addresses on Windows and macOS. The hosts
++  // file of a Linux computer may name only one, or others too.
++  if (aCanonHost.EqualsLiteral("localhost") &&
++      MaskConfig::ClaimedOS() != MaskConfig::SpoofedOS::None) {
++    nsTArray<NetAddr> addresses;
++    if (aAddressFamily != PR_AF_INET) {
++      (void)addresses.AppendElement()->InitFromString("::1"_ns);
++    }
++    if (!disableIPv4) {
++      (void)addresses.AppendElement()->InitFromString("127.0.0.1"_ns);
++    }
++    RefPtr<AddrInfo> both = new AddrInfo(aCanonHost, DNSResolverType::Native, 0,
++                                         std::move(addresses));
++    both.forget(aAddrInfo);
++    return NS_OK;
++  }
++
+   LOG("Resolving %s using PR_GetAddrInfoByName",
+       PromiseFlatCString(aCanonHost).get());
+   PRAddrInfo* prai = PR_GetAddrInfoByName(PromiseFlatCString(aCanonHost).get(),

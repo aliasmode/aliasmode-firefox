@@ -42,7 +42,7 @@ be listed there.
 | `media-codec-spoofing.patch` | `media:spoof_codecs` (bypasses `PDMFactory::Supports()` in `MP4Decoder`/`MatroskaDecoder` so `canPlayType()`/`isTypeSupported()` don't leak system codec libraries, and answers `decodingInfo()` to match) |
 | `media-device-spoofing.patch` | `mediaDevices:*` |
 | `navigator-spoofing.patch` | `navigator.*` |
-| `network-patches.patch` | `headers.*`, `navigator.userAgent` |
+| `network-patches.patch` | `headers.*`, `navigator.userAgent`, `network:ipv4Only` (`localhost` keeps both its addresses, as on a computer without an IPv6 network) |
 | `no-css-animations.patch` | `instantAnimations` |
 | `screen-spoofing.patch` | `screen.*` |
 | `system-ui-font-spoofing.patch` | `navigator.platform` |
@@ -100,6 +100,7 @@ upstream patches because their context is the fully patched tree.
 | `zzz-identity-astc.patch` | `webGl:supportedExtensions`, `webGl2:supportedExtensions` (where the WebGL context runs: with `WEBGL_compressed_texture_astc` in the list and no ASTC in the card, the three uploads give the card decoded RGBA8 pixels, and a macOS identity has both profiles; adds `dom/canvas/AstcDecoder.{h,cpp}`; needs `webgl-spoofing.patch` for the list and `webgl-stated-limits.patch` for `MaskConfig` in `WebGLContextValidate.cpp`) |
 | `zzz-identity-pow.patch` | `javascript.options.pow_library` pref (`Math.pow` of a macOS or Linux identity on another system: Firefox takes it from the C library. Adds `js/src/builtin/IdentityPow.{h,cpp}`; needs `windows-crt-math.patch` for the place in `Math.cpp` and for the tables of Arm's logarithm). With it and `javascript.options.use_ucrt_math` also the sign of the NaN of `Infinity % 2`; needs `cpu-vendor-estimates.patch` for that place |
 | `zzz-identity-math.patch` | `navigator.platform` (the last bit of `sin()`, `tan()` and the others in CSS, colors, SVG, DOMMatrix, canvas and pointer events, of `expf()` in small blurs, and of `powf()` and `cbrtf()` in the decoder of JPEG XL, as the C library of the claimed OS has it. Adds `camoucfg/ClaimedMath*.{h,cpp}` and `servo/components/style/claimed_math.rs`; needs `windows-crt-math.patch` for the functions of Windows) |
+| `zzz-identity-refused-connections.patch` | `navigator.platform` (how late a page learns that a port refuses a connection: the four retries of Windows on Linux and macOS, none for a port of the computer on Windows; `localhost` with both its addresses for an identity of another OS, whatever the hosts file says; needs `network-patches.patch` for the connect call and for `/camoucfg` in `netwerk/dns/moz.build`, and `zz-network-closed-loopback-ports.patch` for it in `netwerk/base/moz.build`) |
 | `zzz-identity-display-profile.patch` | `navigator.platform` (a Windows identity converts pictures with a color profile for the sRGB file of Windows; needs `font-hijacker.patch` for `/camoucfg` in `gfx/thebes/moz.build`) |
 | `zzz-identity-access-key.patch` | `navigator.platform` (`accessKeyLabel`) |
 | `zzz-identity-command-key.patch` | `navigator.platform` (the user's command key is the one of the claimed OS in key, mouse and touch events) |

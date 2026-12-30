@@ -92,7 +92,7 @@ index f2c6457003..1e402394ce 100644
    if (StaticPrefs::network_dns_disableIPv6() ||
 -      (flags & RESOLVE_DISABLE_IPV6)) {
 +      (flags & RESOLVE_DISABLE_IPV6) ||
-+      MaskConfig::GetBool("network:ipv4Only")) {
++      (MaskConfig::GetBool("network:ipv4Only") && !IsLoopbackHostname(host))) {
      return PR_AF_INET;
    }
  
