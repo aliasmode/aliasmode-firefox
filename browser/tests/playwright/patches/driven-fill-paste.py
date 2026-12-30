@@ -213,8 +213,10 @@ def main() -> int:
         failures.append(f"ElementHandle.fill did not click first: {handle_events[:3]}")
 
     mac_value, mac_events = probe_mac(binary)
-    mac_keys = [e[3:7] for e in mac_events if e[1] == "keydown"]
-    if mac_value != TEXT or mac_keys != [["Meta", "MetaLeft", False, True], ["v", "KeyV", False, True]]:
+    # macOS sends no keyup of a key while Command is held.
+    mac_keys = [[e[1], *e[3:7]] for e in mac_events if e[1].startswith("key")]
+    if mac_value != TEXT or mac_keys != [["keydown", "Meta", "MetaLeft", False, True], ["keydown", "v", "KeyV", False, True],
+                                         ["keyup", "Meta", "MetaLeft", False, False]]:
         failures.append(f"macOS identity: field {mac_value!r}, keys {mac_keys}")
 
     one, other = probe_shared_process(binary)

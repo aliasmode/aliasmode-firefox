@@ -6,7 +6,10 @@ in src: local() by other names than Firefox reads in the file. The mac-names.tsv
 the font pack has them, one line for each font (zzz-identity-font-names.patch). The
 table of this guard gives its font a heavy weight, so Firefox does not make it
 bolder, one width, so a text field gets no room for wider glyphs, a second family
-name, and two names in place of the file's. Without the table the file counts.
+name, and two names in place of the file's. Without the table the file counts. The
+names are there from the start: on Windows, Firefox reads the names of the files only
+after a minute, and before that it looks for a local() name in the families that start
+with the same letter.
 
     python browser/tests/playwright/patches/mac-font-names.py
 """
@@ -41,18 +44,19 @@ PROBE = """async () => {
   const field = document.body.appendChild(document.createElement("input"));
   field.style = "font: 32px 'Apple Color Emoji'; padding: 0; border: 0";
   out.field = field.getBoundingClientRect().width;
-  const ascent = (family) => {
-    x.font = `32px ${family}`;
-    return x.measureText(" ").fontBoundingBoxAscent;
+  const space = (family) => {
+    x.font = `32px '${family}'`;
+    const {fontBoundingBoxAscent, width} = x.measureText(" ");
+    return `${fontBoundingBoxAscent} ${width}`;
   };
-  out.families = ["Apple Color Emoji", "Zweite Familie", "Keine Familie"].map((name) => ascent(`'${name}'`));
+  out.families = ["Zweite Familie", "Keine Familie"].map((name) => space(name) === space("Apple Color Emoji"));
   for (const name of ["name in the table", "Ein Zweiter Name", "Apple Color Emoji", "AppleColorEmoji"])
     try { await new FontFace("probe", `local("${name}")`).load(); out.names.push(name); } catch (e) {}
   return out;
 }"""
 WANT = {
-    True: {"normal": 32, "bold": 32, "families": [32, 32, 28], "field": 640, "names": ["name in the table", "Ein Zweiter Name"]},
-    False: {"normal": 32, "bold": 33, "families": [32, 28, 28], "field": 700, "names": ["Apple Color Emoji", "AppleColorEmoji"]},
+    True: {"normal": 32, "bold": 32, "families": [True, False], "field": 640, "names": ["name in the table", "Ein Zweiter Name"]},
+    False: {"normal": 32, "bold": 33, "families": [False, False], "field": 700, "names": ["Apple Color Emoji", "AppleColorEmoji"]},
 }
 
 
@@ -81,6 +85,9 @@ def copy_of_font(name: str) -> bytes:
 
 
 def main() -> int:
+    if sys.platform == "darwin":
+        print("SKIP: a Mac names and draws its fonts itself")
+        return 0
     from camoufox.sync_api import Camoufox
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)

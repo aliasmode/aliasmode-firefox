@@ -11,7 +11,8 @@ Linux and macOS:
 - getModifierState('Accel') is that key, in the events a script makes too.
 
 The guard presses the command key of this computer under each identity and reads
-it as the page does. Firefox works with the real key, so the text is selected. A
+it as the page does. Firefox works with the real key, so the text is selected. In
+a macOS identity it also presses Command itself, as a script for a Mac does. A
 wheel event with Control is a pinch on every OS and stays. An event that a script
 makes has the keys the script wrote, and a browser's event that a script
 dispatches again has the keys it had.
@@ -58,6 +59,8 @@ def probe(binary, os_name):
         page.mouse.wheel(0, 1)
         page.wait_for_timeout(300)
         page.keyboard.up("Control")
+        if os_name == "macos":
+            page.keyboard.press("Meta+Shift+Z")
         return {
             "seen": page.evaluate("mw:() => seen"),
             "again": again,
@@ -93,6 +96,8 @@ def main() -> int:
         wanted = [*press("a", "KeyA", 65), *press("z" if mac else "Z", "KeyZ", 90),
                   *press("Enter", "Enter", 13, keypress=not mac)]
         expect("a press", keys[: len(wanted)], wanted)
+        if mac:
+            expect("a press of Command", keys[-3:], press("z", "KeyZ", 90))
         click = ["click", "", "", 0, *held]
         expect("a click", [event for event in seen if event[0] == "click"], [click])
         expect("the click dispatched again", result["again"], [click, click, False])

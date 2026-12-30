@@ -14,11 +14,14 @@ with a high underline. For macOS the families, the weight, the width and the
 slant of a font, whether all its glyphs have one width, and its names for local()
 are in the mac-names.tsv of the font pack, because Core Text has its own for many
 fonts. On Windows DirectWrite gets all of it from this table and opens no file
-for it, which took each process 8 s for the 695 fonts of the font pack. Families
-with a leading dot, and the system font by its name, are hidden from pages. On a
-Mac, Firefox registers Apple's fonts
-for more languages at start; for such an identity it does not, because Core Text
-then opened Apple's Arial Bold, and 32 others, in place of the font pack's.
+for it, which took each process 8 s for the 695 fonts of the font pack, and
+local() has the names of the table from the start; Firefox reads those of files
+after a minute. On a Mac a page finds a family by a name with a style, "Segoe UI
+Light", the first time it asks, by the lookup Firefox has for Windows. Families with
+a leading dot, and the system font by its name, are hidden from pages. A Mac also
+registers Apple's fonts for more languages at Firefox's start; for such an identity
+it does not, because Core Text then opened Apple's Arial Bold, and 32 others, in
+place of the font pack's.
 Identities of the host's own OS, and the browser's own windows, are as before.
 
 diff --git a/gfx/thebes/CoreTextFontList.cpp b/gfx/thebes/CoreTextFontList.cpp
@@ -302,6 +305,22 @@ diff --git a/gfx/thebes/SharedFontList.cpp b/gfx/thebes/SharedFontList.cpp
        facePtrs[i] = fp;
        if (initData->mCharMap) {
          face->SetCharacterMap(aList, initData->mCharMap, this);
+@@ -1237,7 +1253,14 @@ Family* FontList::FindFamily(const nsCString& aName, bool aPrimaryNameOnly) {
+     }
+   }
+ 
+-#ifdef XP_WIN
++#ifdef XP_MACOSX
++  // AliasMode: Core Text lists "Segoe UI" and "Sitka", not "Segoe UI Light" and
++  // "Sitka Text", so an identity of another OS needs the lookup below too.
++  if (MaskConfig::ClaimedOS() == MaskConfig::SpoofedOS::None) {
++    return nullptr;
++  }
++#endif
++#if defined(XP_WIN) || defined(XP_MACOSX)
+   // For Windows only, because of how DWrite munges font family names in some
+   // cases (see
+   // https://msdnshared.blob.core.windows.net/media/MSDNBlogsFS/prod.evol.blogs.msdn.com/CommunityServer.Components.PostAttachments/00/02/24/90/36/WPF%20Font%20Selection%20Model.pdf
 diff --git a/gfx/thebes/gfxDWriteFontList.cpp b/gfx/thebes/gfxDWriteFontList.cpp
 --- a/gfx/thebes/gfxDWriteFontList.cpp
 +++ b/gfx/thebes/gfxDWriteFontList.cpp
@@ -445,7 +464,30 @@ diff --git a/gfx/thebes/gfxDWriteFontList.cpp b/gfx/thebes/gfxDWriteFontList.cpp
        nsAutoCString psname, fullname;
        // Bug 1854090: don't load PSname if the family name ends with ".tmp",
        // as some PDF-related software appears to pollute the font collection
-@@ -2233,6 +2324,13 @@ bool gfxDWriteFontList::FindAndAddFamiliesLocked(
+@@ -1775,7 +1866,21 @@ void gfxDWriteFontList::InitSharedFontListForPlatform() {
+           (end1 - start1) + (end2 - start2));
+     }
+ #endif
+-    SharedFontList()->SetFamilyNames(families);
++    fontlist::FontList* list = SharedFontList();
++    list->SetFamilyNames(families);
++    if (mHasMacFonts) {
++      // AliasMode: the loader reads the names a minute after the start. Before
++      // that, src: local() finds a font only if its name starts with the letter
++      // of its family, which many fonts of macOS have not. The table is here.
++      for (size_t i = 0; i < list->NumFamilies(); i++) {
++        if (fontlist::Family* family = list->Families() + i;
++            family->IsBundled()) {
++          ReadFaceNamesForFamily(family, true);
++        }
++      }
++      list->SetAliases(mAliasTable);
++      mAliasTable.Clear();
++    }
+     GetPrefsAndStartLoader();
+   }
+ 
+@@ -2233,6 +2338,13 @@ bool gfxDWriteFontList::FindAndAddFamiliesLocked(
      StyleGenericFontFamily aGeneric, const nsACString& aFamily,
      nsTArray<FamilyAndGeneric>* aOutput, FindFamiliesFlags aFlags,
      gfxFontStyle* aStyle, nsAtom* aLanguage, gfxFloat aDevToCssSize) {
@@ -459,7 +501,7 @@ diff --git a/gfx/thebes/gfxDWriteFontList.cpp b/gfx/thebes/gfxDWriteFontList.cpp
    nsAutoCString keyName(aFamily);
    BuildKeyNameFromFontName(keyName);
  
-@@ -2665,7 +2763,9 @@ already_AddRefed<FontInfoData> gfxDWriteFontList::CreateFontInfoData() {
+@@ -2665,7 +2777,9 @@ already_AddRefed<FontInfoData> gfxDWriteFontList::CreateFontInfoData() {
        false, NeedFullnamePostscriptNames(), loadCmaps, mSystemFonts
  #ifdef MOZ_BUNDLED_FONTS
        ,
@@ -470,7 +512,7 @@ diff --git a/gfx/thebes/gfxDWriteFontList.cpp b/gfx/thebes/gfxDWriteFontList.cpp
  #endif
    );
  
-@@ -2740,6 +2840,14 @@ static bool IsStockBundledFontFile(nsISupports* aEntry) {
+@@ -2740,6 +2854,14 @@ static bool IsStockBundledFontFile(nsISupports* aEntry) {
           leaf.LowerCaseEqualsLiteral("twemojimozilla.ttf");
  }
  
@@ -485,7 +527,7 @@ diff --git a/gfx/thebes/gfxDWriteFontList.cpp b/gfx/thebes/gfxDWriteFontList.cpp
  BundledFontFileEnumerator::BundledFontFileEnumerator(IDWriteFactory* aFactory,
                                                       nsIFile* aFontDir)
      : mFactory(aFactory),
-@@ -2772,7 +2880,8 @@ BundledFontFileEnumerator::MoveNext(BOOL* aHasCurrentFile) {
+@@ -2772,7 +2894,8 @@ BundledFontFileEnumerator::MoveNext(BOOL* aHasCurrentFile) {
        hasMore = false;
        break;
      }
@@ -495,7 +537,7 @@ diff --git a/gfx/thebes/gfxDWriteFontList.cpp b/gfx/thebes/gfxDWriteFontList.cpp
        break;
      }
    }
-@@ -2825,6 +2934,105 @@ BundledFontLoader::CreateEnumeratorFromKey(
+@@ -2825,6 +2948,105 @@ BundledFontLoader::CreateEnumeratorFromKey(
    return S_OK;
  }
  
@@ -601,7 +643,7 @@ diff --git a/gfx/thebes/gfxDWriteFontList.cpp b/gfx/thebes/gfxDWriteFontList.cpp
  already_AddRefed<IDWriteFontCollection>
  gfxDWriteFontList::CreateBundledFontsCollection(IDWriteFactory* aFactory) {
    nsCOMPtr<nsIFile> localDir;
-@@ -2840,6 +3048,13 @@ gfxDWriteFontList::CreateBundledFontsCollection(IDWriteFactory* aFactory) {
+@@ -2840,6 +3062,13 @@ gfxDWriteFontList::CreateBundledFontsCollection(IDWriteFactory* aFactory) {
      return nullptr;
    }
  
@@ -1459,3 +1501,15 @@ diff --git a/gfx/thebes/gfxUserFontSet.cpp b/gfx/thebes/gfxUserFontSet.cpp
          // Camoufox: a local() source that resolves to a family outside the
          // spoofed font list must behave exactly like a font that is not
          // installed -- the next src is tried and the face ends up in error
+diff --git a/gfx/thebes/SharedFontList-impl.h b/gfx/thebes/SharedFontList-impl.h
+--- a/gfx/thebes/SharedFontList-impl.h
++++ b/gfx/thebes/SharedFontList-impl.h
+@@ -378,7 +378,7 @@ class FontList {
+    */
+   nsTArray<ipc::ReadOnlySharedMemoryHandle> mReadOnlyShmems;
+ 
+-#ifdef XP_WIN
++#if defined(XP_WIN) || defined(XP_MACOSX)
+   // Bool array to track whether we have read face names from the name table.
+   nsTArray<bool> mFaceNamesRead;
+ #endif

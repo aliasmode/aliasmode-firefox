@@ -51,7 +51,7 @@ def main() -> int:
     port = free_port()
     failures = []
     with Camoufox(**launch_kwargs(
-        os="linux", window=(1280, 800), i_know_what_im_doing=True, exclude_addons=[DefaultAddons.UBO],
+        os="linux", window=(1280, 800), i_know_what_im_doing=True, canvas_noise=False, exclude_addons=[DefaultAddons.UBO],
         args=marionette_args(), env=marionette_env(),
         firefox_user_prefs={"marionette.port": port, "gfx.webrender.software": True},
     )) as browser:

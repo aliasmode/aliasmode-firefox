@@ -1,9 +1,12 @@
-AliasMode: Math.pow has the last bit of the claimed macOS or Linux.
+AliasMode: Math.pow has the last bit of the claimed macOS or Linux, and the NaN of
+Infinity % 2 the sign of the claimed system.
 
 Math.pow is the C library's, and every system's rounds about one result in a
 thousand another way. windows-crt-math.patch gives an identity of Windows its
 own; javascript.options.pow_library now does so for macOS and Linux
-(js/src/builtin/IdentityPow.h), on Windows too.
+(js/src/builtin/IdentityPow.h), on Windows too. An infinite number has no
+remainder: the C library of Windows gives that NaN the sign of the number, glibc
+the one of the processor.
 Builds on windows-crt-math.patch.
 
 diff --git a/js/src/builtin/Math.cpp b/js/src/builtin/Math.cpp
@@ -71,3 +74,31 @@ diff --git a/modules/libpref/init/StaticPrefList.yaml b/modules/libpref/init/Sta
  # Attempt to dispatch multiple microtasks without doing a full
  # setup and teardown between each task.
  - name: javascript.options.batch_microtask_execution
+diff --git a/js/src/util/PortableMath.h b/js/src/util/PortableMath.h
+--- a/js/src/util/PortableMath.h
++++ b/js/src/util/PortableMath.h
+@@ -11,6 +11,7 @@
+ #include <math.h>
+ 
+ #include "jit/JitOptions.h"
++#include "js/Prefs.h"
+ #include "js/Value.h"
+ #include "vm/JSContext.h"
+ 
+@@ -64,6 +65,16 @@ inline double NumberMod(double a, double b) {
+     return -0.0;
+   }
+ #endif
++  // AliasMode: the NaN of an infinite |a| has the sign of |a| on Windows. glibc
++  // leaves it to the processor.
++  if (std::isinf(a) && !std::isnan(b)) {
++    if (JS::Prefs::use_ucrt_math()) {
++      return std::copysign(r, a);
++    }
++    if (JS::Prefs::pow_library() == 1) {
++      r = (a * b) / (a * b);
++    }
++  }
+   return jit::X86NaN(r, a, b);
+ }
+ 

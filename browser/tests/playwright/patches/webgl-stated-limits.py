@@ -21,7 +21,8 @@ Values that only the driver of the host decided follow the claimed OS too: a new
 context has 32-bit stencil masks with ANGLE (Mesa: 8 bits), Direct3D has four
 views, Microsoft's software renderer keeps antialiasing for a card of another
 OS, and ANGLE states 5, 6 and 5 bits for RGB565 and reads RGB8 as RGBA (desktop
-OpenGL: 8 bits each, and RGB).
+OpenGL: 8 bits each, and RGB). Too many uniform blocks fail when the shader is
+compiled, on every OS and also the ones that the shader does not use.
 
 Checks (headless), on launches that state a GeForce GTX 980 on Linux (32
 samples, sizes of 32768), an Apple M1 on macOS (4 samples, sizes of 8192) and a
@@ -53,11 +54,13 @@ MAX_UNIFORM_BUFFER_BINDINGS, UNIFORM_BUFFER_OFFSET_ALIGNMENT = 0x8A2F, 0x8A34
 MIN_PROGRAM_TEXEL_OFFSET, MAX_PROGRAM_TEXEL_OFFSET = 0x8904, 0x8905
 MAX_FRAGMENT_UNIFORM_VECTORS, MAX_FRAGMENT_UNIFORM_COMPONENTS = 0x8DFD, 0x8B49
 # What a program may use with Direct3D 11 (the block size is a Mac's), and the log of ANGLE for one more.
+BLOCKS = ("Must have a compiled {} shader attached:\nSHADER_INFO_LOG:\n"
+          "ERROR: 0:2: '' : uniform block count greater than per stage maximum uniform blocks\n")
 PROGRAMS = {
     "MAX_VERTEX_TEXTURE_IMAGE_UNITS": (0x8B4C, 16, "VERTEX shader texture image units count exceeds MAX_VERTEX_TEXTURE_IMAGE_UNITS(16)\n"),
     "MAX_TEXTURE_IMAGE_UNITS": (0x8872, 16, "FRAGMENT shader texture image units count exceeds MAX_TEXTURE_IMAGE_UNITS(16)\n"),
-    "MAX_VERTEX_UNIFORM_BLOCKS": (0x8A2B, 12, "VERTEX shader uniform block count exceeds GL_MAX_VERTEX_UNIFORM_BUFFERS (12)\n"),
-    "MAX_FRAGMENT_UNIFORM_BLOCKS": (0x8A2D, 12, "FRAGMENT shader uniform block count exceeds GL_MAX_FRAGMENT_UNIFORM_BUFFERS (12)\n"),
+    "MAX_VERTEX_UNIFORM_BLOCKS": (0x8A2B, 12, BLOCKS.format("vertex")),
+    "MAX_FRAGMENT_UNIFORM_BLOCKS": (0x8A2D, 12, BLOCKS.format("fragment")),
     "MAX_UNIFORM_BLOCK_SIZE": (0x8A30, 16384, "Size of uniform block B in VERTEX shader exceeds GL_MAX_UNIFORM_BLOCK_SIZE (16384)\n"),
 }
 INVALID_VALUE, INVALID_OPERATION, RGBA = 0x0501, 0x0502, 0x1908

@@ -86,6 +86,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 def main() -> int:
+    if sys.platform == "darwin":
+        print("SKIP: a Mac names and draws its fonts itself")
+        return 0
     from camoufox.sync_api import Camoufox
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
