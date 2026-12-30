@@ -176,12 +176,11 @@ that OS's own groups (810 / 780 / 793 faces, including browser-shipped
 `TwemojiMozilla.ttf`).
 
 The reverse direction of invariant 1 is deliberately loose: an OS renders more
-families than it ever reports (529 published vs 335 reported on Windows, 872 vs
+families than it ever reports (529 published vs 336 reported on Windows, 872 vs
 567 on macOS, 583 vs 358 on Linux; `gen-fonts-json.py --dump-union` lists the
 gap). Those are names a real OS never presents as a family — weight-variant
-subfamilies DirectWrite folds into their parent ("Barlow Black"), the bare
-`Sitka` / `Segoe UI Variable` umbrella names, and CJK families a stock install
-does not report. They stay renderable but unreported.
+subfamilies DirectWrite folds into their parent ("Barlow Black"), and CJK
+families a stock install does not report. They stay renderable but unreported.
 
 ## How `fonts.json` is derived (`browser/scripts/gen-fonts-json.py`)
 
@@ -252,7 +251,7 @@ plus independent per-unit draws. Not a uniform percentage of a pool.
 
    | OS | bases (weight / families) |
    |----|---------------------------|
-   | Windows | `win11` 1.00 / 125 |
+   | Windows | `win11` 1.00 / 126 |
    | macOS | `sonoma` 0.20 / 499 · `tahoe26` 0.65 / 364 · `macos27` 0.15 / 361 |
    | Linux | `ubuntu2404` 0.45 / 257 · `ubuntu2604` 0.55 / 266 |
 
@@ -260,7 +259,7 @@ plus independent per-unit draws. Not a uniform percentage of a pool.
    families and is identified by the *absence* of `Noto Sans Brahmi` /
    `Noto Sans CanAborig`.
 
-2. **The essential floor** (`essential-fonts.json`: 125 / 368 / 272) — the
+2. **The essential floor** (`essential-fonts.json`: 126 / 368 / 272) — the
    intersection of that OS's bases, so it holds whichever base was drawn.
 
 3. **Per-unit Bernoulli draws, per OS.** Each addition is one independent
@@ -290,7 +289,7 @@ plus independent per-unit draws. Not a uniform percentage of a pool.
 
 4. **Marker fonts** appended if missing (`_ensure_marker_fonts`).
 
-Resulting list sizes over 20 draws: 125–281 of 335 (Windows), 369–526 of 567
+Resulting list sizes over 20 draws: 126–282 of 336 (Windows), 369–526 of 567
 (macOS), 278–319 of 358 (Linux).
 
 For a **native** identity — the host's own OS — on macOS and Windows the draw

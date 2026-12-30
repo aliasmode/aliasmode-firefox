@@ -1,9 +1,11 @@
 """
 A Windows identity on another OS has the names and the pixels of fonts on Windows.
 
-Windows 11 lists the named instances of a variable font as fonts, with a family for
-each optical size, and does not know the name in the file: "Sitka Banner" is a
-family, "Sitka" is none (zzz-identity-font-names.patch). At the sizes that a font of
+Windows 11 has a family for each optical size of a variable font. When Firefox has
+read the names in the files it also knows the family there, "Sitka", and a page that
+asks for that one first does not get "Sitka Banner" any more. local() knows the full
+name and the PostScript name in the file, and none of an instance
+(zzz-identity-font-names.patch). At the sizes that a font of
 East Asia has bitmaps for, it measures whole pixels, and it does not pad the box of
 the ink as macOS does (zzz-identity-font-numbers.patch). The guard makes two small
 fonts for that.
@@ -32,23 +34,31 @@ PIXELS = {
     "13.4px": [7, 14, 7],
     "15px": [7.5, 15, 7.5],
 }
-FAMILIES = {"Sitka": False, "Sitka Text": True, "Sitka Banner": True, "Sitka Small": True}
+# In the order in which the page asks.
+FAMILIES = [
+    ("Sitka Small", True),
+    ("Sitka", True),
+    ("Sitka Text", True),
+    ("Sitka Banner", False),
+    ("Sitka Small", True),
+]
 LOCAL = {
-    "SitkaText": False,
+    "SitkaText": True,
     "Sitka Text": True,
-    "Sitka Banner Semibold": True,
-    "Sitka-Small-Bold": True,
-    "Sitka Small Light": False,
+    "Sitka": False,
+    "Sitka Banner Semibold": False,
+    "Sitka-Small-Bold": False,
 }
 # The left and the right edge of a letter, and the place and the width of a line of four in SVG.
 BOXES = {"canvas": [0, 12.5], "svg": [5, 64]}
 PROBE = """async ([sizes, wide, families, local]) => {
-  const x = document.createElement("canvas").getContext("2d"), out = {pixels: {}, families: {}, local: {}};
+  const x = document.createElement("canvas").getContext("2d"), out = {pixels: {}, local: {}};
   const width = (font, text) => { x.font = font; return x.measureText(text).width; };
   for (const size of sizes) out.pixels[size] = ["x", wide, " "].map((text) => width(`${size} Zeichen`, text));
-  for (const name of families) out.families[name] = width(`32px "${name}", Zeichen`, "x") === 12.5;
   for (const name of local)
     out.local[name] = await new FontFace("probe", `local("${name}")`).load().then(() => true, () => false);
+  // Each question has a size of its own, because Firefox keeps the fonts it found for a text style.
+  out.families = families.map((name, i) => [name, width(`${32 * (i + 1)}px "${name}", Zeichen`, "x") === 12.5 * (i + 1)]);
   x.font = "32px Zeichen";
   const ink = x.measureText("x");
   document.body.innerHTML = '<svg><text x="5" y="50" style="font: 32px Zeichen">xxxx</text></svg>';
@@ -124,9 +134,9 @@ def main() -> int:
         # At 1.25 or 1.5 Firefox itself rounds the text size of a canvas (QuantizeFontSize).
         options["config"]["window.devicePixelRatio"] = 1
         with Camoufox(**launch_kwargs(os="windows", fonts=["Zeichen", "Sitka", "Sitka Text"], i_know_what_im_doing=True, **options)) as browser:
-            got = browser.new_page().evaluate(PROBE, [list(PIXELS), WIDE, list(FAMILIES), list(LOCAL)])
+            got = browser.new_page().evaluate(PROBE, [list(PIXELS), WIDE, [name for name, _ in FAMILIES], list(LOCAL)])
     failures = 0
-    for part, want in (("pixels", PIXELS), ("families", FAMILIES), ("local", LOCAL), ("boxes", BOXES)):
+    for part, want in (("pixels", PIXELS), ("families", [list(pair) for pair in FAMILIES]), ("local", LOCAL), ("boxes", BOXES)):
         print(f"  {part}: {got[part]}")
         if got[part] != want:
             failures += 1
