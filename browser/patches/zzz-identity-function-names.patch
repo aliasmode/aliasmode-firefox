@@ -1,0 +1,85 @@
+AliasMode: a media error names a function as on the OS a page is told.
+
+MediaError.message holds the C++ name of the function that gave up, and each
+compiler writes it in its own way: "static T mozilla::A::B()" on Linux and macOS
+is "static T __cdecl mozilla::A::B(void)" on Windows. One damaged file told a page
+which system the browser was really built for.
+
+diff --git a/dom/media/MediaResult.h b/dom/media/MediaResult.h
+--- a/dom/media/MediaResult.h
++++ b/dom/media/MediaResult.h
+@@ -96,12 +96,20 @@ class MediaResult {
+   CDMProxy* mCDMProxy = nullptr;
+ };
+ 
++// A function's name as the compiler of the claimed system writes it: a page
++// reads it in MediaError.message.
++nsCString ClaimedFunctionName(const char* aName);
++
+ #ifdef _MSC_VER
+ #  define RESULT_DETAIL(arg, ...) \
+-    nsPrintfCString("%s: " arg, __FUNCSIG__, ##__VA_ARGS__)
++    nsPrintfCString(              \
++        "%s: " arg,               \
++        mozilla::ClaimedFunctionName(__FUNCSIG__).get(), ##__VA_ARGS__)
+ #else
+ #  define RESULT_DETAIL(arg, ...) \
+-    nsPrintfCString("%s: " arg, __PRETTY_FUNCTION__, ##__VA_ARGS__)
++    nsPrintfCString(              \
++        "%s: " arg,               \
++        mozilla::ClaimedFunctionName(__PRETTY_FUNCTION__).get(), ##__VA_ARGS__)
+ #endif
+ 
+ }  // namespace mozilla
+diff --git a/dom/media/MediaResult.cpp b/dom/media/MediaResult.cpp
+--- a/dom/media/MediaResult.cpp
++++ b/dom/media/MediaResult.cpp
+@@ -4,12 +4,48 @@
+ 
+ #include "MediaResult.h"
+ 
++#include "MaskConfig.hpp"
+ #include "mozilla/Assertions.h"
+ #include "mozilla/ErrorResult.h"
+ #include "mozilla/dom/Promise.h"
+ 
+ namespace mozilla {
+ 
++nsCString ClaimedFunctionName(const char* aName) {
++  nsCString name(aName);
++  const bool windows = MaskConfig::PageOS() == MaskConfig::SpoofedOS::Windows;
++#ifdef _MSC_VER
++  if (!windows) {
++    name.ReplaceSubstring("__cdecl ", "");
++    name.ReplaceSubstring("(void)", "()");
++  }
++#else
++  if (windows) {
++    // The last list outside of <> and () holds the arguments, and the name
++    // begins after the last space, * or & before it.
++    uint32_t depth = 0, next = 0, start = 0, arguments = 0;
++    for (uint32_t i = 0; i < name.Length(); i++) {
++      const char c = name[i];
++      if (c == '(' || c == '<') {
++        if (!depth++ && c == '(') {
++          start = next;
++          arguments = i;
++        }
++      } else if (c == ')' || c == '>') {
++        depth--;
++      } else if (!depth && (c == ' ' || c == '*' || c == '&')) {
++        next = i + 1;
++      }
++    }
++    if (Substring(name, arguments, 2) == "()"_ns) {
++      name.Insert("void", arguments + 1);
++    }
++    name.Insert("__cdecl ", start);
++  }
++#endif
++  return name;
++}
++
+ #define EXTENDED_EXCEPTIONS                                              \
+   DOMEXCEPTION(AbortError, NS_ERROR_ABORT);                              \
+   DOMEXCEPTION(AbortError, NS_ERROR_DOM_MEDIA_ABORT_ERR);                \

@@ -147,9 +147,14 @@ diff --git a/widget/windows/moz.build b/widget/windows/moz.build
 diff --git a/widget/cocoa/moz.build b/widget/cocoa/moz.build
 --- a/widget/cocoa/moz.build
 +++ b/widget/cocoa/moz.build
-@@ -112,6 +112,7 @@ include("/ipc/chromium/chromium-config.mozbuild")
+@@ -111,7 +111,12 @@ XPCOM_MANIFESTS += [
+ include("/ipc/chromium/chromium-config.mozbuild")
  
  FINAL_LIBRARY = "xul"
++
++# Objective-C exceptions make the JSON header of /camoucfg throw C++ ones, which are off.
++DEFINES["JSON_NOEXCEPTION"] = True
++
  LOCAL_INCLUDES += [
 +    "/camoucfg",
      "/dom/events",

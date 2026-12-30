@@ -1,0 +1,39 @@
+AliasMode: the depth of a page's calls does not tell how long the launch's configuration is.
+
+macOS keeps the environment of a process on top of its main thread's stack, from
+where the JavaScript quota counts. The CAMOU_ variables took about 25 KB of it, so
+a page could call itself some 400 times less deeply than in Firefox, by a number
+that changed with the configuration.
+
+diff --git a/js/xpconnect/src/XPCJSContext.cpp b/js/xpconnect/src/XPCJSContext.cpp
+--- a/js/xpconnect/src/XPCJSContext.cpp
++++ b/js/xpconnect/src/XPCJSContext.cpp
+@@ -24,6 +24,9 @@
+ #include "xpcpublic.h"
+ #include "XPCSelfHostedShmem.h"
+ #include "XPCWrapper.h"
++#ifdef XP_MACOSX
++#  include <crt_externs.h>
++#endif
+ #ifdef FUZZING
+ #  include "mozilla/StaticPrefs_fuzzing.h"
+ #endif
+@@ -1386,7 +1389,17 @@ nsresult XPCJSContext::Initialize() {
+   // See bug 1537609 and bug 1562700.
+   const size_t kStackQuotaCap =
+       StaticPrefs::javascript_options_main_thread_stack_quota_cap();
+-  const size_t kStackQuota = std::min(kUncappedStackQuota, kStackQuotaCap);
++  size_t kStackQuota = std::min(kUncappedStackQuota, kStackQuotaCap);
++
++#ifdef XP_MACOSX
++  // The quota counts from the top of the stack, where macOS keeps the
++  // environment: the CAMOU_ variables must not cost a page's calls anything.
++  for (char** entry = *_NSGetEnviron(); *entry; ++entry) {
++    if (!strncmp(*entry, "CAMOU_", 6)) {
++      kStackQuota += strlen(*entry) + 1;
++    }
++  }
++#endif
+ 
+   JS_SetNativeStackQuota(
+       cx, kStackQuota, kStackQuota - kSystemCodeBuffer,
