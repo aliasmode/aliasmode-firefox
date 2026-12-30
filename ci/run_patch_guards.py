@@ -171,6 +171,7 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
         "linux-identity-host-generics",
         "linux-identity-system-font",
         "linux-own-avcodec",
+        "native-input-events",
         "nimbus-without-normandy",
         "no-background-traffic",
         "no-bare-relaunch",

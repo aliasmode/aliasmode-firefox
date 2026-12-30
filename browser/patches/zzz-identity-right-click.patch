@@ -1,0 +1,115 @@
+AliasMode: a right click, and a move after a click, look as on the OS a page is told.
+
+diff --git a/dom/events/EventStateManager.cpp b/dom/events/EventStateManager.cpp
+--- a/dom/events/EventStateManager.cpp
++++ b/dom/events/EventStateManager.cpp
+@@ -958,6 +958,43 @@ static bool NeedsActiveContentChange(const WidgetMouseEvent* aMouseEvent) {
+          aMouseEvent->mInputSource != MouseEvent_Binding::MOZ_SOURCE_TOUCH;
+ }
+ 
++// AliasMode: a page reads the click count of a move and of a context menu
++// (`detail`), which each system's widget sets in its own way. Windows gives
++// them the last click's until the mouse leaves its place (nsWindow), GTK gives
++// the menu one, and macOS none.
++static void SetClickCountOfClaimedOS(WidgetMouseEvent& aEvent) {
++  static LayoutDeviceIntPoint sLastRelease;
++  static uint32_t sClickCount = 0;
++  const auto os = MaskConfig::ClaimedOS();
++  if (os == MaskConfig::SpoofedOS::None) {
++    return;
++  }
++  switch (aEvent.mMessage) {
++    case eMouseDown:
++      sClickCount = aEvent.mClickCount;
++      break;
++    case eMouseUp:
++      sLastRelease = aEvent.mRefPoint;
++      break;
++    case eMouseMove: {
++      const auto distance = aEvent.mRefPoint - sLastRelease;
++      if (std::abs(distance.x.value) >= 4 || std::abs(distance.y.value) >= 4) {
++        sClickCount = 0;
++      }
++      aEvent.mClickCount =
++          os == MaskConfig::SpoofedOS::Windows ? sClickCount : 0;
++      break;
++    }
++    case eContextMenu:
++      aEvent.mClickCount = os == MaskConfig::SpoofedOS::Windows ? sClickCount
++                           : os == MaskConfig::SpoofedOS::Linux ? 1
++                                                                : 0;
++      break;
++    default:
++      break;
++  }
++}
++
+ nsresult EventStateManager::PreHandleEvent(nsPresContext* aPresContext,
+                                            WidgetEvent* aEvent,
+                                            nsIFrame* aTargetFrame,
+@@ -1105,6 +1142,10 @@ nsresult EventStateManager::PreHandleEvent(nsPresContext* aPresContext,
+     return NS_OK;
+   }
+ 
++  if (XRE_IsParentProcess() && mouseEvent && mouseEvent->IsReal()) {
++    SetClickCountOfClaimedOS(*mouseEvent);
++  }
++
+   WidgetTouchEvent* touchEvent = aEvent->AsTouchEvent();
+   if (touchEvent && mInTouchDrag) {
+     if (touchEvent->mMessage == eTouchMove) {
+diff --git a/widget/windows/nsWindow.cpp b/widget/windows/nsWindow.cpp
+--- a/widget/windows/nsWindow.cpp
++++ b/widget/windows/nsWindow.cpp
+@@ -4865,6 +4865,17 @@ bool nsWindow::ExternalHandlerProcessMessage(UINT aMessage, WPARAM& aWParam,
+   return false;
+ }
+ 
++// AliasMode: on macOS and Linux a right click opens the menu with the press, on
++// Windows after the release. True for a press that did, until WM_CONTEXTMENU.
++static bool sPressOpenedMenu = false;
++
++static bool PressOpensMenu() {
++  sPressOpenedMenu =
++      MaskConfig::ClaimedOS() != MaskConfig::SpoofedOS::None &&
++      MOUSE_INPUT_SOURCE() == MouseEvent_Binding::MOZ_SOURCE_MOUSE;
++  return sPressOpenedMenu;
++}
++
+ // The main windows message processing method. Wraps ProcessMessageInternal so
+ // we can log aRetValue.
+ bool nsWindow::ProcessMessage(UINT msg, WPARAM& wParam, LPARAM& lParam,
+@@ -5417,6 +5428,11 @@ bool nsWindow::ProcessMessageInternal(UINT msg, WPARAM& wParam, LPARAM& lParam,
+     } break;
+ 
+     case WM_CONTEXTMENU: {
++      if (lParam != -1 && std::exchange(sPressOpenedMenu, false)) {
++        result = true;
++        break;
++      }
++
+       // If the context menu is brought up by a touch long-press, then
+       // the APZ code is responsible for dealing with this, so we don't
+       // need to do anything.
+@@ -5533,6 +5549,10 @@ bool nsWindow::ProcessMessageInternal(UINT msg, WPARAM& wParam, LPARAM& lParam,
+           DispatchMouseEvent(eMouseDown, wParam, lParam, false,
+                              MouseButton::eSecondary, MOUSE_INPUT_SOURCE(),
+                              mPointerEvents.GetCachedPointerInfo(msg, wParam));
++      if (PressOpensMenu()) {
++        DispatchMouseEvent(eContextMenu, wParam, lParam, false,
++                           MouseButton::eSecondary, MOUSE_INPUT_SOURCE());
++      }
+       DispatchPendingEvents();
+       break;
+ 
+@@ -5548,6 +5568,10 @@ bool nsWindow::ProcessMessageInternal(UINT msg, WPARAM& wParam, LPARAM& lParam,
+       result =
+           DispatchMouseEvent(eMouseDoubleClick, wParam, lParam, false,
+                              MouseButton::eSecondary, MOUSE_INPUT_SOURCE());
++      if (PressOpensMenu()) {
++        DispatchMouseEvent(eContextMenu, wParam, lParam, false,
++                           MouseButton::eSecondary, MOUSE_INPUT_SOURCE());
++      }
+       DispatchPendingEvents();
+       break;
+ 

@@ -105,6 +105,7 @@ upstream patches because their context is the fully patched tree.
 | `zzz-identity-display-profile.patch` | `navigator.platform` (a Windows identity converts pictures with a color profile for the sRGB file of Windows; needs `font-hijacker.patch` for `/camoucfg` in `gfx/thebes/moz.build`) |
 | `zzz-identity-access-key.patch` | `navigator.platform` (`accessKeyLabel`) |
 | `zzz-identity-command-key.patch` | `navigator.platform` (the user's command key is the one of the claimed OS in key, mouse and touch events, and Num Lock and AltGraph are) |
+| `zzz-identity-right-click.patch` | `navigator.platform` (when the menu of a right click comes, and `detail` of its event and of a move) |
 
 ### Includes another patch provides
 
@@ -124,6 +125,7 @@ already set up, and do not add the include or `LOCAL_INCLUDES` themselves:
 | `per-context-http-user-agent.patch` | `navigator-spoofing.patch` for `NavigatorManager::GetUserAgent()` (exported as `mozilla/dom/NavigatorManager.h`); `cross-process-storage.patch` for reading the context's value in the parent and worker processes |
 | `virtual-display-claimed-screen.patch`, `input-timestamp-tick.patch` | `windows-keyboard.patch` for `/camoucfg` in `widget/gtk/moz.build` |
 | `zzz-identity-wheel.patch` | `input-timestamp-tick.patch` for `/camoucfg` in `widget/cocoa/moz.build` |
+| `zzz-identity-right-click.patch` | `zzz-identity-access-key.patch` and `input-timestamp-tick.patch` for `MaskConfig.hpp` in `dom/events/EventStateManager.cpp` and `widget/windows/nsWindow.cpp` |
 | `zzz-identity-names-and-addresses.patch` | `webgl-stated-limits.patch` for `MaskConfig.hpp` in `dom/canvas/WebGLProgram.cpp` |
 | `windows-keyboard.patch` | `touchscreen-fingerprint-spoofing.patch` for `/camoucfg` in `dom/events/moz.build` |
 | `zz-stock-cost-parity.patch` | `cross-process-storage.patch` for `RoverfoxStorageManager::Generation()`; `screen-spoofing.patch` for `ScreenDimensionManager` in `dom/base/nsScreen.cpp` |

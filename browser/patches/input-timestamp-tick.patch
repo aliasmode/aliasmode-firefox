@@ -218,3 +218,42 @@ diff --git a/widget/gtk/nsGtkKeyUtils.cpp b/widget/gtk/nsGtkKeyUtils.cpp
  
    MOZ_LOG(gKeyLog, LogLevel::Info,
            ("InitKeyEventFromCommitString, char='%c' (0x%04X), "
+diff --git a/widget/windows/KeyboardLayout.cpp b/widget/windows/KeyboardLayout.cpp
+--- a/widget/windows/KeyboardLayout.cpp
++++ b/widget/windows/KeyboardLayout.cpp
+@@ -10,6 +10,7 @@
+ 
+ #include <algorithm>
+ 
++#include "MaskConfig.hpp"
+ #include "WidgetUtils.h"
+ #include "WinUtils.h"
+ #include "mozilla/AutoRestore.h"
+@@ -822,6 +823,7 @@ const nsCString ToString(const ModifierKeyState& aModifierKeyState) {
+ // identifing keypress events for removal from async event dispatch queue
+ // in metrofx after preventDefault is called on keydown events.
+ static uint32_t sUniqueKeyEventId = 0;
++static TimeStamp sKeyDownTime;
+ 
+ /*****************************************************************************
+  * mozilla::widget::ModifierKeyState
+@@ -2085,6 +2087,7 @@ nsEventStatus NativeKey::InitKeyEvent(
+       // Unique id for this keydown event and its associated keypress.
+       sUniqueKeyEventId++;
+       aKeyEvent.mUniqueId = sUniqueKeyEventId;
++      sKeyDownTime = aKeyEvent.mTimeStamp;
+       break;
+     case eKeyUp:
+       aKeyEvent.mKeyCode = mDOMKeyCode;
+@@ -2104,6 +2107,11 @@ nsEventStatus NativeKey::InitKeyEvent(
+                  "If following char message was consumed by somebody, "
+                  "keydown event should be consumed above");
+       aKeyEvent.mUniqueId = sUniqueKeyEventId;
++      // AliasMode: a Mac gives both events of a key the time of the native one.
++      if (MaskConfig::ClaimedOS() == MaskConfig::SpoofedOS::MacOS &&
++          IsKeyDownMessage()) {
++        aKeyEvent.mTimeStamp = sKeyDownTime;
++      }
+       break;
+     default:
+       MOZ_CRASH("Invalid event message");
