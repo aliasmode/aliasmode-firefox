@@ -3,9 +3,12 @@ AliasMode: characters fall back to the fonts of the OS a page is told.
 For a character that the page's fonts do not have, Firefox asks the platform:
 first a list per script, then the system (DirectWrite, Core Text, fontconfig).
 An identity of another OS got the host's choice, which a page can measure. It
-now gets the list that gfxWindowsPlatform or gfxPlatformMac has, and for Windows
-the order in which DirectWrite tries the families after it. A Linux identity on
-Linux keeps the host's choice, which its font list does not filter.
+now gets the list that gfxWindowsPlatform or gfxPlatformMac has, and after it the
+family that DirectWrite or Core Text names: for Windows the order in which
+DirectWrite tries them, for macOS a table of the characters for which the search
+through all fonts would find another one. As there, the face of this family for the
+style of the text counts, if it has the character. A Linux identity on Linux keeps
+the host's choice, which its font list does not filter.
 
 diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList.cpp
 --- a/gfx/thebes/gfxPlatformFontList.cpp
@@ -18,7 +21,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
  
  #define LOG_FONTLIST(args) \
    MOZ_LOG(gfxPlatform::GetLog(eGfxLog_fontlist), LogLevel::Debug, args)
-@@ -1418,13 +1419,212 @@ already_AddRefed<gfxFont> gfxPlatformFontList::SystemFindFontForChar(
+@@ -1418,13 +1419,250 @@ already_AddRefed<gfxFont> gfxPlatformFontList::SystemFindFontForChar(
  
  #define NUM_FALLBACK_FONTS 8
  
@@ -116,6 +119,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
 +    {Script::CANADIAN_ABORIGINAL, "Euphemia UCAS"},
 +    {Script::YI, "Noto Sans Yi"},
 +    {Script::BRAILLE, "Apple Braille"},
++    {Script::BRAHMI, "Noto Sans Brahmi"},
 +    {Script::MIAO, "Noto Sans Miao"},
 +    {Script::CARIAN, "Noto Sans Carian"},
 +    {Script::LYCIAN, "Noto Sans Lycian"},
@@ -143,6 +147,29 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
 +    "Sans Serif Collection",
 +    "SimSun-ExtB",
 +    "SimSun-ExtG",
++};
++
++// The families that Core Text names for some characters after that. For all
++// others the search through all fonts finds the same: measured on macOS 15 for
++// every character, in eight styles.
++static constexpr struct {
++  uint32_t mFirst;
++  uint32_t mLast;
++  const char* mFamily;
++} kCoreTextFallback[] = {
++    {0x0370, 0x0373, "Athelas"},         {0x0376, 0x0377, "Athelas"},
++    {0x03CF, 0x03CF, "Athelas"},         {0x0487, 0x0487, "Bradley Hand"},
++    {0x0514, 0x0519, "Bradley Hand"},    {0x051A, 0x051D, "Menlo"},
++    {0x051E, 0x0523, "Bradley Hand"},    {0x1E9C, 0x1E9D, "STIX Two Math"},
++    {0x1E9E, 0x1E9E, "Tamil Sangam MN"}, {0x1E9F, 0x1E9F, "Menlo"},
++    {0x2095, 0x209C, "-apple-system"},   {0x20BE, 0x20BE, "Helvetica"},
++    {0x20BD, 0x214F, "STIX Two Math"},   {0x2C6E, 0x2C6F, "Menlo"},
++    {0x2C77, 0x2C7D, "Menlo"},           {0x2E3A, 0x2E3B, "-apple-system"},
++    {0xA640, 0xA697, "Bradley Hand"},    {0xA71B, 0xA71F, "Menlo"},
++    {0xA727, 0xA727, "STIX Two Math"},   {0xA730, 0xA731, "-apple-system"},
++    {0xA78B, 0xA78C, "Menlo"},           {0xA792, 0xA792, "STIX Two Math"},
++    {0xA7AF, 0xA7AF, "-apple-system"},   {0xA830, 0xA835, "Mukta Mahee"},
++    {0xFFF9, 0xFFFB, "Menlo"},
 +};
 +
 +static void GetForeignFallbackFonts(MaskConfig::SpoofedOS aOS, uint32_t aCh,
@@ -201,17 +228,31 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
 +    aFontList.AppendElement("Segoe UI Emoji");
 +    aFontList.AppendElement("Twemoji Mozilla");
 +  }
++}
 +
-+  // DirectWrite has other first choices for a few blocks: compatibility
-+  // ideographs and forms, small forms; description characters and strokes.
-+  if ((aCh >= 0xF900 && aCh <= 0xFAFF) || (aCh >= 0xFE30 && aCh <= 0xFE6F)) {
-+    aFontList.AppendElement("Microsoft JhengHei UI");
-+  } else if ((aCh >= 0x2FF0 && aCh <= 0x2FFF) ||
-+             (aCh >= 0x31C0 && aCh <= 0x31EF)) {
-+    aFontList.AppendElement("SimSun");
++// The families that the system of aOS names for a character that none of those
++// has. The first that has it counts.
++static void GetForeignSystemFonts(MaskConfig::SpoofedOS aOS, uint32_t aCh,
++                                  nsTArray<const char*>& aFontList) {
++  if (aOS == MaskConfig::SpoofedOS::Windows) {
++    // DirectWrite has other first choices for a few blocks: compatibility
++    // ideographs and forms, small forms; description characters and strokes.
++    if ((aCh >= 0xF900 && aCh <= 0xFAFF) || (aCh >= 0xFE30 && aCh <= 0xFE6F)) {
++      aFontList.AppendElement("Microsoft JhengHei UI");
++    } else if ((aCh >= 0x2FF0 && aCh <= 0x2FFF) ||
++               (aCh >= 0x31C0 && aCh <= 0x31EF)) {
++      aFontList.AppendElement("SimSun");
++    }
++    aFontList.AppendElements(kDirectWriteFallback,
++                             std::size(kDirectWriteFallback));
++  } else if (aOS == MaskConfig::SpoofedOS::MacOS) {
++    for (const auto& font : kCoreTextFallback) {
++      if (aCh >= font.mFirst && aCh <= font.mLast) {
++        aFontList.AppendElement(font.mFamily);
++        return;
++      }
++    }
 +  }
-+  aFontList.AppendElements(kDirectWriteFallback,
-+                           std::size(kDirectWriteFallback));
 +}
 +
  already_AddRefed<gfxFont> gfxPlatformFontList::CommonFontFallback(
@@ -233,7 +274,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
    GlobalFontMatch data(aCh, aNextCh, *aMatchStyle, aPresentation);
    FontVisibility level = aFontVisibilityProvider
                               ? aFontVisibilityProvider->GetFontVisibility()
-@@ -1453,9 +1653,16 @@ already_AddRefed<gfxFont> gfxPlatformFontList::CommonFontFallback(
+@@ -1453,9 +1691,16 @@ already_AddRefed<gfxFont> gfxPlatformFontList::CommonFontFallback(
    };
  
    if (SharedFontList()) {
@@ -252,7 +293,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
        if (!family || !IsVisibleToCSS(*family, level)) {
          continue;
        }
-@@ -1512,9 +1719,13 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
+@@ -1512,9 +1757,13 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
    // Let the platform choose, then hold its choice to the mask below; a blocked
    // family still drops through to the cmap scan, which is what the forced path
    // used to do for every character.
@@ -268,3 +309,45 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
    FontVisibility level = aFontVisibilityProvider
                               ? aFontVisibilityProvider->GetFontVisibility()
                               : FontVisibility::User;
+@@ -1568,6 +1817,41 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
+     }
+   }
+ 
++  // AliasMode: the system of the claimed OS names a family, whatever the style
++  // of the text is. Then the face for the style counts, if it has the
++  // character. Only this way do pages get the system font of macOS, which is
++  // hidden from them.
++  AutoTArray<const char*, 1> systemFonts;
++  GetForeignSystemFonts(ForeignIdentityOS(aFontVisibilityProvider), aCh,
++                        systemFonts);
++  for (const char* name : systemFonts) {
++    fontlist::Family* family =
++        FindSharedFamily(aFontVisibilityProvider, nsDependentCString(name));
++    if (!family) {
++      continue;
++    }
++    const auto entryFor = [&](const gfxFontStyle& aStyle)
++                              MOZ_REQUIRES(mLock) -> gfxFontEntry* {
++      fontlist::Face* face = family->FindFaceForStyle(SharedFontList(), aStyle);
++      gfxFontEntry* fe =
++          face ? GetOrCreateFontEntryLocked(face, family) : nullptr;
++      return fe && fe->HasCharacter(aCh) ? fe : nullptr;
++    };
++    if (!entryFor(gfxFontStyle())) {
++      continue;
++    }
++    if (gfxFontEntry* fe = entryFor(*aMatchStyle)) {
++      RefPtr<gfxFont> font = fe->FindOrMakeFont(aMatchStyle);
++      if (font && (aPresentation == FontPresentation::Any ||
++                   font->HasColorGlyphFor(aCh, aNextCh) ==
++                       PrefersColor(aPresentation))) {
++        aMatchedFamily = FontFamily(family);
++        return font.forget();
++      }
++    }
++    break;
++  }
++
+   // otherwise, try to find it among local fonts
+   GlobalFontMatch data(aCh, aNextCh, *aMatchStyle, aPresentation);
+   if (SharedFontList()) {

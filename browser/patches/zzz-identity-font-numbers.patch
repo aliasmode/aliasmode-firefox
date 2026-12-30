@@ -9,7 +9,9 @@ numbers now come from the tables of the font by the rules of the claimed OS
 macOS), checked against stock Firefox for 98 families on Windows 11 and 22 on
 macOS. At the sizes that a font of East Asia has bitmaps for, Windows has whole
 pixels, as GDI. Only on macOS is a font of one width marked as such, which makes
-a text field narrower. How the glyphs are drawn does not change.
+a text field narrower. And only there are the characters beyond U+FFFF read that a
+font lists for the Unicode platform alone, as PingFang and Songti do. How the glyphs
+are drawn does not change.
 
 diff --git a/gfx/thebes/gfxDWriteFonts.cpp b/gfx/thebes/gfxDWriteFonts.cpp
 --- a/gfx/thebes/gfxDWriteFonts.cpp
@@ -575,3 +577,61 @@ diff --git a/gfx/thebes/gfxMacFont.h b/gfx/thebes/gfxMacFont.h
    }
  
    int32_t GetGlyphWidth(uint16_t aGID) override;
+diff --git a/gfx/thebes/gfxFontUtils.cpp b/gfx/thebes/gfxFontUtils.cpp
+--- a/gfx/thebes/gfxFontUtils.cpp
++++ b/gfx/thebes/gfxFontUtils.cpp
+@@ -5,6 +5,7 @@
+ #include "gfxFontUtils.h"
+ 
+ #include "FontData.h"
++#include "MaskConfig.hpp"
+ #include "gfxFontEntry.h"
+ #include "gfxFontVariations.h"
+ #include "gfxUtils.h"
+@@ -404,27 +405,19 @@ nsresult gfxFontUtils::ReadCMAPTableFormat14(const uint8_t* aBuf,
+ 
+ // For fonts with two format-4 tables, the first one (Unicode platform) is
+ // preferred on the Mac; on other platforms we allow the Microsoft-platform
+-// subtable to replace it.
++// subtable to replace it. AliasMode: the Mac is the OS that a page is told.
+ 
+-#if defined(XP_MACOSX)
+-#  define acceptableFormat4(p, e, k)                                         \
+-    (((p) == PLATFORM_ID_MICROSOFT && (e) == EncodingIDMicrosoft && !(k)) || \
+-     ((p) == PLATFORM_ID_UNICODE))
+-
+-#  define acceptableUCS4Encoding(p, e, k)                                     \
+-    (((p) == PLATFORM_ID_MICROSOFT &&                                         \
+-      (e) == EncodingIDUCS4ForMicrosoftPlatform) &&                           \
+-         (k) != 12 ||                                                         \
+-     ((p) == PLATFORM_ID_UNICODE && (e) != EncodingIDUVSForUnicodePlatform && \
+-      (e) != EncodingIDFullRepertoireForUnicodePlatform))
+-#else
+-#  define acceptableFormat4(p, e, k)                                 \
+-    (((p) == PLATFORM_ID_MICROSOFT && (e) == EncodingIDMicrosoft) || \
+-     ((p) == PLATFORM_ID_UNICODE))
++#define acceptableFormat4(p, e, k)                                \
++  (((p) == PLATFORM_ID_MICROSOFT && (e) == EncodingIDMicrosoft && \
++    !(isMac && (k))) ||                                           \
++   ((p) == PLATFORM_ID_UNICODE))
+ 
+-#  define acceptableUCS4Encoding(p, e, k) \
+-    ((p) == PLATFORM_ID_MICROSOFT && (e) == EncodingIDUCS4ForMicrosoftPlatform)
+-#endif
++#define acceptableUCS4Encoding(p, e, k)                                    \
++  (((p) == PLATFORM_ID_MICROSOFT &&                                        \
++    (e) == EncodingIDUCS4ForMicrosoftPlatform && !(isMac && (k) == 12)) || \
++   (isMac && (p) == PLATFORM_ID_UNICODE &&                                 \
++    (e) != EncodingIDUVSForUnicodePlatform &&                              \
++    (e) != EncodingIDFullRepertoireForUnicodePlatform))
+ 
+ #ifndef MOZ_ENABLE_FREETYPE
+ static inline bool CheckFullFormat13Support() {
+@@ -506,6 +499,7 @@ uint32_t gfxFontUtils::FindPreferredSubtable(const uint8_t* aBuf,
+ 
+   // save the format we want here
+   uint32_t keepFormat = 0;
++  const bool isMac = MaskConfig::PageOS() == MaskConfig::SpoofedOS::MacOS;
+ 
+   const uint8_t* table = aBuf + SizeOfHeader;
+   for (uint16_t i = 0; i < numTables; ++i, table += SizeOfTable) {

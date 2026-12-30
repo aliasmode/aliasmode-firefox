@@ -44,9 +44,10 @@ Revision 3 changed the Windows and the macOS pack; the Linux pack stays at 2:
   pictures too. The engine scales the pictures (`zzz-identity-mac-emoji.patch`).
 - A macOS face whose only full-Unicode cmap is a Unicode-platform format 12
   subtable (Geneva, Apple Symbols, Big Caslon, STHeiti) gets a (3,10) copy of it,
-  written with fontTools. Firefox reads the Unicode-platform record only on macOS
-  (`gfxFontUtils.cpp`, `FindPreferredSubtable`); elsewhere those faces mapped no
-  character and measured as the fallback.
+  written with fontTools. Elsewhere than on macOS, Firefox read no other record, so
+  those faces mapped no character and measured as the fallback. PingFang and Songti,
+  which have only the characters beyond U+FFFF there, are as on a Mac: the engine now
+  goes by the OS that a page is told (`zzz-identity-font-numbers.patch`).
 - GB18030 Bitmap has only pictures of its letters, in tables that Core Text alone
   reads: no other system found the font. The pack has it with the sizes of its letters
   and without a shape.
