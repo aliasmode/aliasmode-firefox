@@ -337,28 +337,57 @@ index f9fcb084a7..fc6c39473f 100644
  
  #include <algorithm>  // for max
  
-@@ -196,6 +197,21 @@ bool nsDeviceContext::GetScreenIsHDR() {
+@@ -196,7 +197,49 @@ bool nsDeviceContext::GetScreenIsHDR() {
  }
  
  nsSize nsDeviceContext::GetDeviceSurfaceDimensions() {
-+  // Camoufox: the claimed screen. A real screen whose device pixels round to
-+  // it is that screen, and its size stays fractional as stock's does: 3456
-+  // device px at 250 % is 1382.4 CSS px, so device-width matches no 1382px
-+  // query although screen.width reads 1382.
+-  return GetRect().Size();
++  const nsSize real = GetRect().Size();
++  // Camoufox: the claimed screen.
 +  if (auto height = MaskConfig::GetInt32("screen.height"),
 +      width = MaskConfig::GetInt32("screen.width");
 +      height && width) {
-+    nsSize real = GetRect().Size();
-+    if (NSAppUnitsToIntPixels(real.width, AppUnitsPerCSSPixel()) == width.value() &&
-+        NSAppUnitsToIntPixels(real.height, AppUnitsPerCSSPixel()) == height.value()) {
-+      return real;
-+    }
-+    nsRect outRect = CSSPixel::ToAppUnits(CSSIntRect(0, 0, width.value(), height.value()));
-+    return outRect.Size();
++    return ClaimedSize(CSSIntSize(width.value(), height.value()), real);
 +  }
-   return GetRect().Size();
++  return real;
++}
++
++nsSize nsDeviceContext::ClaimedSize(const CSSIntSize& aClaimed,
++                                    const nsSize& aReal) const {
++  return ClaimedRect(CSSIntRect(CSSIntPoint(), aClaimed),
++                     nsRect(nsPoint(), aReal))
++      .Size();
++}
++
++nsRect nsDeviceContext::ClaimedRect(const CSSIntRect& aClaimed,
++                                    const nsRect& aReal) const {
++  // A page that is printed has the size of its paper.
++  if (IsPrinterContext()) {
++    return aReal;
++  }
++  // A real screen whose device pixels round to the claimed size is that
++  // screen, and its size stays fractional as stock's does: 3456 device px at
++  // 250 % is 1382.4 CSS px, so device-width matches no 1382px query although
++  // screen.width reads 1382.
++  const auto device =
++      LayoutDeviceIntRect::FromAppUnitsRounded(aReal, mAppUnitsPerDevPixel);
++  if (CSSIntRect::FromAppUnitsRounded(
++          LayoutDeviceIntRect::ToAppUnits(device,
++                                          mAppUnitsPerDevPixelAtUnitFullZoom))
++          .IsEqualEdges(aClaimed)) {
++    return aReal;
++  }
++  const nsRect rect = CSSPixel::ToAppUnits(aClaimed);
++  if (mAppUnitsPerDevPixel == mAppUnitsPerDevPixelAtUnitFullZoom) {
++    return rect;
++  }
++  return LayoutDeviceIntRect::ToAppUnits(
++      LayoutDeviceIntRect::FromAppUnitsRounded(
++          rect, mAppUnitsPerDevPixelAtUnitFullZoom),
++      mAppUnitsPerDevPixel);
  }
  
+ nsRect nsDeviceContext::GetRect() {
 diff --git a/layout/style/nsMediaFeatures.cpp b/layout/style/nsMediaFeatures.cpp
 index 1587fcffd8..4b1952bc5d 100644
 --- a/layout/style/nsMediaFeatures.cpp
@@ -384,42 +413,28 @@ index 1587fcffd8..4b1952bc5d 100644
  #include "mozilla/gfx/gfxVars.h"
  #include "nsCSSProps.h"
  #include "nsCSSValue.h"
-@@ -58,6 +61,40 @@ static nsSize GetSize(const Document& aDocument) {
+@@ -58,6 +61,26 @@ static nsSize GetSize(const Document& aDocument) {
  
  // A helper for three features below.
  static nsSize GetDeviceSize(const Document& aDocument) {
-+  // Camoufox: per-context size first, for the same internal-consistency reason
-+  // as the global override below -- CSS device-width has to agree with
-+  // screen.width or the disagreement is itself the fingerprint.
-+  // A real screen whose device pixels round to the claimed size is that
-+  // screen, kept fractional as stock keeps it (nsDeviceContext::
-+  // GetDeviceSurfaceDimensions).
-+  nsPresContext* claimedPc = aDocument.GetPresContext();
-+  if (uint32_t w = 0, h = 0; ScreenDimensionManager::GetDimensions(
-+          RoverfoxStorageManager::UserContextId(&aDocument), w, h)) {
-+    if (claimedPc) {
-+      nsSize real = claimedPc->DeviceContext()->GetRect().Size();
-+      if (NSAppUnitsToIntPixels(real.width, AppUnitsPerCSSPixel()) == int32_t(w) &&
-+          NSAppUnitsToIntPixels(real.height, AppUnitsPerCSSPixel()) == int32_t(h)) {
-+        return real;
-+      }
-+    }
-+    return CSSPixel::ToAppUnits(
-+        CSSIntSize(static_cast<int32_t>(w), static_cast<int32_t>(h)));
-+  }
-+
 +  // Camoufox: report the spoofed screen size for CSS device-width/height so
-+  // they agree with screen.width/height (nsScreen::GetRect). This must run
-+  // before the RFP early-return below, since Camoufox runs with
-+  // ResistFingerprinting enabled and RFPTarget::CSSDeviceSize would otherwise
-+  // return the real window size -- an internal-inconsistency lie signal.
-+  if (auto width = MaskConfig::GetInt32("screen.width"),
-+      height = MaskConfig::GetInt32("screen.height");
-+      width && height) {
-+    if (claimedPc && !claimedPc->IsRootPaginatedDocument()) {
-+      return claimedPc->DeviceContext()->GetDeviceSurfaceDimensions();
++  // they agree with screen.width/height (nsScreen::GetRect), the per-context
++  // size first. This must run before the RFP early-return below, which would
++  // return the real window size -- an internal-inconsistency lie signal. A
++  // page that is printed has the size of its paper, as in stock.
++  if (nsPresContext* claimedPc = aDocument.GetPresContext();
++      claimedPc && !claimedPc->IsRootPaginatedDocument()) {
++    nsDeviceContext* context = claimedPc->DeviceContext();
++    if (uint32_t w = 0, h = 0; ScreenDimensionManager::GetDimensions(
++            RoverfoxStorageManager::UserContextId(&aDocument), w, h)) {
++      return context->ClaimedSize(
++          CSSIntSize(static_cast<int32_t>(w), static_cast<int32_t>(h)),
++          context->GetRect().Size());
 +    }
-+    return CSSPixel::ToAppUnits(CSSIntSize(width.value(), height.value()));
++    if (MaskConfig::GetInt32("screen.width") &&
++        MaskConfig::GetInt32("screen.height")) {
++      return context->GetDeviceSurfaceDimensions();
++    }
 +  }
 +
    if (aDocument.ShouldResistFingerprinting(RFPTarget::CSSDeviceSize)) {
@@ -510,3 +525,24 @@ index de2572944f..9a50fdfc2b 100644
  
    static int64_t GetSpoofedStorageLimit();
  
+diff --git a/gfx/src/nsDeviceContext.h b/gfx/src/nsDeviceContext.h
+--- a/gfx/src/nsDeviceContext.h
++++ b/gfx/src/nsDeviceContext.h
+@@ -170,6 +170,17 @@ class nsDeviceContext final {
+    */
+   nsRect GetRect();
+ 
++  /**
++   * Camoufox: a rect of the claimed screen, given in CSS pixels at 100 %, at
++   * the zoom of the page. A screen keeps its device pixels, so it has fewer CSS
++   * pixels in a page that is zoomed in. aReal is the same rect of the screen
++   * the window is on.
++   */
++  nsRect ClaimedRect(const mozilla::CSSIntRect& aClaimed,
++                     const nsRect& aReal) const;
++  nsSize ClaimedSize(const mozilla::CSSIntSize& aClaimed,
++                     const nsSize& aReal) const;
++
+   /**
+    * Get the size of the content area of the output device in app
+    * units.  This corresponds on a screen device, for instance, to

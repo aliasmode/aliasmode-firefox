@@ -283,7 +283,7 @@ index 4394129..46fd14e 100644
  }
  
  nsPIDOMWindowOuter* nsScreen::GetOuter() const {
-@@ -82,47 +100,86 @@ nsDeviceContext* nsScreen::GetDeviceContext() const {
+@@ -82,47 +100,93 @@ nsDeviceContext* nsScreen::GetDeviceContext() const {
    return nsLayoutUtils::GetDeviceContextForScreenInfo(GetOuter());
  }
  
@@ -344,6 +344,8 @@ index 4394129..46fd14e 100644
 +  // Camoufox: stock's work first, then the spoof (timing parity; see
 +  // nsScreen::PixelDepth).
 +  bool detached = false;
++  nsDeviceContext* context = nullptr;
++  nsRect real;
 +  const CSSIntRect stock = [&]() -> CSSIntRect {
 +    // Return window inner rect to prevent fingerprinting.
 +    if (ShouldResistFingerprinting(RFPTarget::ScreenRect)) {
@@ -376,12 +378,13 @@ index 4394129..46fd14e 100644
 -  nsDeviceContext* context = GetDeviceContext();
 -  if (NS_WARN_IF(!context)) {
 -    return {};
-+    nsDeviceContext* context = GetDeviceContext();
++    context = GetDeviceContext();
 +    if (NS_WARN_IF(!context)) {
 +      detached = true;
 +      return {};
 +    }
-+    return CSSIntRect::FromAppUnitsRounded(context->GetRect());
++    real = context->GetRect();
++    return CSSIntRect::FromAppUnitsRounded(real);
 +  }();
 +  // Camoufox: a screen whose window has no device context any more (its frame
 +  // was removed or navigated away) is all zeros in stock; it has no screen to
@@ -392,13 +395,17 @@ index 4394129..46fd14e 100644
 -  return CSSIntRect::FromAppUnitsRounded(context->GetRect());
 +  // Camoufox: per-context size wins over the global config.
 +  if (const auto& spoofed = CamouSpoofed().mRect) {
-+    return *spoofed;
++    // Without a context an override sizes the screen, which has no zoom.
++    return context ? CSSIntRect::FromAppUnitsRounded(nsRect(
++                         nsPoint(),
++                         context->ClaimedSize(spoofed->Size(), real.Size())))
++                   : *spoofed;
 +  }
 +  return stock;
  }
  
  CSSIntRect nsScreen::GetAvailRect() {
-@@ -131,81 +188,94 @@ CSSIntRect nsScreen::GetAvailRect() {
+@@ -131,81 +195,105 @@ CSSIntRect nsScreen::GetAvailRect() {
    // must not bypass it.
    const bool availFromResolution =
        ShouldResistFingerprinting(RFPTarget::ScreenAvailToResolution);
@@ -424,6 +431,8 @@ index 4394129..46fd14e 100644
 -    return GetTopWindowInnerRectForRFP();
 -  }
 +  bool detached = false;
++  nsDeviceContext* context = nullptr;
++  nsRect real;
 +  // Camoufox: stock's work first, then the spoof (timing parity; see
 +  // nsScreen::PixelDepth).
 +  const CSSIntRect stock = [&]() -> CSSIntRect {
@@ -473,7 +482,7 @@ index 4394129..46fd14e 100644
 -      return {};
 -    }
 +    if (availFromResolution) {
-+      nsDeviceContext* context = GetDeviceContext();
++      context = GetDeviceContext();
 +      if (NS_WARN_IF(!context)) {
 +        return {};
 +      }
@@ -493,7 +502,7 @@ index 4394129..46fd14e 100644
 +          doc->WarnOnceAbout(Document::eScreenFingerprintingProtection, false,
 +                             params);
 +        }
-       }
++      }
 +
 +      // Camoufox: from the screen the page sees, for the OS it is told.
 +      // Stock's own work here is context->GetRect(); a spoofed size replaces
@@ -506,8 +515,9 @@ index 4394129..46fd14e 100644
 +      const CamouSpoof& spoof = CamouSpoofed();
 +      nsRect screenRect = context->GetRect();
 +      if (spoof.mRect) {
-+        screenRect = CSSPixel::ToAppUnits(*spoof.mRect);
-+      }
++        screenRect.SizeTo(
++            context->ClaimedSize(spoof.mRect->Size(), screenRect.Size()));
+       }
 +      return nsRFPService::GetSpoofedScreenAvailSize(
 +          screenRect, context->GetFullZoom(), IsFullscreen(), spoof.mOS);
      }
@@ -518,7 +528,7 @@ index 4394129..46fd14e 100644
 -            nsGlobalWindowInner::Cast(GetOwnerWindow())) {
 -      owner->Navigator()->GetPlatform(platform, CallerType::NonSystem,
 -                                      IgnoreErrors());
-+    nsDeviceContext* context = GetDeviceContext();
++    context = GetDeviceContext();
 +    if (NS_WARN_IF(!context)) {
 +      detached = true;
 +      return {};
@@ -526,7 +536,8 @@ index 4394129..46fd14e 100644
 -    return nsRFPService::GetSpoofedScreenAvailSize(
 -        CSSPixel::ToAppUnits(GetRect()), context->GetFullZoom(),
 -        IsFullscreen(), platform);
-+    return CSSIntRect::FromAppUnitsRounded(context->GetClientRect());
++    real = context->GetClientRect();
++    return CSSIntRect::FromAppUnitsRounded(real);
 +  }();
 +  if (availFromResolution || detached) {
 +    return stock;
@@ -535,12 +546,19 @@ index 4394129..46fd14e 100644
 -  nsDeviceContext* context = GetDeviceContext();
 -  if (NS_WARN_IF(!context)) {
 -    return {};
++  // Camoufox: the claimed rect at the zoom of the page, as in GetRect.
++  const auto atZoom = [&](const CSSIntRect& aClaimed) {
++    return context ? CSSIntRect::FromAppUnitsRounded(
++                         context->ClaimedRect(aClaimed, real))
++                   : aClaimed;
++  };
 +  // Camoufox: the per-context API sets one size, so the available rect is the
 +  // whole screen. That matches the generated fingerprints, whose availWidth /
 +  // availHeight equal width / height, and keeps availWidth <= width true.
 +  if (uint32_t w = 0, h = 0; ScreenDimensionManager::GetDimensions(
 +          RoverfoxStorageManager::UserContextId(GetOwnerWindow()), w, h)) {
-+    return {0, 0, static_cast<int32_t>(w), static_cast<int32_t>(h)};
++    return atZoom(
++        CSSIntRect(0, 0, static_cast<int32_t>(w), static_cast<int32_t>(h)));
 +  }
 +  // Camoufox: report the spoofed available screen rect from the injected
 +  // config.
@@ -548,7 +566,7 @@ index 4394129..46fd14e 100644
 +                                  "screen.availWidth", "screen.availHeight");
 +  if (rect.has_value()) {
 +    auto values = rect.value();
-+    return {values[0], values[1], values[2], values[3]};
++    return atZoom(CSSIntRect(values[0], values[1], values[2], values[3]));
    }
 -  return CSSIntRect::FromAppUnitsRounded(context->GetClientRect());
 +  return stock;
