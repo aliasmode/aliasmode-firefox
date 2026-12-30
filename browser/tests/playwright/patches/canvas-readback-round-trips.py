@@ -289,6 +289,10 @@ def main() -> int:
     port = server.server_address[1]
     try:
         options = identity(1234567)
+        if sys.platform == "win32":
+            # The first browser that a new Windows starts draws a few pixels of
+            # text differently, stock Firefox too.
+            probe(port, options)
         first, second = probe(port, options), probe(port, options)
         other = probe(port, with_seed(options, 7654321))
         # What the machine's own renderer rounds, which is nothing on a processor.

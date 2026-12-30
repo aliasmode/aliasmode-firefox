@@ -1,5 +1,5 @@
 r"""
-The build renders Web Audio exactly as stock Firefox does on this CPU.
+The build renders Web Audio exactly as stock Firefox does on the identity's CPU.
 
 Stock Firefox has one audio fingerprint per CPU architecture. The OS, the
 sound card and the sample rate do not move it, so a value off those two is one
@@ -14,9 +14,10 @@ guard launches as they do, without a seed, and checks that:
   * the fingerprintjs render (sum of samples 4500..5000, and the SHA-256 of the
     whole buffer), the CreepJS AnalyserNode reads (getFloatFrequencyData and
     getFloatTimeDomainData), a biquad filter and a plain sine all equal the
-    recorded stock values for this host's architecture;
-  * in the default context, in a NewContext identity claiming another OS, and
-    in a second launch.
+    recorded stock values for the processor of the identity: the host's, or the
+    other one that the launcher asks for with general.cpu_identity;
+  * in the default context, in a NewContext identity claiming another OS, in a
+    second launch, and for a macOS identity.
 
 Provenance of EXPECTED: stock Firefox 163.0b7 on 2026-12-25, with the PROBE
 below. x86-64: an AMD EPYC and GitHub's Linux and Windows runners. arm64: an
@@ -24,7 +25,7 @@ Apple M1 (virtual) with macOS 15. On an upgrade that moves them, record stock's
 again.
 
 What PASS means: every probe in every context and launch equals EXPECTED for
-this architecture. With an audio:seed it fails.
+its processor. With an audio:seed it fails.
 
     python browser/tests/playwright/patches/audio-matches-stock.py
 """
@@ -144,11 +145,14 @@ PROBE = """async () => {
 }"""
 
 
-def launch_without_seed() -> dict:
-    """This library's launch options: no audio:seed, as the AliasMode app sends none."""
+def launch_without_seed(claimed: str) -> tuple:
+    """This library's launch options (no audio:seed, as the AliasMode app sends none), and the CPU they claim."""
     from camoufox.utils import launch_options
 
-    return launch_options(**launch_kwargs(os="linux", i_know_what_im_doing=True))
+    options = launch_options(**launch_kwargs(os=claimed, i_know_what_im_doing=True))
+    host = ARCH.get(platform.machine().lower())
+    arch = {0: host, 3: "arm64"}.get(options["firefox_user_prefs"].get("general.cpu_identity", 0), "x86_64")
+    return options, arch
 
 
 def render(context) -> dict:
@@ -160,32 +164,32 @@ def render(context) -> dict:
 def main() -> int:
     from camoufox.sync_api import Camoufox, NewContext
 
-    arch = ARCH.get(platform.machine().lower())
-    if arch is None:
-        print(f"FAIL: no stock audio values recorded for {platform.machine()}")
-        return 1
-    expected = EXPECTED[arch]
-
-    seen = {}
-    with Camoufox(from_options=launch_without_seed()) as browser:
-        seen["default context"] = render(browser.new_context())
-        seen["NewContext claiming Windows"] = render(NewContext(browser, os="windows"))
-    with Camoufox(from_options=launch_without_seed()) as browser:
-        seen["second launch"] = render(browser.new_context())
+    seen = []
+    options, arch = launch_without_seed("linux")
+    with Camoufox(from_options=options) as browser:
+        seen.append(("default context", arch, render(browser.new_context())))
+        seen.append(("NewContext claiming Windows", arch, render(NewContext(browser, os="windows"))))
+    for name, claimed in (("second launch", "linux"), ("macOS identity", "macos")):
+        options, arch = launch_without_seed(claimed)
+        with Camoufox(from_options=options) as browser:
+            seen.append((name, arch, render(browser.new_context())))
 
     failures = []
-    for name, got in seen.items():
-        wrong = {k: got.get(k) for k, v in expected.items() if got.get(k) != v}
-        print(f"  {name}: fpjs {got.get('fpjs_sum')!r}, buffer {str(got.get('fpjs_sha'))[:12]}"
+    for name, arch, got in seen:
+        if arch not in EXPECTED:
+            failures.append(f"{name}: no stock audio values recorded for {platform.machine()}")
+            continue
+        wrong = {k: got.get(k) for k, v in EXPECTED[arch].items() if got.get(k) != v}
+        print(f"  {name} ({arch}): fpjs {got.get('fpjs_sum')!r}, buffer {str(got.get('fpjs_sha'))[:12]}"
               f"{'' if not wrong else ', differs in ' + ', '.join(sorted(wrong))}")
         if wrong:
-            failures.append(f"{name}: {wrong}")
+            failures.append(f"{name}: {wrong} (stock {arch}: {EXPECTED[arch]})")
 
     for failure in failures:
-        print(f"FAIL: {failure} (stock {arch}: {expected})")
+        print(f"FAIL: {failure}")
     if failures:
         return 1
-    print(f"PASS: every context and launch renders stock {arch} audio.")
+    print("PASS: every context and launch renders the stock audio of its processor.")
     return 0
 
 
