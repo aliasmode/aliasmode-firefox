@@ -157,8 +157,10 @@ HOST = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
 def digests(os_name: str) -> dict:
     from camoufox.sync_api import Camoufox
 
-    # The launcher covers the canvas of an identity of another OS with random data.
-    with Camoufox(**launch_kwargs(os=os_name, canvas_noise=False, i_know_what_im_doing=True)) as browser:
+    # The launcher covers the canvas of an identity of another OS with random data. On a Windows
+    # host a macOS identity needs the pref, else its picture is converted for this computer's display.
+    with Camoufox(**launch_kwargs(os=os_name, canvas_noise=False, i_know_what_im_doing=True,
+                                  firefox_user_prefs={"gfx.color_management.force_srgb": True})) as browser:
         page = browser.new_page()
         page.set_content("<!doctype html><body></body>")
         lists = page.evaluate(LISTS)
