@@ -625,7 +625,18 @@ export class PageAgent {
   async _dispatchKeyEvent({type, keyCode, code, key, repeat, location, text}) {
     const frame = this._frameTree.mainFrame();
     const tip = frame.textInputProcessor();
-    const KeyboardEvent = frame.domWindow().KeyboardEvent;
+    const {KeyboardEvent, navigator} = frame.domWindow();
+    // While Command is held on macOS, no key but a modifier has a keyup, and
+    // Shift does not change a letter.
+    if (key === 'Meta' && navigator.platform.startsWith('Mac')) {
+      keyCode = 224;
+      this._commandDown = type === 'keydown';
+    } else if (this._commandDown && !/^(Shift|Control|Alt|CapsLock)/.test(code)) {
+      if (type === 'keyup')
+        return;
+      if (key.length === 1)
+        key = key.toLowerCase();
+    }
     if (key === 'Shift')
       this._realShiftDown = type === 'keydown';
     const autoShift = type === 'keydown' && !this._realShiftDown && !this._autoShiftKey && this._needsShift(text);

@@ -114,13 +114,10 @@ OPUS_PROBE = """async () => {
 
 
 def host_vendor() -> str:
-    try:
-        for line in Path("/proc/cpuinfo").read_text().splitlines():
-            if line.startswith("vendor_id"):
-                return {"GenuineIntel": "intel", "AuthenticAMD": "amd"}.get(line.split(":", 1)[1].strip(), "")
-    except OSError:
-        pass
-    return ""
+    text = Path("/proc/cpuinfo").read_text() if sys.platform == "linux" else platform.processor()
+    if "AuthenticAMD" in text:
+        return "amd"
+    return "intel" if "GenuineIntel" in text or sys.platform == "darwin" else ""
 
 
 def render(**kwargs) -> dict:

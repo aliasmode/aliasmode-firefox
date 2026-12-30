@@ -51,7 +51,8 @@ def main() -> int:
         print(f"{'ok  ' if got == STOCK[name] else 'FAIL'} {name}: {got}")
         if got != STOCK[name]:
             failures.append(name)
-    own = digest("linux", {})
+    # An identity of this system: for another one the launcher sets the pref itself.
+    own = digest(HOST or "windows", {})
     right = own == STOCK[HOST] if HOST else own not in STOCK.values()
     print(f"{'ok  ' if right else 'FAIL'} without the pref: {own}")
     return 1 if failures or not right else 0

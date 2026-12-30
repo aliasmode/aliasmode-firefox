@@ -187,7 +187,7 @@ def probe(options: dict) -> dict:
 def main() -> int:
     from camoufox.utils import launch_options
     host = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
-    options = launch_options(**launch_kwargs(os=host, config={"aliasmode:canvasSeed": 1234567}, i_know_what_im_doing=True,
+    options = launch_options(**launch_kwargs(os=host, config={"aliasmode:canvasSeed": 1234567}, i_know_what_im_doing=True, canvas_noise=False,
                                              main_world_eval=True))
     first, second = probe(options), probe(options)
     other, none = probe(with_seed(options, 7654321)), probe(with_seed(options, None))

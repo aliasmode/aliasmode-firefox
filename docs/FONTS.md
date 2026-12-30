@@ -57,7 +57,8 @@ Revision 3 changed the Windows and the macOS pack; the Linux pack stays at 2:
   `mac-names.tsv` has the families, the weight, the width and the slant of each font
   on a Mac and its names for `local()`; Firefox reads it
   (`zzz-identity-font-names.patch`). On Windows it also tells DirectWrite with it
-  which font is where, so no process has to open the files.
+  which font is where, so no process has to open the files, and `local()` knows every
+  name from the first page on. Firefox itself reads the names of files after a minute.
 - The Windows pack holds every TrueType file of a current Windows 11, copied by
   the build workflow's `windows-fonts` job on a `windows-11-arm` runner; the
   manifest records that Windows release (`windowsSource`). Font files are the

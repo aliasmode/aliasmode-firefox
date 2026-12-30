@@ -88,7 +88,10 @@ async def main() -> int:
     prefs = {"permissions.default.geo": 0,
              "geo.provider.network.url": f"{origin}/geo",
              "geo.provider.network.timeToWaitBeforeSending": 0,
-             "geo.provider.use_geoclue": False}
+             "geo.provider.use_geoclue": False,
+             # The system's own services ask the user first, and nobody answers in a test.
+             "geo.provider.use_corelocation": False,
+             "geo.provider.ms-windows-location": False}
     failures = []
     try:
         granted = await session(origin, CONFIGURED, prefs, grant=True)

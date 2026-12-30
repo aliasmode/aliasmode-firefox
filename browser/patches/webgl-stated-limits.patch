@@ -497,7 +497,7 @@ diff --git a/gfx/gl/moz.build b/gfx/gl/moz.build
 diff --git a/dom/canvas/WebGLProgram.cpp b/dom/canvas/WebGLProgram.cpp
 --- a/dom/canvas/WebGLProgram.cpp
 +++ b/dom/canvas/WebGLProgram.cpp
-@@ -1059,11 +1059,82 @@ uint8_t ElemTypeComponents(const GLenum elemType) {
+@@ -1059,11 +1059,73 @@ uint8_t ElemTypeComponents(const GLenum elemType) {
    }
  }
  
@@ -536,28 +536,19 @@ diff --git a/dom/canvas/WebGLProgram.cpp b/dom/canvas/WebGLProgram.cpp
 +  }
 +  uint32_t combined = 0;
 +  for (const bool inVertex : {true, false}) {
-+    const char* const stage = inVertex ? "VERTEX" : "FRAGMENT";
-+    const auto limit = inVertex ? stated.vertexBlocks : stated.fragmentBlocks;
-+    uint32_t blocks = 0;
 +    for (const auto& block : active.activeUniformBlocks) {
 +      if (!(inVertex ? block.referencedByVertexShader
 +                     : block.referencedByFragmentShader)) {
 +        continue;
 +      }
-+      if (++blocks > limit) {
-+        return fmt::format(
-+            "{0} shader uniform block count exceeds "
-+            "GL_MAX_{0}_UNIFORM_BUFFERS ({1})\n",
-+            stage, limit);
-+      }
 +      if (block.dataSize > stated.blockSize) {
 +        return fmt::format(
 +            "Size of uniform block {} in {} shader exceeds "
 +            "GL_MAX_UNIFORM_BLOCK_SIZE ({})\n",
-+            block.name, stage, stated.blockSize);
++            block.name, inVertex ? "VERTEX" : "FRAGMENT", stated.blockSize);
 +      }
++      combined++;
 +    }
-+    combined += blocks;
 +  }
 +  if (combined > stated.combinedBlocks) {
 +    return fmt::format(
@@ -611,7 +602,7 @@ diff --git a/dom/canvas/WebGLContextGL.cpp b/dom/canvas/WebGLContextGL.cpp
 diff --git a/dom/canvas/WebGLShaderValidator.cpp b/dom/canvas/WebGLShaderValidator.cpp
 --- a/dom/canvas/WebGLShaderValidator.cpp
 +++ b/dom/canvas/WebGLShaderValidator.cpp
-@@ -127,21 +127,24 @@ std::unique_ptr<webgl::ShaderValidator> WebGLContext::CreateShaderValidator(
+@@ -127,23 +127,28 @@ std::unique_ptr<webgl::ShaderValidator> WebGLContext::CreateShaderValidator(
    resources.HashFunction = webgl::IdentifierHashFunc;
  
    const auto& limits = Limits();
@@ -636,10 +627,16 @@ diff --git a/dom/canvas/WebGLShaderValidator.cpp b/dom/canvas/WebGLShaderValidat
    if (IsWebGL2()) {
 -    resources.MinProgramTexelOffset = mGLMinProgramTexelOffset;
 -    resources.MaxProgramTexelOffset = mGLMaxProgramTexelOffset;
+-    resources.MaxVertexUniformBlocks = mGLMaxVertexUniformBlocks;
+-    resources.MaxFragmentUniformBlocks = mGLMaxFragmentUniformBlocks;
 +    resources.MinProgramTexelOffset =
 +        std::max(int32_t(mGLMinProgramTexelOffset), stated.minTexelOffset);
 +    resources.MaxProgramTexelOffset =
 +        std::min(int32_t(mGLMaxProgramTexelOffset), stated.maxTexelOffset);
-     resources.MaxVertexUniformBlocks = mGLMaxVertexUniformBlocks;
-     resources.MaxFragmentUniformBlocks = mGLMaxFragmentUniformBlocks;
++    resources.MaxVertexUniformBlocks =
++        std::min(mGLMaxVertexUniformBlocks, stated.vertexBlocks);
++    resources.MaxFragmentUniformBlocks =
++        std::min(mGLMaxFragmentUniformBlocks, stated.fragmentBlocks);
    }
+ 
+   resources.MaxDrawBuffers = MaxValidDrawBuffers();

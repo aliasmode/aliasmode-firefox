@@ -9,8 +9,8 @@ out `isTrusted: false` without patches/trusted-automation-events.patch. The same
 actions also skipped the user-interacted flag that :user-valid selects on.
 
 The reference this test measures against is not a hard-coded expectation: it is
-a genuine widget-driven selection, produced by focusing a <select> and pressing
-ArrowDown, which goes through HTMLSelectElement::UserFinishedInteracting. The
+a genuine widget-driven selection, produced by focusing a <select> and typing the
+letter of an option, which goes through HTMLSelectElement::UserFinishedInteracting. The
 events select_option produces must be byte-identical to it.
 
 Run against a specific build:
@@ -133,7 +133,8 @@ async def main() -> int:
 
         # --- the reference: a genuine widget-driven selection ---
         await page.focus("#selKey")
-        await page.keyboard.press("ArrowDown")
+        # Not an arrow key: on a Mac it opens the list.
+        await page.keyboard.press("b")
         reference = shape(await rec.drain(), "input", "change")
         _check(results, "reference produced trusted input+change",
                [(e["type"], e["trusted"]) for e in reference],
@@ -227,7 +228,7 @@ async def main() -> int:
                 ("click", "PointerEvent", True)])
 
         # --- the flag :user-valid selects on ---
-        for selector, how in (("#selKey", "ArrowDown (reference)"),
+        for selector, how in (("#selKey", "typed letter (reference)"),
                               ("#selOpt", "select_option"),
                               ("#date", "fill"),
                               ("#file", "set_input_files")):

@@ -5,12 +5,15 @@ Infinity - Infinity, 0 * Infinity and the square root of -1 give a NaN with the
 sign bit on x86 and one without it on ARM64. A page reads the bits through a
 typed array, a DataView, WebAssembly's memory, its reinterpret instructions, its
 vectors or a DOMMatrix. zzz-identity-processor.patch corrects a NaN where an
-operation makes it; a NaN that the page negated keeps its bits.
+operation makes it; a NaN that the page negated keeps its bits. Infinity % 2 comes from
+the C library: that of Windows gives it the sign of the first number
+(zzz-identity-pow.patch).
 
-EXPECTED: stock Firefox 159.0.1 on an Apple chip (macOS 15) and on x86-64 Linux.
+EXPECTED: stock Firefox 159.0.1 on an Apple chip (macOS 15) and on x86-64 Linux, and
+163.0b7 on Windows Server 2025.
 What PASS means: on an x86-64 host, an identity with an ARM64 processor answers as
-the Apple chip and one without answers as x86. Every case runs twice, before and
-after the code is hot enough for the optimising compilers.
+the Apple chip, one without answers as x86, and one of Windows as Windows. Every case
+runs twice, before and after the code is hot enough for the optimising compilers.
 
     python browser/tests/playwright/patches/claimed-processor-nan.py
 """
@@ -27,7 +30,7 @@ PROBE = r"""async () => {
   const one = new Float64Array(1), bits = new BigUint64Array(one.buffer), hex = (v) => BigInt.asUintN(64, v).toString(16);
   const read = (v) => { one[0] = v; return hex(bits[0]); }, single = new Float32Array(1);
   const script = {
-    sub: (a) => a - a, mul: (a, z) => a * z, div: (a, z) => z / z, mod: (a) => a % 2, sqrt: (a, z, l) => Math.sqrt(l),
+    sub: (a) => a - a, mul: (a, z) => a * z, div: (a, z) => z / z, mod: (a) => a % 2, modMinus: (a, z, l) => -a % l, sqrt: (a, z, l) => Math.sqrt(l),
     pow: (a, z, l) => Math.pow(l, 0.5), sin: (a) => Math.sin(a), log: (a, z, l) => Math.log(l), later: (a) => a - a + 1, negated: (a) => -(a - a),
   };
   bits[0] = 0xfff8000000000000n; const own = one[0];
@@ -64,13 +67,14 @@ PROBE = r"""async () => {
 }"""
 
 PLUS, MINUS = "7ff8000000000000", "fff8000000000000"
-MADE = ["sub", "mul", "mod", "sqrt", "pow", "sin", "log", "later", "view", "sub64", "mul64", "div64", "sqrt64", "vadd64", "vmul64", "vsqrt64"]
+MADE = ["sub", "mul", "mod", "modMinus", "sqrt", "pow", "sin", "log", "later", "view", "sub64", "mul64", "div64", "sqrt64", "vadd64", "vmul64", "vsqrt64"]
 EXPECTED = {
-    True: {**dict.fromkeys(MADE, PLUS), "negated": MINUS, "negated64": MINUS, "single": "7fc00000", "matrix": "7fc00000", "sub32": "7fc00000",
+    "ARM64": {**dict.fromkeys(MADE, PLUS), "negated": MINUS, "negated64": MINUS, "single": "7fc00000", "matrix": "7fc00000", "sub32": "7fc00000",
            "sqrt32": "7fc00000", "demoted": "7fc00000", "vsub32": "7fc00000", "vdiv32": "3f8000007fc00000"},
-    False: {**dict.fromkeys(MADE, MINUS), "negated": PLUS, "negated64": PLUS, "single": "ffc00000", "matrix": "ffc00000", "sub32": "ffc00000",
+    "x86-64": {**dict.fromkeys(MADE, MINUS), "negated": PLUS, "negated64": PLUS, "single": "ffc00000", "matrix": "ffc00000", "sub32": "ffc00000",
             "sqrt32": "ffc00000", "demoted": "ffc00000", "vsub32": "ffc00000", "vdiv32": "3f800000ffc00000"},
 }
+EXPECTED["Windows"] = {**EXPECTED["x86-64"], "mod": PLUS}
 # Firefox itself takes the plain NaN for 0 / 0 in a script and for one that a page reads from memory.
 SAME = {"div": PLUS, "own": PLUS, "passed": PLUS, "literal": PLUS, "negative": MINUS, "vpassed": PLUS}
 
@@ -89,15 +93,15 @@ def main() -> int:
         print("SKIP: needs an x86-64 host")
         return 0
     failed = 0
-    for arm, kwargs in ((False, {"os": "linux"}), (True, {"os": "linux", "cpu": {"arch": "arm"}})):
-        got, want = answers(**kwargs), {**EXPECTED[arm], **SAME}
+    for name, kwargs in (("x86-64", {"os": "linux"}), ("ARM64", {"os": "linux", "cpu": {"arch": "arm"}}), ("Windows", {"os": "windows"})):
+        got, want = answers(**kwargs), {**EXPECTED[name], **SAME}
         wrong = {k: f"{got.get(k)} (stock {v})" for k, v in want.items() if got.get(k) != v}
-        print(f"  {'ARM64' if arm else 'x86-64'}: {len(want) - len(wrong)}/{len(want)} answers of stock Firefox")
+        print(f"  {name}: {len(want) - len(wrong)}/{len(want)} answers of stock Firefox")
         if wrong:
             failed += 1
             print(f"FAIL: {wrong}")
     if not failed:
-        print("PASS: a computed NaN has the bits of the claimed processor.")
+        print("PASS: a computed NaN has the bits of the claimed processor and system.")
     return int(bool(failed))
 
 

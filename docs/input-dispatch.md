@@ -260,6 +260,10 @@ The Linux values are GNOME's defaults, and its XKB keymap marks the modifiers
 as not repeating. `browser/tests/playwright/patches/driven-key-repeat.py`
 checks each.
 
+macOS sends no `keyup` of a key that is released while Command is held, and
+Shift does not change the letter of such a press. A driven Command press in a
+macOS identity is the same (`browser/tests/playwright/patches/command-key.py`).
+
 ## Drags
 
 On GTK a drag's motion fires `drag` at the source and then `dragover` at the
