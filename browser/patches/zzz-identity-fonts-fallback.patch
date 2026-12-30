@@ -21,7 +21,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
  
  #define LOG_FONTLIST(args) \
    MOZ_LOG(gfxPlatform::GetLog(eGfxLog_fontlist), LogLevel::Debug, args)
-@@ -1418,13 +1419,250 @@ already_AddRefed<gfxFont> gfxPlatformFontList::SystemFindFontForChar(
+@@ -1418,13 +1419,267 @@ already_AddRefed<gfxFont> gfxPlatformFontList::SystemFindFontForChar(
  
  #define NUM_FALLBACK_FONTS 8
  
@@ -157,19 +157,36 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
 +  uint32_t mLast;
 +  const char* mFamily;
 +} kCoreTextFallback[] = {
-+    {0x0370, 0x0373, "Athelas"},         {0x0376, 0x0377, "Athelas"},
-+    {0x03CF, 0x03CF, "Athelas"},         {0x0487, 0x0487, "Bradley Hand"},
-+    {0x0514, 0x0519, "Bradley Hand"},    {0x051A, 0x051D, "Menlo"},
-+    {0x051E, 0x0523, "Bradley Hand"},    {0x1E9C, 0x1E9D, "STIX Two Math"},
-+    {0x1E9E, 0x1E9E, "Tamil Sangam MN"}, {0x1E9F, 0x1E9F, "Menlo"},
-+    {0x2095, 0x209C, "-apple-system"},   {0x20BE, 0x20BE, "Helvetica"},
-+    {0x20BD, 0x214F, "STIX Two Math"},   {0x2C6E, 0x2C6F, "Menlo"},
-+    {0x2C77, 0x2C7D, "Menlo"},           {0x2E3A, 0x2E3B, "-apple-system"},
-+    {0xA640, 0xA697, "Bradley Hand"},    {0xA71B, 0xA71F, "Menlo"},
-+    {0xA727, 0xA727, "STIX Two Math"},   {0xA730, 0xA731, "-apple-system"},
-+    {0xA78B, 0xA78C, "Menlo"},           {0xA792, 0xA792, "STIX Two Math"},
-+    {0xA7AF, 0xA7AF, "-apple-system"},   {0xA830, 0xA835, "Mukta Mahee"},
++    {0x0370, 0x0373, "Athelas"},
++    {0x0376, 0x0377, "Athelas"},
++    {0x03CF, 0x03CF, "Athelas"},
++    {0x0487, 0x0487, "Bradley Hand"},
++    {0x0514, 0x0519, "Bradley Hand"},
++    {0x051A, 0x051D, "Menlo"},
++    {0x051E, 0x0523, "Bradley Hand"},
++    {0x1CD0, 0x1CF9, "Tamil Sangam MN"},
++    {0x1E9C, 0x1E9D, "STIX Two Math"},
++    {0x1E9E, 0x1E9E, "Tamil Sangam MN"},
++    {0x1E9F, 0x1E9F, "Menlo"},
++    {0x2095, 0x209C, "-apple-system"},
++    {0x20BE, 0x20BE, "Helvetica"},
++    {0x20BD, 0x214F, "STIX Two Math"},
++    {0x2C6E, 0x2C6F, "Menlo"},
++    {0x2C77, 0x2C7D, "Menlo"},
++    {0x2DE0, 0x2DFF, "Bradley Hand"},
++    {0x2E3A, 0x2E3B, "-apple-system"},
++    {0xA640, 0xA69F, "Bradley Hand"},
++    {0xA71B, 0xA71F, "Menlo"},
++    {0xA727, 0xA727, "STIX Two Math"},
++    {0xA730, 0xA731, "-apple-system"},
++    {0xA78B, 0xA78C, "Menlo"},
++    {0xA792, 0xA792, "STIX Two Math"},
++    {0xA7AF, 0xA7AF, "-apple-system"},
++    {0xA830, 0xA835, "Mukta Mahee"},
 +    {0xFFF9, 0xFFFB, "Menlo"},
++    {0x11070, 0x11075, "Tamil Sangam MN"},
++    {0x11300, 0x11374, "Tamil Sangam MN"},
++    {0x11FC0, 0x11FFF, "Tamil Sangam MN"},
 +};
 +
 +static void GetForeignFallbackFonts(MaskConfig::SpoofedOS aOS, uint32_t aCh,
@@ -274,7 +291,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
    GlobalFontMatch data(aCh, aNextCh, *aMatchStyle, aPresentation);
    FontVisibility level = aFontVisibilityProvider
                               ? aFontVisibilityProvider->GetFontVisibility()
-@@ -1453,9 +1691,16 @@ already_AddRefed<gfxFont> gfxPlatformFontList::CommonFontFallback(
+@@ -1453,9 +1708,16 @@ already_AddRefed<gfxFont> gfxPlatformFontList::CommonFontFallback(
    };
  
    if (SharedFontList()) {
@@ -293,7 +310,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
        if (!family || !IsVisibleToCSS(*family, level)) {
          continue;
        }
-@@ -1512,9 +1757,13 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
+@@ -1512,9 +1774,13 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
    // Let the platform choose, then hold its choice to the mask below; a blocked
    // family still drops through to the cmap scan, which is what the forced path
    // used to do for every character.
@@ -309,7 +326,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
    FontVisibility level = aFontVisibilityProvider
                               ? aFontVisibilityProvider->GetFontVisibility()
                               : FontVisibility::User;
-@@ -1568,6 +1817,41 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
+@@ -1568,6 +1834,41 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
      }
    }
  
