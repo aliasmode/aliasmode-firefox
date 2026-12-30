@@ -720,3 +720,18 @@ diff --git a/dom/canvas/WebGLContextExtensions.cpp b/dom/canvas/WebGLContextExte
  
      case WebGLExtensionID::Max:
        break;
+diff --git a/dom/canvas/WebGLContextState.cpp b/dom/canvas/WebGLContextState.cpp
+--- a/dom/canvas/WebGLContextState.cpp
++++ b/dom/canvas/WebGLContextState.cpp
+@@ -25,6 +25,11 @@ void WebGLContext::SetEnabled(const GLenum cap, const Maybe<GLuint> i,
+   const FuncScope funcScope(*this, "enable(i)/disable(i)");
+   if (IsContextLost()) return;
+ 
++  // AliasMode: as in BlendEquationSeparate.
++  if (i && !IsExtensionEnabled(WebGLExtensionID::OES_draw_buffers_indexed)) {
++    return;
++  }
++
+   if (!mIsEnabledMapKeys.count(cap)) {
+     MOZ_ASSERT(false, "Bad cap.");
+     return;
