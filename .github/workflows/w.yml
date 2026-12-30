@@ -1,0 +1,41 @@
+name: Guards on a Windows computer (temporary)
+on: { push: { branches: [tmp/ff-winorder] } }
+permissions: { contents: read, actions: read }
+jobs:
+  guards:
+    name: ${{ matrix.name }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: seed-first, run: "52617576333", order: "linux:1234567:4,linux:1234567:2,linux:0:2,windows:1234567:2,windows:0:2,linux:1234567:2,linux:0:2" }
+          - { name: plain-first, run: "52617576333", order: "linux:0:4,linux:0:2,linux:1234567:2,windows:0:2,linux:0:2,linux:1234567:2,linux:0:2" }
+          - { name: windows-first, run: "52617576333", order: "windows:1234567:4,windows:0:2,linux:1234567:3,linux:0:3,windows:1234567:2,linux:1234567:2" }
+    env: { GH_TOKEN: "${{ github.token }}", PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8", ORDER: "${{ matrix.order }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -e python
+      - uses: ./.github/actions/fpgen-model
+      - shell: pwsh
+        run: |
+          gh run download ${{ matrix.run }} -n AliasModeBuilds-windows-x86_64 -D dl
+          7z x (Get-ChildItem dl/*.zip)[0].FullName "-ob" -y | Select-Object -Last 1; $exe = (Resolve-Path b/aliasmode.exe).Path
+          Set-NetFirewallProfile -All -Enabled True -NotifyOnListen True -DefaultInboundAction Block
+          $log='Microsoft-Windows-Windows Firewall With Advanced Security/Firewall'
+          foreach ($g in "zz-inkdiff".Split(',')) {
+            $t=Get-Date; $o="$env:RUNNER_TEMP\$g.log"
+            $p=Start-Process python -ArgumentList "browser/tests/playwright/patches/$g.py","--binary","`"$exe`"" -NoNewWindow -PassThru -RedirectStandardOutput $o -RedirectStandardError "$o.err"
+            $null=$p.Handle; if (-not $p.WaitForExit(600000)) { $p.Kill($true); "== $g TIME OUT" } else { "== $g exit $($p.ExitCode)" }
+            Get-Content $o | ForEach-Object { $_.Substring(0, [Math]::Min(700, $_.Length)) } | Select-Object -Last 45
+            if ($p.ExitCode) { Get-Content "$o.err" | Where-Object { $_ -notmatch 'LeakWarning|self.fn' } | Select-Object -Last 12 }
+            Start-Sleep 3
+            $e=@(Get-WinEvent -LogName $log -ErrorAction SilentlyContinue | Where-Object { $_.TimeCreated -ge $t -and $_.Message -like '*aliasmode*' })
+            "   the firewall asked $(@($e | Where-Object Id -eq 2097).Count) times for this program ($($e.Count) events, rules $(@(Get-NetFirewallApplicationFilter | Where-Object { $_.Program -like '*aliasmode.exe' }).Count))"
+            Get-NetFirewallApplicationFilter | Where-Object { $_.Program -like '*aliasmode.exe' } | Get-NetFirewallRule | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+            Get-Process | Where-Object { $_.ProcessName -eq 'PickerHost' } | Stop-Process -Force -ErrorAction SilentlyContinue
+          }
+          exit 0
