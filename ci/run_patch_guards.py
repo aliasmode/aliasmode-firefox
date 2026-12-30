@@ -174,6 +174,7 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
         "nimbus-without-normandy",
         "no-background-traffic",
         "no-bare-relaunch",
+        "num-lock",
         "playwright-window-size",
         "pointer-lock-unadjusted",
         "popup-blocker-parity",

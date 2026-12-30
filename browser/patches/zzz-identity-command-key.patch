@@ -13,33 +13,44 @@ Command is held. Firefox itself works with the real keys, the events of a script
 have what the script wrote, and "Accel" is the command key of the claimed OS in
 them too, which a page can ask without a user.
 
+macOS has no Num Lock. On other computers it is often on, and then every event of
+the mouse and the keyboard told so in a macOS identity too. There getModifierState()
+now answers as Firefox on a Mac: Num Lock is on for the keys of the number pad and
+the arrows only, its own key is called Clear, and Alt is AltGraph as well. On a Mac
+the identities of other systems have it on for the number pad, which types numbers.
+
 diff --git a/dom/events/KeyboardEvent.cpp b/dom/events/KeyboardEvent.cpp
 --- a/dom/events/KeyboardEvent.cpp
 +++ b/dom/events/KeyboardEvent.cpp
-@@ -17,6 +17,22 @@
+@@ -17,6 +17,27 @@
  
  namespace mozilla::dom {
  
 +// AliasMode: the command key of this computer, and what a page reads for it if
-+// it is told an OS that has the other one (UIEvent::HasOtherCommandKey()).
++// it is told an OS that has the other one (UIEvent::HasOtherCommandKey()). The
++// key NumLock has the name Clear on macOS.
 +#ifdef XP_MACOSX
 +static constexpr KeyNameIndex kCommandKey = KEY_NAME_INDEX_Meta;
 +static constexpr CodeNameIndex kCommandLeft = CODE_NAME_INDEX_MetaLeft;
 +static constexpr CodeNameIndex kCommandRight = CODE_NAME_INDEX_MetaRight;
 +static constexpr auto kOtherCommandKey = u"Control"_ns;
 +static constexpr uint32_t kOtherCommandKeyCode = NS_VK_CONTROL;
++static constexpr auto kOtherNumLockKey = u"NumLock"_ns;
++static constexpr uint32_t kOtherNumLockKeyCode = NS_VK_NUM_LOCK;
 +#else
 +static constexpr KeyNameIndex kCommandKey = KEY_NAME_INDEX_Control;
 +static constexpr CodeNameIndex kCommandLeft = CODE_NAME_INDEX_ControlLeft;
 +static constexpr CodeNameIndex kCommandRight = CODE_NAME_INDEX_ControlRight;
 +static constexpr auto kOtherCommandKey = u"Meta"_ns;
 +static constexpr uint32_t kOtherCommandKeyCode = NS_VK_META;
++static constexpr auto kOtherNumLockKey = u"Clear"_ns;
++static constexpr uint32_t kOtherNumLockKeyCode = NS_VK_CLEAR;
 +#endif
 +
  KeyboardEvent::KeyboardEvent(EventTarget* aOwner, nsPresContext* aPresContext,
                               WidgetKeyboardEvent* aEvent)
      : UIEvent(aOwner, aPresContext,
-@@ -66,7 +82,7 @@ bool KeyboardEvent::CtrlKey(CallerType aCallerType) {
+@@ -66,7 +87,7 @@ bool KeyboardEvent::CtrlKey(CallerType aCallerType) {
    // We don't spoof this key when privacy.resistFingerprinting
    // is enabled, because it is often used for command key
    // combinations in web apps.
@@ -48,7 +59,7 @@ diff --git a/dom/events/KeyboardEvent.cpp b/dom/events/KeyboardEvent.cpp
  }
  
  bool KeyboardEvent::ShiftKey(CallerType aCallerType) {
-@@ -79,11 +95,11 @@ bool KeyboardEvent::ShiftKey(CallerType aCallerType) {
+@@ -79,11 +100,11 @@ bool KeyboardEvent::ShiftKey(CallerType aCallerType) {
    return GetSpoofedModifierStates(Modifier::MODIFIER_SHIFT, shiftState);
  }
  
@@ -62,7 +73,7 @@ diff --git a/dom/events/KeyboardEvent.cpp b/dom/events/KeyboardEvent.cpp
  }
  
  bool KeyboardEvent::Repeat() { return mEvent->AsKeyboardEvent()->mIsRepeat; }
-@@ -92,11 +108,34 @@ bool KeyboardEvent::IsComposing() {
+@@ -92,11 +113,38 @@ bool KeyboardEvent::IsComposing() {
    return mEvent->AsKeyboardEvent()->mIsComposing;
  }
  
@@ -73,6 +84,10 @@ diff --git a/dom/events/KeyboardEvent.cpp b/dom/events/KeyboardEvent.cpp
 +  if (!mInitializedByJS && ReadsOtherCommandKey(aCallerType)) {
 +    if (keyEvent->mKeyNameIndex == kCommandKey) {
 +      aKeyName = kOtherCommandKey;
++      return;
++    }
++    if (keyEvent->mCodeNameIndex == CODE_NAME_INDEX_NumLock) {
++      aKeyName = kOtherNumLockKey;
 +      return;
 +    }
 +#ifndef XP_MACOSX
@@ -99,7 +114,7 @@ diff --git a/dom/events/KeyboardEvent.cpp b/dom/events/KeyboardEvent.cpp
    if (!ShouldResistFingerprinting(aCallerType)) {
      mEvent->AsKeyboardEvent()->GetDOMCodeName(aCodeName);
      return;
-@@ -286,6 +325,13 @@ uint32_t KeyboardEvent::KeyCode(CallerType aCallerType) {
+@@ -286,6 +334,17 @@ uint32_t KeyboardEvent::KeyCode(CallerType aCallerType) {
                 : 0;
    }
  
@@ -108,6 +123,10 @@ diff --git a/dom/events/KeyboardEvent.cpp b/dom/events/KeyboardEvent.cpp
 +       widgetKeyboardEvent->mKeyNameIndex == KEY_NAME_INDEX_Meta) &&
 +      ReadsOtherCommandKey(aCallerType)) {
 +    return kOtherCommandKeyCode;
++  }
++  if (widgetKeyboardEvent->mCodeNameIndex == CODE_NAME_INDEX_NumLock &&
++      ReadsOtherCommandKey(aCallerType)) {
++    return kOtherNumLockKeyCode;
 +  }
 +
    // If the key is not a function key, i.e., the key may be a printable key
@@ -253,7 +272,7 @@ diff --git a/dom/events/UIEvent.cpp b/dom/events/UIEvent.cpp
  #include "nsIInterfaceRequestorUtils.h"
  #include "nsLayoutUtils.h"
  #include "prtime.h"
-@@ -257,10 +261,58 @@ Modifiers UIEvent::ComputeModifierState(const nsAString& aModifiersList) {
+@@ -257,10 +261,72 @@ Modifiers UIEvent::ComputeModifierState(const nsAString& aModifiersList) {
    return modifiers;
  }
  
@@ -294,24 +313,38 @@ diff --git a/dom/events/UIEvent.cpp b/dom/events/UIEvent.cpp
 +  const WidgetInputEvent* inputEvent = mEvent->AsInputEvent();
    MOZ_ASSERT(inputEvent, "mEvent must be WidgetInputEvent or derived class");
 -  return ((inputEvent->mModifiers & WidgetInputEvent::GetModifier(aKey)) != 0);
-+  constexpr Modifiers kCommandKeys = MODIFIER_CONTROL | MODIFIER_META;
-+  const Modifiers modifiers = inputEvent->mModifiers;
++  Modifiers modifiers = inputEvent->mModifiers;
 +  // An event of a script has the keys that the script wrote. A browser's event
 +  // that a script dispatches again is not trusted any more, but still ours.
-+  if (!(modifiers & kCommandKeys) ||
-+      !(mEvent->IsTrusted() || mPrivateDataDuplicated) ||
++  if (!(mEvent->IsTrusted() || mPrivateDataDuplicated) ||
 +      !ReadsOtherCommandKey(aCallerType)) {
 +    return modifiers;
 +  }
++  // macOS has no Num Lock. nsCocoaUtils::ModifiersForEvent() calls it on for
++  // the number pad and the arrows, and makes the Option key AltGraph too.
++  const WidgetKeyboardEvent* key = mEvent->AsKeyboardEvent();
++  bool numLock = key && key->mLocation == eKeyLocationNumpad;
 +#ifdef XP_MACOSX
-+  return (modifiers & ~kCommandKeys) | MODIFIER_CONTROL;
++  modifiers &= ~(MODIFIER_NUMLOCK | MODIFIER_ALTGRAPH);
++  constexpr Modifiers kOtherKey = MODIFIER_CONTROL;
 +#else
++  numLock |= key && key->mKeyCode >= NS_VK_LEFT && key->mKeyCode <= NS_VK_DOWN;
++  modifiers &= ~MODIFIER_NUMLOCK;
++  if (modifiers & MODIFIER_ALT) {
++    modifiers |= MODIFIER_ALTGRAPH;
++  }
++  constexpr Modifiers kOtherKey = MODIFIER_META;
++#endif
++  if (numLock) {
++    modifiers |= MODIFIER_NUMLOCK;
++  }
++  constexpr Modifiers kCommandKeys = MODIFIER_CONTROL | MODIFIER_META;
 +  // On macOS too, a wheel event with Control is a pinch.
-+  if (mEvent->mClass == eWheelEventClass) {
++  if (!(modifiers & kCommandKeys) ||
++      (kOtherKey == MODIFIER_META && mEvent->mClass == eWheelEventClass)) {
 +    return modifiers;
 +  }
-+  return (modifiers & ~kCommandKeys) | MODIFIER_META;
-+#endif
++  return (modifiers & ~kCommandKeys) | kOtherKey;
  }
  
  static Modifiers ConvertToModifiers(const EventModifierInit& aParam) {

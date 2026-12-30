@@ -104,7 +104,7 @@ upstream patches because their context is the fully patched tree.
 | `zzz-identity-function-names.patch` | `navigator.platform` (how `MediaError.message` writes the name of a C++ function; needs `audio-context-spoofing.patch` for `/camoucfg` in `dom/media/moz.build`) |
 | `zzz-identity-display-profile.patch` | `navigator.platform` (a Windows identity converts pictures with a color profile for the sRGB file of Windows; needs `font-hijacker.patch` for `/camoucfg` in `gfx/thebes/moz.build`) |
 | `zzz-identity-access-key.patch` | `navigator.platform` (`accessKeyLabel`) |
-| `zzz-identity-command-key.patch` | `navigator.platform` (the user's command key is the one of the claimed OS in key, mouse and touch events) |
+| `zzz-identity-command-key.patch` | `navigator.platform` (the user's command key is the one of the claimed OS in key, mouse and touch events, and Num Lock and AltGraph are) |
 
 ### Includes another patch provides
 
