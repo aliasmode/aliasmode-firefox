@@ -47,6 +47,9 @@ Revision 3 changed the Windows and the macOS pack; the Linux pack stays at 2:
   written with fontTools. Firefox reads the Unicode-platform record only on macOS
   (`gfxFontUtils.cpp`, `FindPreferredSubtable`); elsewhere those faces mapped no
   character and measured as the fallback.
+- GB18030 Bitmap has only pictures of its letters, in tables that Core Text alone
+  reads: no other system found the font. The pack has it with the sizes of its letters
+  and without a shape.
 - Some letters made of other letters (ầ of Times, ŉ of Arial) or their parts (the c of ç
   in Times New Roman Italic) say in the file that they begin elsewhere than they are drawn.
   Core Text then moves the part alone, and every other library moves the whole letter, by up

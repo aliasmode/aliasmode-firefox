@@ -29,12 +29,14 @@ macOS, revision 3: every font file a macOS 15 installs (--macos,
 (33 MB, used for one character). Many files of the r4 set were those of an older
 macOS (another San Francisco, New York, Kohinoor Bangla, Mukta Mahee), and its
 emoji were a reduced copy of Apple's: 256 colours in one size, so no Mac drew them.
-Two files are not as they are on the Mac:
+Three files are not as they are on the Mac:
 - AppleColorEmoji.ttf is the first face of Apple Color Emoji.ttc, with a picture
   for each emoji that macOS mirrors by itself (with_mirrored_pictures).
 - PingFang.ttc is still of the r4 set. It gets the characters and widths of
   PingFangUI.ttc, the file of macOS 15, whose outlines only macOS can draw
   (with_new_pingfang).
+- NISC18030.ttf (GB18030 Bitmap) has the sizes of its letters, but not their pictures,
+  which stand in tables that only Core Text reads (with_sizes_only).
 A face whose only full-Unicode cmap is a Unicode-platform format 12 subtable
 (Geneva, Apple Symbols, Big Caslon, STHeiti) gets a (3,10) copy of it. Firefox
 reads that subtable only on macOS (gfxFontUtils.cpp, FindPreferredSubtable), so
@@ -73,9 +75,11 @@ import tempfile
 import urllib.request
 import zipfile
 
+from fontTools.fontBuilder import FontBuilder
 from fontTools.ttLib import TTCollection, TTFont, newTable
 from fontTools.ttLib.tables import otTables
 from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
+from fontTools.ttLib.tables._g_l_y_f import Glyph
 from fontTools.ttLib.tables.DefaultTable import DefaultTable
 from fontTools.varLib.models import normalizeLocation, piecewiseLinearMap
 from fontTools.varLib.varStore import VarStoreInstancer
@@ -269,8 +273,9 @@ def with_new_pingfang(data, new):
         for table in font['cmap'].tables:
             if table.format != 14:
                 table.cmap = {c: glyph for c, glyph in table.cmap.items() if c in characters}
-        # Firefox makes a text field as wide as the widest letter allows.
+        # A text field is as wide as the widest letter and the average width allow.
         font['hhea'].advanceWidthMax = face['hhea'].advanceWidthMax
+        font['OS/2'].xAvgCharWidth = face['OS/2'].xAvgCharWidth
         for number in ('underlinePosition', 'underlineThickness'):
             setattr(font['post'], number, getattr(face['post'], number))
         if name.startswith('.'):
@@ -294,11 +299,35 @@ def with_new_pingfang(data, new):
     return out.getvalue()
 
 
+def with_sizes_only(data):
+    """A font of pictures alone, in Apple's tables for them, as every system can load it: with the widths and the
+    height of its letters, and without a shape."""
+    font = TTFont(io.BytesIO(data), recalcTimestamp=False)
+    for tag, theirs in (('head', 'bhed'), ('EBLC', 'bloc')):
+        font[tag] = newTable(tag)
+        font[tag].decompile(font.reader[theirs], font)
+    font['head'].magicNumber = 0x5F0F3CF5
+    strike = font['EBLC'].strikes[0]
+    line, pixel = strike.bitmapSizeTable.hori, font['head'].unitsPerEm // strike.bitmapSizeTable.ppemY
+    widths = {name: (table.metrics.horiAdvance * pixel, 0) for table in strike.indexSubTables for name in table.names}
+    for tag in ('bhed', 'bloc', 'bdat', 'EBLC'):
+        del font[tag]
+    builder = FontBuilder(font=font)
+    builder.isTTF = True
+    builder.setupGlyf({name: Glyph() for name in font.getGlyphOrder()})
+    builder.setupHorizontalMetrics({name: widths.get(name, (0, 0)) for name in font.getGlyphOrder()})
+    builder.setupHorizontalHeader(ascent=line.ascender * pixel, descent=line.descender * pixel)
+    out = io.BytesIO()
+    font.save(out)
+    return out.getvalue()
+
+
 def macos_files(ref, directory):
     files = mac_files(directory)
     old = dict(font_files(ref, 'macos'))
     files['AppleColorEmoji.ttf'] = with_mirrored_pictures(files.pop('Apple Color Emoji.ttc'))
     files['PingFang.ttc'] = with_new_pingfang(old['PingFang.ttc'], files.pop('PingFangUI.ttc'))
+    files['NISC18030.ttf'] = with_sizes_only(files['NISC18030.ttf'])
     for name, data in files.items():
         files[name] = for_every_system(data)
         if files[name] is not data:
