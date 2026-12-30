@@ -69,7 +69,7 @@ new file mode 100644
 index 0000000000..89ee2f3062
 --- /dev/null
 +++ b/netwerk/base/ClosedLoopbackPorts.cpp
-@@ -0,0 +1,218 @@
+@@ -0,0 +1,234 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -83,6 +83,7 @@ index 0000000000..89ee2f3062
 +
 +#include "MaskConfig.hpp"
 +#include "mozilla/Assertions.h"
++#include "mozilla/FileUtils.h"
 +#include "mozilla/net/DNS.h"
 +#include "nsCOMPtr.h"
 +#include "nsIPrincipal.h"
@@ -116,24 +117,39 @@ index 0000000000..89ee2f3062
 +  return port <= 65535 ? port : 0;
 +}
 +
-+// A TCP socket bound to aPort on the loopback address of aFamily. It never
-+// listens, so the operating system refuses a connection to it.
-+PRFileDesc* BindLoopback(PRUint16 aFamily, uint16_t aPort,
-+                         PRErrorCode* aError = nullptr) {
-+  PRFileDesc* fd = PR_OpenTCPSocket(aFamily);
++// The two ends of a connection over loopback.
++struct HeldPort {
++  AutoFDClose sink;
++  AutoFDClose peer;
++};
++
++// Holds aPort (0 for any free port) on the loopback address of aFamily as the
++// local port of a connected socket, and returns 0 or the error. The operating
++// system refuses a connection to such a port at once, as it refuses one to an
++// unused port. A port that is only bound is not enough: macOS answers nothing
++// there, and the page's request hangs.
++PRErrorCode HoldLoopbackPort(PRUint16 aFamily, uint16_t aPort,
++                             HeldPort& aHeld) {
++  const PRIntervalTime timeout = PR_SecondsToInterval(1);
++  AutoFDClose listener(PR_OpenTCPSocket(aFamily));
++  AutoFDClose sink(PR_OpenTCPSocket(aFamily));
 +  PRNetAddr addr;
-+  if (fd &&
++  if (listener && sink &&
 +      PR_SetNetAddr(PR_IpAddrLoopback, aFamily, aPort, &addr) == PR_SUCCESS &&
-+      PR_Bind(fd, &addr) == PR_SUCCESS) {
-+    return fd;
++      PR_Bind(sink.get(), &addr) == PR_SUCCESS &&
++      PR_SetNetAddr(PR_IpAddrLoopback, aFamily, 0, &addr) == PR_SUCCESS &&
++      PR_Bind(listener.get(), &addr) == PR_SUCCESS &&
++      PR_Listen(listener.get(), 1) == PR_SUCCESS &&
++      PR_GetSockName(listener.get(), &addr) == PR_SUCCESS &&
++      PR_Connect(sink.get(), &addr, timeout) == PR_SUCCESS) {
++    AutoFDClose peer(PR_Accept(listener.get(), &addr, timeout));
++    if (peer) {
++      aHeld.sink = std::move(sink);
++      aHeld.peer = std::move(peer);
++      return 0;
++    }
 +  }
-+  if (aError) {
-+    *aError = PR_GetError();
-+  }
-+  if (fd) {
-+    PR_Close(fd);
-+  }
-+  return nullptr;
++  return PR_GetError();
 +}
 +
 +class ClosedLoopbackPorts final {
@@ -174,7 +190,7 @@ index 0000000000..89ee2f3062
 +    return false;
 +  }
 +
-+  // The port every closed connection goes to, bound on the first call.
++  // The port every closed connection goes to, taken on the first call.
 +  int32_t SinkPort() {
 +    if (!mSinkBound) {
 +      mSinkBound = true;
@@ -184,29 +200,27 @@ index 0000000000..89ee2f3062
 +  }
 +
 + private:
-+  // Binds 127.0.0.1:X and [::1]:X with one X, so "localhost" is refused on
++  // Holds 127.0.0.1:X and [::1]:X with one X, so "localhost" is refused on
 +  // either address and nothing else on this machine can take X while the
-+  // browser runs. Where [::1] cannot be bound at all, IPv4 alone is kept.
++  // browser runs. Where [::1] cannot be used at all, IPv4 alone is kept.
 +  void BindSink() {
 +    for (int attempt = 0; attempt < kSinkBindAttempts; ++attempt) {
-+      PRFileDesc* v4 = BindLoopback(PR_AF_INET, 0);
++      HeldPort v4;
 +      PRNetAddr bound;
-+      if (!v4 || PR_GetSockName(v4, &bound) != PR_SUCCESS) {
-+        if (v4) {
-+          PR_Close(v4);
-+        }
++      if (HoldLoopbackPort(PR_AF_INET, 0, v4) ||
++          PR_GetSockName(v4.sink.get(), &bound) != PR_SUCCESS) {
 +        continue;
 +      }
 +      const uint16_t port = PR_ntohs(bound.inet.port);
-+      PRErrorCode v6Error = 0;
-+      PRFileDesc* v6 = BindLoopback(PR_AF_INET6, port, &v6Error);
-+      if (!v6 && (v6Error == PR_ADDRESS_IN_USE_ERROR ||
-+                  v6Error == PR_NO_ACCESS_RIGHTS_ERROR)) {
++      HeldPort v6;
++      const PRErrorCode v6Error = HoldLoopbackPort(PR_AF_INET6, port, v6);
++      if (v6Error == PR_ADDRESS_IN_USE_ERROR ||
++          v6Error == PR_NO_ACCESS_RIGHTS_ERROR) {
 +        // [::1] works but X is taken there: try another X.
-+        PR_Close(v4);
 +        continue;
 +      }
-+      // Both sockets stay open for the life of the process.
++      mHeldV4 = std::move(v4);
++      mHeldV6 = std::move(v6);
 +      mSinkPort = port;
 +      return;
 +    }
@@ -220,6 +234,8 @@ index 0000000000..89ee2f3062
 +  nsTArray<std::pair<uint32_t, uint32_t>> mRanges;
 +  bool mSinkBound = false;
 +  int32_t mSinkPort = 0;
++  HeldPort mHeldV4;
++  HeldPort mHeldV6;
 +};
 +
 +bool IsLoopbackHost(const nsACString& aHost) {
