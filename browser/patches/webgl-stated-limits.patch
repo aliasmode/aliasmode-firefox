@@ -497,20 +497,49 @@ diff --git a/gfx/gl/moz.build b/gfx/gl/moz.build
 diff --git a/dom/canvas/WebGLProgram.cpp b/dom/canvas/WebGLProgram.cpp
 --- a/dom/canvas/WebGLProgram.cpp
 +++ b/dom/canvas/WebGLProgram.cpp
-@@ -1059,11 +1059,73 @@ uint8_t ElemTypeComponents(const GLenum elemType) {
-   }
+@@ -5,6 +5,7 @@
+ #include "WebGLProgram.h"
+ 
+ #include "GLContext.h"
++#include "MaskConfig.hpp"
+ #include "WebGLBuffer.h"
+ #include "WebGLContext.h"
+ #include "WebGLFormats.h"
+@@ -13,6 +14,7 @@
+ #include "WebGLTransformFeedback.h"
+ #include "WebGLValidateStrings.h"
+ #include "WebGLVertexArray.h"
++#include "compiler/translator/blocklayout.h"
+ #include "fmt/format.h"
+ #include "mozilla/CheckedInt.h"
+ #include "mozilla/RefPtr.h"
+@@ -882,6 +884,82 @@ bool WebGLProgram::ValidateForLink() {
+   return true;
  }
  
-+// The texture units that a shader takes, as ANGLE counts them.
-+static uint32_t TextureUnits(const std::vector<sh::ShaderVariable>& vars) {
-+  uint32_t units = 0;
++static size_t Std140Size(const std::vector<sh::ShaderVariable>& vars) {
++  sh::Std140BlockEncoder size;
++  sh::BlockLayoutMap members;
++  sh::GetInterfaceBlockInfo(vars, {}, &size, &members);
++  return size.getCurrentOffset();
++}
++
++// The texture units or the vectors that a shader takes, as ANGLE counts them.
++static uint32_t UniformCount(const std::vector<sh::ShaderVariable>& vars,
++                             const bool textures) {
++  uint32_t count = 0;
 +  for (const auto& var : vars) {
 +    if (!var.active) continue;
-+    units += var.getArraySizeProduct() *
-+             (var.isStruct() ? TextureUnits(var.fields)
-+                             : uint32_t(SamplerBaseType(var.type).isSome()));
++    if (var.isStruct()) {
++      count += var.getArraySizeProduct() * UniformCount(var.fields, textures);
++    } else if (SamplerBaseType(var.type).isSome() == textures) {
++      // Each element of an array and each column of a matrix is a vector, as in
++      // a block.
++      count += textures ? var.getArraySizeProduct()
++                        : uint32_t(Std140Size({var}) + 15) / 16;
++    }
 +  }
-+  return units;
++  return count;
 +}
 +
 +// The driver counts against this computer's limits, which can be above those
@@ -518,36 +547,41 @@ diff --git a/dom/canvas/WebGLProgram.cpp b/dom/canvas/WebGLProgram.cpp
 +// which Firefox draws on Windows and macOS.
 +static std::string AboveStatedLimits(const WebGLContext& webgl,
 +                                     const WebGLShader& vert,
-+                                     const WebGLShader& frag,
-+                                     const webgl::LinkActiveInfo& active) {
++                                     const WebGLShader& frag) {
 +  const auto& stated = webgl.StatedProgramLimits();
-+  if (TextureUnits(vert.CompileResults()->mUniforms) > stated.vertexTextures) {
-+    return fmt::format(
-+        "VERTEX shader texture image units count exceeds "
-+        "MAX_VERTEX_TEXTURE_IMAGE_UNITS({})\n",
-+        stated.vertexTextures);
-+  }
-+  if (TextureUnits(frag.CompileResults()->mUniforms) >
-+      stated.fragmentTextures) {
-+    return fmt::format(
-+        "FRAGMENT shader texture image units count exceeds "
-+        "MAX_TEXTURE_IMAGE_UNITS({})\n",
-+        stated.fragmentTextures);
-+  }
 +  uint32_t combined = 0;
 +  for (const bool inVertex : {true, false}) {
-+    for (const auto& block : active.activeUniformBlocks) {
-+      if (!(inVertex ? block.referencedByVertexShader
-+                     : block.referencedByFragmentShader)) {
-+        continue;
-+      }
-+      if (block.dataSize > stated.blockSize) {
++    const auto& shader = *(inVertex ? vert : frag).CompileResults();
++    const auto stage = inVertex ? "VERTEX" : "FRAGMENT";
++    const auto vectors =
++        inVertex ? stated.vertexVectors : stated.fragmentVectors;
++    // The drivers of Linux pack smaller types into a vector.
++    if (MaskConfig::PageOS() != MaskConfig::SpoofedOS::Linux &&
++        UniformCount(shader.mUniforms, false) > vectors) {
++      return fmt::format(
++          "{0} shader uniforms count exceeds MAX_{0}_UNIFORM_VECTORS({1})\n",
++          stage, vectors);
++    }
++    const auto units =
++        inVertex ? stated.vertexTextures : stated.fragmentTextures;
++    if (UniformCount(shader.mUniforms, true) > units) {
++      return fmt::format(
++          "{} shader texture image units count exceeds "
++          "MAX_{}TEXTURE_IMAGE_UNITS({})\n",
++          stage, inVertex ? "VERTEX_" : "", units);
++    }
++  }
++  for (const bool inVertex : {true, false}) {
++    for (const auto& block :
++         (inVertex ? vert : frag).CompileResults()->mInterfaceBlocks) {
++      if (Std140Size(block.fields) > stated.blockSize) {
 +        return fmt::format(
 +            "Size of uniform block {} in {} shader exceeds "
 +            "GL_MAX_UNIFORM_BLOCK_SIZE ({})\n",
-+            block.name, inVertex ? "VERTEX" : "FRAGMENT", stated.blockSize);
++            block.mappedName, inVertex ? "VERTEX" : "FRAGMENT",
++            stated.blockSize);
 +      }
-+      combined++;
++      combined += block.elementCount();
 +    }
 +  }
 +  if (combined > stated.combinedBlocks) {
@@ -559,18 +593,26 @@ diff --git a/dom/canvas/WebGLProgram.cpp b/dom/canvas/WebGLProgram.cpp
 +  return {};
 +}
 +
- bool WebGLProgram::ValidateAfterTentativeLink(
-     std::string* const out_linkLog) const {
-   const auto& linkInfo = mMostRecentLinkInfo;
-   const auto& gl = mContext->gl;
+ void WebGLProgram::LinkProgram() {
+   if (mNumActiveTFOs) {
+     mContext->ErrorInvalidOperation(
+@@ -941,6 +1019,16 @@ void WebGLProgram::LinkProgram() {
+   if (allowLink) {
+     LinkAndUpdate();
  
-+  *out_linkLog =
-+      AboveStatedLimits(*mContext, *mVertShader, *mFragShader, linkInfo->active);
-+  if (!out_linkLog->empty()) return false;
++    // AliasMode: the driver can have the limits of the stated GPU itself and
++    // refuse with a text of its own. ANGLE's is right except on Linux.
++    if (auto log = AboveStatedLimits(*mContext, *mVertShader, *mFragShader);
++        !log.empty() &&
++        (mMostRecentLinkInfo ||
++         MaskConfig::PageOS() != MaskConfig::SpoofedOS::Linux)) {
++      mMostRecentLinkInfo = nullptr;
++      mLinkLog = std::move(log);
++    }
 +
-   // Check for overlapping attrib locations.
-   {
-     std::unordered_map<uint32_t, const std::string&> nameByLoc;
+     if (mMostRecentLinkInfo) {
+       std::string postLinkLog;
+       if (ValidateAfterTentativeLink(&postLinkLog)) return;
 diff --git a/dom/canvas/WebGLContextGL.cpp b/dom/canvas/WebGLContextGL.cpp
 --- a/dom/canvas/WebGLContextGL.cpp
 +++ b/dom/canvas/WebGLContextGL.cpp
@@ -640,3 +682,14 @@ diff --git a/dom/canvas/WebGLShaderValidator.cpp b/dom/canvas/WebGLShaderValidat
    }
  
    resources.MaxDrawBuffers = MaxValidDrawBuffers();
+diff --git a/dom/canvas/moz.build b/dom/canvas/moz.build
+--- a/dom/canvas/moz.build
++++ b/dom/canvas/moz.build
+@@ -203,6 +203,7 @@ LOCAL_INCLUDES += [
+     "/layout/xul",
+     "/media/libyuv/libyuv/include",
+     "/third_party/angle/include",
++    "/third_party/angle/src",
+ ]
+ 
+ if CONFIG["MOZ_WIDGET_TOOLKIT"] == "gtk":

@@ -10,9 +10,10 @@ has. Before, a Windows identity on a Mac or on Linux llvmpipe read MAX_SAMPLES
 4 and the counts [4] or [4, 2] next to a Direct3D renderer, where every card
 lists [8, 4, 2, 1] or more. A program that uses more than the stated GPU has
 does not link, with the log of ANGLE: before, a Windows identity on Linux linked
-17 textures and 13 uniform blocks next to limits of 16 and 12, and compiled a
-texel offset of 8 next to a limit of 7. A uniform block binds at the alignment
-that the page reads: before, a macOS identity on Windows read 16, where Direct3D
+17 textures, 13 uniform blocks and 1025 vectors next to limits of 16, 12 and
+1024, compiled a texel offset of 8 next to a limit of 7, and gave the log of
+Mesa where Mesa has no more itself. A uniform block binds at the alignment that
+the page reads: before, a macOS identity on Windows read 16, where Direct3D
 refuses less than 256. The constants of a shader are the numbers that the page
 reads: before, a Windows identity on a Mac read 4096 vertex vectors, and
 gl_MaxVertexUniformVectors was 1024.
@@ -34,7 +35,8 @@ vectors read as stated, four components to a vector; storage at a reported
 size succeeds while one above it fails; a uniform block binds at the alignment;
 each constant of a shader is the limit that the page reads; and on the Windows
 launch, whose limits every host reaches, a program links and
-a buffer binds at a limit and not beyond.
+a buffer binds at a limit and not beyond. On Linux a Linux launch keeps the log
+of the driver.
 A Windows or macOS launch on another OS starts with that OS's stencil masks,
 reads back the masks a page sets, and has ANGLE's colour bits and read format.
 
@@ -52,7 +54,7 @@ MAX_SAMPLES, MAX_RENDERBUFFER_SIZE, MAX_TEXTURE_SIZE = 0x8D57, 0x84E8, 0x0D33
 MAX_VIEWPORT_DIMS, MAX_VERTEX_UNIFORM_VECTORS, MAX_VERTEX_UNIFORM_COMPONENTS = 0x0D3A, 0x8DFB, 0x8B4A
 MAX_UNIFORM_BUFFER_BINDINGS, UNIFORM_BUFFER_OFFSET_ALIGNMENT = 0x8A2F, 0x8A34
 MIN_PROGRAM_TEXEL_OFFSET, MAX_PROGRAM_TEXEL_OFFSET = 0x8904, 0x8905
-MAX_FRAGMENT_UNIFORM_VECTORS, MAX_FRAGMENT_UNIFORM_COMPONENTS = 0x8DFD, 0x8B49
+MAX_FRAGMENT_UNIFORM_VECTORS, MAX_FRAGMENT_UNIFORM_COMPONENTS, MAX_UNIFORM_BLOCK_SIZE = 0x8DFD, 0x8B49, 0x8A30
 # What a program may use with Direct3D 11 (the block size is a Mac's), and the log of ANGLE for one more.
 BLOCKS = ("Must have a compiled {} shader attached:\nSHADER_INFO_LOG:\n"
           "ERROR: 0:2: '' : uniform block count greater than per stage maximum uniform blocks\n")
@@ -61,7 +63,10 @@ PROGRAMS = {
     "MAX_TEXTURE_IMAGE_UNITS": (0x8872, 16, "FRAGMENT shader texture image units count exceeds MAX_TEXTURE_IMAGE_UNITS(16)\n"),
     "MAX_VERTEX_UNIFORM_BLOCKS": (0x8A2B, 12, BLOCKS.format("vertex")),
     "MAX_FRAGMENT_UNIFORM_BLOCKS": (0x8A2D, 12, BLOCKS.format("fragment")),
-    "MAX_UNIFORM_BLOCK_SIZE": (0x8A30, 16384, "Size of uniform block B in VERTEX shader exceeds GL_MAX_UNIFORM_BLOCK_SIZE (16384)\n"),
+    "MAX_FRAGMENT_UNIFORM_VECTORS": (MAX_FRAGMENT_UNIFORM_VECTORS, 1024,
+                                     "FRAGMENT shader uniforms count exceeds MAX_FRAGMENT_UNIFORM_VECTORS(1024)\n"),
+    "MAX_UNIFORM_BLOCK_SIZE": (MAX_UNIFORM_BLOCK_SIZE, 16384, "Size of uniform block webgl_e37538215d83cd1f in VERTEX shader exceeds "
+                                              "GL_MAX_UNIFORM_BLOCK_SIZE (16384)\n"),
 }
 INVALID_VALUE, INVALID_OPERATION, RGBA = 0x0501, 0x0502, 0x1908
 HOST = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
@@ -145,9 +150,11 @@ PROBE = """() => {
   for (const [name, use] of [
     ['MAX_VERTEX_TEXTURE_IMAGE_UNITS', n => inVertex(textures(n))], ['MAX_TEXTURE_IMAGE_UNITS', n => inFragment(textures(n))],
     ['MAX_VERTEX_UNIFORM_BLOCKS', n => inVertex(blocks(n))], ['MAX_FRAGMENT_UNIFORM_BLOCKS', n => inFragment(blocks(n))],
+    ['MAX_FRAGMENT_UNIFORM_VECTORS', n => inFragment([`uniform int i; uniform float u[${n - 1}];`, 'vec4(u[i])'])],
     ['MAX_UNIFORM_BLOCK_SIZE', n => inVertex(block(n))]]) {
     const limit = gl.getParameter(gl[name]);
-    out.programs[name] = [limit, use(limit)[0], ...use(limit + 1)];
+    // Eight times the limit is more than the driver of any host has. Of blocks and vectors it does not compile.
+    out.programs[name] = [limit, use(limit)[0], ...use(limit + 1), ...(/BLOCKS|VECTORS/.test(name) ? [] : use(limit * 8))];
   }
   const bind = (index) => error(() => gl.bindBufferBase(gl.UNIFORM_BUFFER, index, gl.createBuffer()));
   const bindings = gl.getParameter(gl.MAX_UNIFORM_BUFFER_BINDINGS);
@@ -186,7 +193,7 @@ def stated(samples, size, viewport, vectors):
 # whether every host has the stated sizes (each desktop GPU has 8192).
 LAUNCHES = (
     ("GeForce GTX 980 (Linux)", "linux", stated(32, 32768, 32768, 4096)
-     | {MAX_FRAGMENT_UNIFORM_VECTORS: 4096, MAX_FRAGMENT_UNIFORM_COMPONENTS: 16384}, 2, False),
+     | {MAX_FRAGMENT_UNIFORM_VECTORS: 4096, MAX_FRAGMENT_UNIFORM_COMPONENTS: 16384, MAX_UNIFORM_BLOCK_SIZE: 65536}, 2, False),
     ("Apple M1", "macos", stated(4, 8192, 16384, 1024) | {UNIFORM_BUFFER_OFFSET_ALIGNMENT: 16}, 2, True),
     ("GeForce GTX 980 (Windows)", "windows", stated(8, 16384, 32767, 4095) | {MAX_UNIFORM_BUFFER_BINDINGS: 24}
      | {MIN_PROGRAM_TEXEL_OFFSET: -8, MAX_PROGRAM_TEXEL_OFFSET: 7, UNIFORM_BUFFER_OFFSET_ALIGNMENT: 256}
@@ -254,11 +261,17 @@ def check(label, os_name, limits, smallest, every_host, got):
     if got["constants"]:
         errors.append(f"{label}: a shader has other numbers than the page: {got['constants']}")
 
+    if os_name == HOST == "linux":
+        *_, links, log = got["programs"]["MAX_UNIFORM_BLOCK_SIZE"]
+        print(f"  {label} a block of eight times the size: {links}, {log!r}")
+        if links or "exceeds GL_MAX_UNIFORM_BLOCK_SIZE" in log:
+            errors.append(f"{label}: links {links} a block of eight times the size, not with the log of the driver: {log!r}")
     if MAX_UNIFORM_BUFFER_BINDINGS in limits:
         for name, (_, limit, log) in PROGRAMS.items():
             print(f"  {label} {name}: {got['programs'][name]}")
-            if got["programs"][name] != [limit, True, False, log]:
-                errors.append(f"{label} {name}: {got['programs'][name]}, that GPU gives {[limit, True, False, log]}")
+            want = [limit, True, False, log] + ([] if name.endswith(("BLOCKS", "VECTORS")) else [False, log])
+            if got["programs"][name] != want:
+                errors.append(f"{label} {name}: {got['programs'][name]}, that GPU gives {want}")
         if got["bindings"] != [24, 0, INVALID_VALUE]:
             errors.append(f"{label} MAX_UNIFORM_BUFFER_BINDINGS: {got['bindings']}")
     return errors
