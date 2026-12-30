@@ -7,13 +7,15 @@ page can time that on a port of the computer itself with any fetch or WebSocket,
 so a Windows identity on a Mac answered in a few milliseconds, and a macOS
 identity on Windows in two seconds.
 
-A WebSocket to localhost asks both its addresses one after the other. The app
-says network:ipv4Only for an identity without a proxy, and then localhost had
-only 127.0.0.1: half the time, and no way to a server that listens on [::1].
+A WebSocket to localhost asks 127.0.0.1 and then [::1], and Firefox tries the
+name once more 250 ms later, on 127.0.0.1 only: the refusal of that second try is
+the one the page learns of. The app says network:ipv4Only for an identity without
+a proxy, and then localhost had only 127.0.0.1: the first try ended the
+WebSocket, and a server that listens on [::1] could not be reached.
 
 What PASS means, for an identity of each OS on every host:
     * fetch and WebSocket learn of a closed port of 127.0.0.1 and [::1] as late
-      as on that OS, and a WebSocket to localhost learns of two;
+      as on that OS, and a WebSocket to localhost as late as its second try;
     * a port with a server still answers at once;
     * localhost opens a server that listens on [::1] only.
 
@@ -30,6 +32,8 @@ from helpers import launch_kwargs  # noqa: E402
 
 # What Windows waits before it reports a refusal, in ms.
 WAIT = 2000
+# When Firefox tries a name a second time, in ms.
+SECOND_TRY = 250
 # What a slow machine may add.
 SLACK = 1500
 
@@ -85,11 +89,12 @@ async def main() -> int:
                                                  config={"network:ipv4Only": True})) as browser:
             page = await browser.new_page()
             await page.goto(f"http://127.0.0.1:{port}/")
-            for probe, host, times in (("fetch", "127.0.0.1", 1), ("fetch", "[::1]", 1), ("webSocket", "127.0.0.1", 1),
-                                       ("webSocket", "[::1]", 1), ("webSocket", "localhost", 2)):
+            for probe, host, late in (("fetch", "127.0.0.1", 0), ("fetch", "[::1]", 0), ("webSocket", "127.0.0.1", 0),
+                                      ("webSocket", "[::1]", 0), ("webSocket", "localhost", SECOND_TRY)):
                 outcome, ms = await page.evaluate(PROBE, [probe, f"http://{host}:{closed_port()}/"])
+                least = wait + late if wait else 0
                 check(f"{probe} to a closed port of {host}",
-                      outcome == "refused" and wait * times <= ms + 20 and ms < wait * times + SLACK, f"{outcome} in {ms} ms")
+                      outcome == "refused" and least <= ms + 20 and ms < least + SLACK, f"{outcome} in {ms} ms")
             for label, host in (("a port with a server", f"127.0.0.1:{port}"),
                                 ("localhost with a server on [::1] only", f"localhost:{v6_port}")):
                 outcome, ms = await page.evaluate(PROBE, ["fetch", f"http://{host}/"])

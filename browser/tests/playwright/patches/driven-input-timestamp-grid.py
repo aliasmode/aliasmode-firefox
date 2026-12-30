@@ -17,6 +17,10 @@ not on the tick. It does the same with moves, clicks, keys, composed letters
 and wheel notches of the X server, which carry the time of the host as a
 user's own do.
 
+Both events of a key, the keydown and the keypress, have the time of the native
+key on Windows and macOS, 15 of 15 on stock 163.0. GTK makes the two one after
+the other, so 18 of 36 were a millisecond or more apart.
+
     python browser/tests/playwright/patches/driven-input-timestamp-grid.py
 """
 
@@ -40,7 +44,8 @@ PAGE = b"""<!doctype html><html><title>TICKS</title><body style="margin:0;height
       document.body.dataset.seen = JSON.stringify(seen);
     }, true);
 </script></body></html>"""
-TYPES = ["pointermove", "pointerdown", "pointerup", "keydown", "keyup", "compositionstart", "compositionend", "wheel"]
+TYPES = ["pointermove", "pointerdown", "pointerup", "keydown", "keypress", "keyup", "compositionstart",
+         "compositionend", "wheel"]
 TICK = 15.625
 
 
@@ -82,6 +87,11 @@ def gaps(seen):
     return found
 
 
+def apart(seen):
+    """How long after its keydown each keypress is."""
+    return [t - before for (_, before), (type, t) in zip(seen, seen[1:]) if type == "keypress"]
+
+
 def probe(binary, os_name):
     from camoufox.fingerprints import Screen
     from camoufox.sync_api import Camoufox
@@ -117,7 +127,7 @@ def probe(binary, os_name):
     missing = set(TYPES) - {type for type, _ in hand}
     if missing:
         raise SystemExit(f"FAIL: no {sorted(missing)} came from the X server")
-    return {"driven": gaps(driven), "by hand": gaps(hand)}
+    return {"driven": (gaps(driven), apart(driven)), "by hand": (gaps(hand), apart(hand))}
 
 
 def main() -> int:
@@ -128,19 +138,26 @@ def main() -> int:
         windows = probe(resolve_binary(), "windows")
         macos = probe(resolve_binary(), "macos")
     for kind in windows:
-        off = [round(g, 3) for g in windows[kind] if not on_grid(g)]
-        print(f"  windows, {kind}: {len(off)} of {len(windows[kind])} gaps off the tick")
-        if len(windows[kind]) < 50 or off:
-            failures.append(f"windows, {kind}: {len(off)} of {len(windows[kind])} gaps off the 15.625 ms tick: {off[:8]}")
-        share = sum(map(on_grid, macos[kind])) / max(1, len(macos[kind]))
-        print(f"  macos, {kind}: {share:.0%} of {len(macos[kind])} gaps on the tick")
-        if len(macos[kind]) < 50 or share > 0.5:
-            failures.append(f"macos, {kind}: {share:.0%} of {len(macos[kind])} gaps on the Windows tick; macOS stamps at high resolution")
+        found = windows[kind][0]
+        off = [round(g, 3) for g in found if not on_grid(g)]
+        print(f"  windows, {kind}: {len(off)} of {len(found)} gaps off the tick")
+        if len(found) < 50 or off:
+            failures.append(f"windows, {kind}: {len(off)} of {len(found)} gaps off the 15.625 ms tick: {off[:8]}")
+        found = macos[kind][0]
+        share = sum(map(on_grid, found)) / max(1, len(found))
+        print(f"  macos, {kind}: {share:.0%} of {len(found)} gaps on the tick")
+        if len(found) < 50 or share > 0.5:
+            failures.append(f"macos, {kind}: {share:.0%} of {len(found)} gaps on the Windows tick; macOS stamps at high resolution")
+        for name, (_, both) in (("windows", windows[kind]), ("macos", macos[kind])):
+            late = [round(ms, 3) for ms in both if ms]
+            print(f"  {name}, {kind}: {len(late)} of {len(both)} keypresses at another time than their keydown")
+            if len(both) < 6 or late:
+                failures.append(f"{name}, {kind}: {len(late)} of {len(both)} keypresses at another time than their keydown: {late[:8]}")
     for failure in failures:
         print(f"FAIL: {failure}")
     if failures:
         return 1
-    print("PASS: input stands on the tick of Windows under a Windows identity only")
+    print("PASS: input has the times of the claimed OS")
     return 0
 
 

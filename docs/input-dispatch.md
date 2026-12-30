@@ -224,6 +224,9 @@ The user's own mouse, keys, touches and wheel notches go the same way. GTK
 (`nsWindow::GetWidgetEventTime` and `OnTouchEvent`) and Cocoa
 (`nsCocoaUtils::InitInputEvent` and `scrollWheel:`) hand the time of the host to
 `InputTimeStamp()`, which gives the tick of that time under a Windows identity.
+GTK gives a key no time, and its `keydown` and `keypress` each had the moment at
+which Firefox made them. `KeymapWrapper::InitKeyEvent` gives both the time of the
+native key under an identity of Windows or macOS, where they have one.
 Composed text has a time only on Windows, so `TextEventDispatcher::InitEvent`
 gives it one. A touchpad's scroll and pinch keep the time of the host. On
 Windows an identity of another OS gets the current time in place of the
