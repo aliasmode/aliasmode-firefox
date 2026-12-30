@@ -304,7 +304,15 @@ function keepInsideClaimedScreen(win, holding = () => false) {
     }
   };
   let maximizePending = false;
+  let fullscreen = false;
   const fit = () => {
+    // The first event after fullscreen comes before the system puts back the
+    // size from before, and an answer to it would replace that size.
+    const left = fullscreen && !win.fullScreen;
+    fullscreen = win.fullScreen;
+    if (left) {
+      return;
+    }
     if (win.windowState !== win.STATE_MAXIMIZED) {
       run(win.STATE_NORMAL, fitNormal);
       return;

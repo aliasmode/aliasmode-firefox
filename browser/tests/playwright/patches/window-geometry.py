@@ -24,6 +24,9 @@ a page must see:
             second maximize brings back the window from before; on a real
             screen no larger than the claimed one, a maximize stays maximized,
             also right after startup
+  fullscreen  a window that leaves fullscreen has its size from before, also on
+            a real screen larger than the claimed area: the size that the
+            window has at that moment was taken for a resize past that area
   own       an identity of the system the browser runs on, on a real screen no
             larger than the claimed one: every window is left as the system
             made it, as in stock, where a window is larger than the available
@@ -127,6 +130,8 @@ CHROME_PLACE = CHROME_WINDOW + " w.moveTo(40, 30); w.resizeTo(900, 600); return 
 CHROME_TALL = CHROME_WINDOW + " w.resizeTo(1300, 900); return true;"
 CHROME_MAXIMIZE = CHROME_WINDOW + " w.maximize(); return true;"
 CHROME_STATE = CHROME_WINDOW + " return w.windowState;"
+CHROME_ENTER = CHROME_WINDOW + " w.fullScreen = true; return true;"
+CHROME_LEAVE = CHROME_WINDOW + " w.fullScreen = false; return true;"
 STATE_MAXIMIZED = 1
 
 
@@ -366,6 +371,12 @@ def main() -> int:
             m.js(CHROME_MAXIMIZE)
             time.sleep(1.5)
             again = page.evaluate(GEOMETRY)
+            m.js(CHROME_ENTER)
+            time.sleep(1.5)
+            full = page.evaluate(GEOMETRY)
+            m.js(CHROME_LEAVE)
+            time.sleep(1.5)
+            back = page.evaluate(GEOMETRY)
         finally:
             m.close()
         print(f"maximize: before {placed['outer']} at {placed['screen']}, maximized {maximized['outer']} at "
@@ -382,6 +393,12 @@ def main() -> int:
         if (again["outer"], again["screen"]) != (placed["outer"], placed["screen"]):
             failures.append(f"maximize: a second maximize gave {again['outer']} at {again['screen']}, "
                             f"not the window from before, {placed['outer']} at {placed['screen']}")
+        print(f"fullscreen: {full['outer']}, then {back['outer']} at {back['screen']}")
+        if full["outer"] != [1366, 768]:
+            failures.append(f"fullscreen: the window is {full['outer']}, not the real screen, 1366x768")
+        if (back["outer"], back["screen"]) != (again["outer"], again["screen"]):
+            failures.append(f"fullscreen: a window that left it is {back['outer']} at {back['screen']}, "
+                            f"not the one from before, {again['outer']} at {again['screen']}")
 
     # A real 1100x650 screen is smaller than the claimed area. Maximize at once, inside the startup hold.
     small = tempfile.mkdtemp(prefix="window-geometry-small-")
@@ -419,7 +436,8 @@ def main() -> int:
     if failures:
         return 1
     print("PASS: pages read the real window, inside the claimed screen and where it really is, a maximize "
-          "keeps to that screen, an identity of this system keeps the windows it is given, and only the window title carries the label.")
+          "keeps to that screen, a window that leaves fullscreen has its size from before, an identity of this system "
+          "keeps the windows it is given, and only the window title carries the label.")
     return 0
 
 
