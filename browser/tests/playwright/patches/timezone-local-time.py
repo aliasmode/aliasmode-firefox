@@ -156,10 +156,12 @@ async def main() -> int:
         if got.get("lastModified"):
             check_live(failures, zone, got, zone)
 
-    print("\n=== no claimed zone: the host zone, as stock ===")
-    got = await probe(binary, None, other)
-    check(failures, "document.lastModified", got.get("lastModified"), expected_string(other, HOST_ZONE))
-    check(failures, "XSLT offset", got["xslt"][-6:], expected_offset(HOST_ZONE, datetime.now(timezone.utc)))
+    # Windows reads no zone name from `TZ`, so its own zone is not known here.
+    if sys.platform != "win32":
+        print("\n=== no claimed zone: the host zone, as stock ===")
+        got = await probe(binary, None, other)
+        check(failures, "document.lastModified", got.get("lastModified"), expected_string(other, HOST_ZONE))
+        check(failures, "XSLT offset", got["xslt"][-6:], expected_offset(HOST_ZONE, datetime.now(timezone.utc)))
 
     print("\n=== JSDateTimeUTC: UTC, as stock ===")
     prefs = {"privacy.fingerprintingProtection": True, "privacy.fingerprintingProtection.overrides": "+JSDateTimeUTC"}

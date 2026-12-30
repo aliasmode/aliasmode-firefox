@@ -35,6 +35,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from platform import machine
 from typing import Any, Dict, List
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -133,9 +134,12 @@ async def main() -> int:
         check(failures, f"{platform} avail", got["avail"], want)
         check(failures, f"{platform} canvas reads the same twice", got["canvas"][0], got["canvas"][1])
         renders[platform] = got["canvas"][0]
-    check(failures, "the canvas is what the machine renders", renders["Win32"], renders["Linux x86_64"])
+    # A Mac has a sans-serif of its own for each claimed system.
+    if sys.platform != "darwin":
+        check(failures, "the canvas is what the machine renders", renders["Win32"], renders["Linux x86_64"])
 
-    check(failures, "this build has no navigator.gpu by default", got["webgpu"], [False, False])
+    by_default = sys.platform == "win32" or sys.platform == "darwin" and machine() == "arm64"
+    check(failures, "navigator.gpu by default as stock Firefox has it here", got["webgpu"][0], by_default)
 
     print("\n=== Win32, canvas placeholder, another GPU ===")
     prefs: Dict[str, Any] = {}

@@ -106,7 +106,8 @@ async def test_os(target_os: str) -> bool:
 
 async def main() -> int:
     all_passed = True
-    for target_os in ["macos", "windows"]:
+    # A Mac's own system-ui is its system font, which has no family name to compare with.
+    for target_os in ["windows"] if sys.platform == "darwin" else ["macos", "windows"]:
         print(f"\n=== {target_os} ===")
         passed = await test_os(target_os)
         if not passed:

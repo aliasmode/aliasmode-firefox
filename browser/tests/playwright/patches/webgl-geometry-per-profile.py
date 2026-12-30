@@ -193,10 +193,11 @@ def main() -> int:
     other, none = probe(with_seed(options, 7654321)), probe(with_seed(options, None))
     print(f"  seed 1234567: {json.dumps(first)}")
     print(f"  seed 7654321: {json.dumps(other['scenes'])}")
-    print(f"  no seed     : {json.dumps(none['scenes'])}")
+    print(f"  no seed     : {json.dumps(none)}")
     failures = []
     for run in (first, other):
-        changed = {name: counts for name, counts in run["exact"].items() if any(counts)}
+        # Apple's software renderer blends the neighbours of a smooth, anti-aliased picture without a seed too.
+        changed = {name: counts for name, counts in run["exact"].items() if counts != none["exact"][name]}
         if changed:
             failures.append(f"known data read back changed (readPixels, pixel buffer): {changed}")
         changed = [name for name, value in run["grid"].items() if value != none["grid"][name]]
@@ -205,7 +206,7 @@ def main() -> int:
         changed = {name: count for name, count in run["calls"].items() if count}
         if changed:
             failures.append(f"two triangles are another picture in two calls, or as an instance: {changed}")
-        if any(run["moved"]):
+        if run["moved"] != none["moved"]:
             failures.append(f"one shape at two places is two pictures (plain, anti-aliased): {run['moved']} px")
         if run["uniforms"] != ["shift"]:
             failures.append(f"the program lists other uniforms than its own: {run['uniforms']}")

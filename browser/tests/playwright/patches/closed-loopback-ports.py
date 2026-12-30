@@ -152,7 +152,8 @@ def closed_port(listed: int) -> int:
 
 async def as_page(page, args: list) -> list:
     await page.evaluate("a => { delete document.body.dataset.result; postMessage(a, '*'); }", args)
-    result = await page.wait_for_function("() => document.body.dataset.result", timeout=20_000)
+    # Longer than LIMIT, so a probe that never answers says so.
+    result = await page.wait_for_function("() => document.body.dataset.result", timeout=45_000)
     return json.loads(await result.json_value())
 
 
@@ -163,7 +164,7 @@ async def main() -> int:
     await server.start()
     listed, closed = server.port, closed_port(server.port)
 
-    results = {}
+    passed = True
     async with AsyncCamoufox(**launch_kwargs(os="linux", i_know_what_im_doing=True,
                                              config={"aliasmode:closedLoopbackPorts": f"1-2,{listed}"})) as browser:
         page = await browser.new_page()
@@ -175,8 +176,12 @@ async def main() -> int:
         await page.unroute(SCANNER + "**")
         for host in server.hosts:
             for name in PROBES:
-                results[(name, host)] = [await as_page(page, [name, f"http://{host}:{port}/"])
-                                         for port in (listed, closed)]
+                (listed_outcome, listed_ms), (closed_outcome, closed_ms) = [
+                    await as_page(page, [name, f"http://{host}:{port}/"]) for port in (listed, closed)]
+                ok = listed_outcome == closed_outcome
+                passed &= ok
+                print(f"  {'PASS' if ok else 'FAIL'} {name} {host}: listed port {listed_outcome!r} in {listed_ms} ms, "
+                      f"closed port {closed_outcome!r} in {closed_ms} ms", flush=True)
         heard = server.connections
 
         # The driver opens the listed port, and the page it serves fetches
@@ -188,12 +193,6 @@ async def main() -> int:
         own_other = await local.evaluate(PROBE, ["fetchCors", f"http://localhost:{listed}/"])
     server.close()
 
-    passed = True
-    for (name, host), ((listed_outcome, listed_ms), (closed_outcome, closed_ms)) in results.items():
-        ok = listed_outcome == closed_outcome
-        passed &= ok
-        print(f"  {'PASS' if ok else 'FAIL'} {name} {host}: listed port {listed_outcome!r} in {listed_ms} ms, "
-              f"closed port {closed_outcome!r} in {closed_ms} ms")
     checks = [
         ("the server on the listed port heard nothing from the page", heard == 0, heard),
         ("the driver opens the listed port", driver_status == 200, driver_status),

@@ -291,18 +291,21 @@ def main() -> int:
         options = identity(1234567)
         first, second = probe(port, options), probe(port, options)
         other = probe(port, with_seed(options, 7654321))
+        # What the machine's own renderer rounds, which is nothing on a processor.
+        none = probe(port, with_seed(options, 0))
     finally:
         server.shutdown()
     print(f"  seed 1234567, launch 1: {json.dumps(first)}")
     print(f"  seed 1234567, launch 2: text {second['textHash']}")
     print(f"  seed 7654321          : text {other['textHash']}")
+    print(f"  no seed               : gradient {none['gradient']}, colours {json.dumps(none['colours'])}")
     failures = []
     for run in (first, other):
         if any(run["put"]):
             failures.append(f"written pixels changed (direct, via <img>, via ImageBitmap): {run['put']}")
         if run["rects"]:
             failures.append(f"{run['rects']} pixels of solid rectangles next to text read back changed")
-        if run["gradient"]:
+        if run["gradient"] != none["gradient"]:
             failures.append(f"{run['gradient']} pixels of a gradient fill read back off its exact blend")
         if run["tile"]:
             failures.append(f"{run['tile']} bytes written after the text read back changed")
@@ -312,7 +315,7 @@ def main() -> int:
         if raw:
             failures.append(f"text reads back differently where the canvas is a source: {raw}")
         for name, (off, _) in run["colours"].items():
-            if off:
+            if off != none["colours"][name][0]:
                 failures.append(f"{off} pixels of {name} text and shapes read back in another colour")
         if run["polygon"][0]:
             failures.append(f"{run['polygon'][0]} bytes of a polygon change with curves of no length in it")

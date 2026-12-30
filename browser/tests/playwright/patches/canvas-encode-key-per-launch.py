@@ -49,7 +49,7 @@ def identity(seed: int) -> dict:
     """Launch options with one identity drawn once, as a profile keeps it."""
     from camoufox.utils import launch_options
     kwargs = dict(headless=True, os="linux", config={"aliasmode:canvasSeed": seed},
-                  i_know_what_im_doing=True)
+                  canvas_noise=False, i_know_what_im_doing=True)
     if os.environ.get("CAMOUFOX_EXECUTABLE_PATH"):
         kwargs["executable_path"] = os.environ["CAMOUFOX_EXECUTABLE_PATH"]
     return launch_options(**kwargs)

@@ -123,7 +123,7 @@ def host_vendor() -> str:
 def render(**kwargs) -> dict:
     from camoufox.sync_api import Camoufox
 
-    with Camoufox(**launch_kwargs(os="linux", main_world_eval=True, **kwargs)) as browser:
+    with Camoufox(**launch_kwargs(os="linux", main_world_eval=True, canvas_noise=False, **kwargs)) as browser:
         page = browser.new_page()
         # WebCodecs needs a secure context; about:blank is not one.
         page.route(PAGE, lambda route: route.fulfill(body="<p>x</p>", content_type="text/html"))
@@ -161,7 +161,7 @@ def probe(**kwargs) -> dict:
         else:
             route.fulfill(status=404)
 
-    with Camoufox(**launch_kwargs(os="linux", **kwargs)) as browser:
+    with Camoufox(**launch_kwargs(os="linux", canvas_noise=False, **kwargs)) as browser:
         page = browser.new_page()
         page.route(PAGE + "**", serve)
         with page.expect_request(lambda r: r.method == "POST", timeout=240_000) as posted:
