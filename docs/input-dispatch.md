@@ -218,8 +218,18 @@ that is the latest tick, read off `steady_clock`, which every process shares,
 so mouse events from the parent process and keys from the content process fall
 on one grid. Under any other launch it is the current time, as before. Events a
 page creates itself (`new Event()`) keep their high-resolution stamp, as they
-do on Windows. `browser/tests/playwright/patches/driven-input-timestamp-grid.py`
-checks both.
+do on Windows.
+
+The user's own mouse, keys, touches and wheel notches go the same way. GTK
+(`nsWindow::GetWidgetEventTime` and `OnTouchEvent`) and Cocoa
+(`nsCocoaUtils::InitInputEvent` and `scrollWheel:`) hand the time of the host to
+`InputTimeStamp()`, which gives the tick of that time under a Windows identity.
+Composed text has a time only on Windows, so `TextEventDispatcher::InitEvent`
+gives it one. A touchpad's scroll and pinch keep the time of the host. On
+Windows an identity of another OS gets the current time in place of the
+message's (`nsWindow::GetMessageTimeStamp`).
+`browser/tests/playwright/patches/driven-input-timestamp-grid.py` checks driven
+input and input of the X server.
 
 ## Click count
 

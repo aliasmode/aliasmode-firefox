@@ -1,5 +1,5 @@
 """
-Driven input under a Windows identity is stamped on the Windows system tick.
+Input under a Windows identity is stamped on the Windows system tick.
 
 Windows stamps each input message with its tick count (GetMessageTime): whole
 milliseconds that advance in steps of 15.625 ms. People's recordings on stock
@@ -13,13 +13,17 @@ every gap between two input events is a whole number of milliseconds that a
 run of 15.625 ms ticks can span. Gaps are taken within the mouse and wheel
 events, which the parent process stamps, and within the keys, which the
 content process stamps. Under a macOS identity it checks that most gaps are
-not on the tick.
+not on the tick. It does the same with moves, clicks, keys, composed letters
+and wheel notches of the X server, which carry the time of the host as a
+user's own do.
 
     python browser/tests/playwright/patches/driven-input-timestamp-grid.py
 """
 
 import http.server
 import math
+import shutil
+import subprocess
 import sys
 import threading
 from pathlib import Path
@@ -27,15 +31,16 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from helpers import hidden_display, resolve_binary  # noqa: E402
 
-PAGE = b"""<!doctype html><html><body style="margin:0;height:3000px">
+PAGE = b"""<!doctype html><html><title>TICKS</title><body style="margin:0;height:3000px">
 <input id="field" style="margin:200px"><script>
   const seen = [];
-  for (const type of ['pointermove', 'pointerdown', 'pointerup', 'keydown', 'keyup', 'wheel'])
+  for (const type of TYPES)
     addEventListener(type, (e) => {
       for (const c of (type === 'pointermove' ? e.getCoalescedEvents() : [e])) seen.push([type, c.timeStamp]);
       document.body.dataset.seen = JSON.stringify(seen);
     }, true);
 </script></body></html>"""
+TYPES = ["pointermove", "pointerdown", "pointerup", "keydown", "keyup", "compositionstart", "compositionend", "wheel"]
 TICK = 15.625
 
 
@@ -47,7 +52,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.end_headers()
-        self.wfile.write(PAGE)
+        self.wfile.write(PAGE.replace(b"TYPES", repr(TYPES).encode()))
 
 
 def on_grid(gap):
@@ -58,7 +63,27 @@ def on_grid(gap):
     return whole in {math.floor(k * TICK), math.ceil(k * TICK)}
 
 
+def by_hand():
+    """60 moves, 6 keys, 6 accented letters, 6 clicks and 6 wheel notches that reach the browser from the X server."""
+    window = subprocess.run(["xdotool", "search", "--sync", "--onlyvisible", "--name", "TICKS"],
+                            check=True, capture_output=True, text=True).stdout.split()[-1]
+    moves = [word for i in range(60)
+             for word in ("mousemove", "--window", window, str(100 + i * 7), str(400 + i % 9), "sleep", "0.019")]
+    rest = [word for action in ("key a", "key dead_acute key e", "click 1", "click 5")
+            for word in [*action.split(), "sleep", "0.037"] * 6]
+    subprocess.run(["xdotool", *moves, *rest], check=True)
+
+
+def gaps(seen):
+    found = []
+    for keys in (False, True):
+        stamps = sorted(t for type, t in seen if type.startswith(("key", "composition")) == keys)
+        found += [b - a for a, b in zip(stamps, stamps[1:]) if b > a]
+    return found
+
+
 def probe(binary, os_name):
+    from camoufox.fingerprints import Screen
     from camoufox.sync_api import Camoufox
 
     # getCoalescedEvents() needs a secure context, which a loopback http page is.
@@ -69,7 +94,7 @@ def probe(binary, os_name):
     prefs = {"privacy.reduceTimerPrecision": False}
     try:
         with Camoufox(executable_path=str(binary), headless=False, os=os_name, firefox_user_prefs=prefs,
-                      i_know_what_im_doing=True) as browser:
+                      screen=Screen(max_width=1920, max_height=1080), i_know_what_im_doing=True) as browser:
             page = browser.new_page()
             page.goto(f"http://127.0.0.1:{server.server_address[1]}/")
             for i in range(60):
@@ -80,33 +105,42 @@ def probe(binary, os_name):
             for _ in range(6):
                 page.mouse.wheel(0, 100)
                 page.wait_for_timeout(37)
-            page.wait_for_timeout(200)
-            seen = page.evaluate("() => JSON.parse(document.body.dataset.seen || '[]')")
+            events = []
+            for hand in (lambda: None, by_hand):
+                hand()
+                page.wait_for_timeout(200)
+                events.append(page.evaluate("() => JSON.parse(document.body.dataset.seen || '[]')"))
     finally:
         server.shutdown()
-    gaps = []
-    for keys in (False, True):
-        stamps = sorted(t for type, t in seen if type.startswith("key") == keys)
-        gaps += [b - a for a, b in zip(stamps, stamps[1:]) if b > a]
-    return gaps
+    driven, both = events
+    hand = both[len(driven):]
+    missing = set(TYPES) - {type for type, _ in hand}
+    if missing:
+        raise SystemExit(f"FAIL: no {sorted(missing)} came from the X server")
+    return {"driven": gaps(driven), "by hand": gaps(hand)}
 
 
 def main() -> int:
+    if not shutil.which("xdotool"):
+        raise SystemExit("xdotool is required for this guard")
     failures = []
     with hidden_display("1920x1080"):
         windows = probe(resolve_binary(), "windows")
         macos = probe(resolve_binary(), "macos")
-    off = [round(g, 3) for g in windows if not on_grid(g)]
-    if len(windows) < 50 or off:
-        failures.append(f"windows: {len(off)} of {len(windows)} gaps off the 15.625 ms tick: {off[:8]}")
-    share = sum(map(on_grid, macos)) / max(1, len(macos))
-    if len(macos) < 50 or share > 0.5:
-        failures.append(f"macos: {share:.0%} of {len(macos)} gaps on the Windows tick; macOS stamps at high resolution")
+    for kind in windows:
+        off = [round(g, 3) for g in windows[kind] if not on_grid(g)]
+        print(f"  windows, {kind}: {len(off)} of {len(windows[kind])} gaps off the tick")
+        if len(windows[kind]) < 50 or off:
+            failures.append(f"windows, {kind}: {len(off)} of {len(windows[kind])} gaps off the 15.625 ms tick: {off[:8]}")
+        share = sum(map(on_grid, macos[kind])) / max(1, len(macos[kind]))
+        print(f"  macos, {kind}: {share:.0%} of {len(macos[kind])} gaps on the tick")
+        if len(macos[kind]) < 50 or share > 0.5:
+            failures.append(f"macos, {kind}: {share:.0%} of {len(macos[kind])} gaps on the Windows tick; macOS stamps at high resolution")
     for failure in failures:
         print(f"FAIL: {failure}")
     if failures:
         return 1
-    print(f"PASS: {len(windows)} Windows gaps on the tick, {share:.0%} of macOS gaps")
+    print("PASS: input stands on the tick of Windows under a Windows identity only")
     return 0
 
 

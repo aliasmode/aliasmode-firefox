@@ -58,3 +58,132 @@ index f541b12e03..e9219d200f 100644
    wheelEvent.mModifiers = nsContentUtils::GetWidgetModifiers(aModifiers);
    wheelEvent.mDeltaX = aDeltaX;
    wheelEvent.mDeltaY = aDeltaY;
+diff --git a/widget/gtk/nsWindow.cpp b/widget/gtk/nsWindow.cpp
+--- a/widget/gtk/nsWindow.cpp
++++ b/widget/gtk/nsWindow.cpp
+@@ -25,6 +25,7 @@
+ #include "GSettings.h"
+ #include "GtkCompositorWidget.h"
+ #include "InputData.h"
++#include "MaskConfig.hpp"
+ #include "VsyncSource.h"
+ #include "gfx2DGlue.h"
+ #include "gfxContext.h"
+@@ -3351,7 +3352,9 @@ Result<bool, nsresult> nsWindow::DispatchContentCommandEvent(
+ }
+ 
+ WidgetEventTime nsWindow::GetWidgetEventTime(guint32 aEventTime) {
+-  return WidgetEventTime(GetEventTimeStamp(aEventTime));
++  // AliasMode: Windows counts the time of input in ticks, and a page reads it.
++  return WidgetEventTime(
++      MaskConfig::InputTimeStamp(GetEventTimeStamp(aEventTime)));
+ }
+ 
+ TimeStamp nsWindow::GetEventTimeStamp(guint32 aEventTime) {
+@@ -4153,6 +4156,8 @@ gboolean nsWindow::OnTouchEvent(GdkEventTouch* aEvent) {
+ 
+   WidgetTouchEvent event(true, msg, this);
+   KeymapWrapper::InitInputEvent(event, aEvent->state);
++  // AliasMode: as in GetWidgetEventTime().
++  event.mTimeStamp = MaskConfig::InputTimeStamp();
+ 
+   if (msg == eTouchStart || msg == eTouchMove) {
+     mTouches.InsertOrUpdate(aEvent->sequence, std::move(touch));
+diff --git a/widget/cocoa/nsCocoaUtils.mm b/widget/cocoa/nsCocoaUtils.mm
+--- a/widget/cocoa/nsCocoaUtils.mm
++++ b/widget/cocoa/nsCocoaUtils.mm
+@@ -8,6 +8,7 @@
+ 
+ #include "AppleUtils.h"
+ #include "ImageRegion.h"
++#include "MaskConfig.hpp"
+ #include "gfx2DGlue.h"
+ #include "gfxContext.h"
+ #include "gfxPlatform.h"
+@@ -728,7 +729,9 @@ void nsCocoaUtils::InitInputEvent(WidgetInputEvent& aInputEvent,
+   NS_OBJC_BEGIN_TRY_IGNORE_BLOCK;
+ 
+   aInputEvent.mModifiers = ModifiersForEvent(aNativeEvent);
+-  aInputEvent.mTimeStamp = GetEventTimeStamp([aNativeEvent timestamp]);
++  // AliasMode: Windows counts the time of input in ticks, and a page reads it.
++  aInputEvent.mTimeStamp = MaskConfig::InputTimeStamp(
++      GetEventTimeStamp([aNativeEvent timestamp]));
+ 
+   NS_OBJC_END_TRY_IGNORE_BLOCK;
+ }
+diff --git a/widget/windows/nsWindow.cpp b/widget/windows/nsWindow.cpp
+--- a/widget/windows/nsWindow.cpp
++++ b/widget/windows/nsWindow.cpp
+@@ -74,6 +74,7 @@
+ #include "InProcessWinCompositorWidget.h"
+ #include "InputDeviceUtils.h"
+ #include "KeyboardLayout.h"
++#include "MaskConfig.hpp"
+ #include "ScreenHelperWin.h"
+ #include "SystemTimeConverter.h"
+ #include "WidgetUtils.h"
+@@ -6359,6 +6360,10 @@ bool nsWindow::IsWindowButton(int32_t hitTestResult) {
+ }
+ 
+ TimeStamp nsWindow::GetMessageTimeStamp(LONG aEventTime) const {
++  // AliasMode: no other OS stamps input with a tick, and a page reads it.
++  if (MaskConfig::ClaimedOS() != MaskConfig::SpoofedOS::None) {
++    return TimeStamp::Now();
++  }
+   CurrentWindowsTimeGetter getCurrentTime(mWnd);
+   return TimeConverter().GetTimeStampFromSystemTime(aEventTime, getCurrentTime);
+ }
+diff --git a/widget/windows/moz.build b/widget/windows/moz.build
+--- a/widget/windows/moz.build
++++ b/widget/windows/moz.build
+@@ -179,6 +179,7 @@ FINAL_LIBRARY = "xul"
+ LOCAL_INCLUDES += CONFIG["SKIA_INCLUDES"]
+ 
+ LOCAL_INCLUDES += [
++    "/camoucfg",
+     "/gfx/cairo/cairo/src",
+     "/layout/forms",
+     "/layout/generic",
+diff --git a/widget/cocoa/moz.build b/widget/cocoa/moz.build
+--- a/widget/cocoa/moz.build
++++ b/widget/cocoa/moz.build
+@@ -112,6 +112,7 @@ include("/ipc/chromium/chromium-config.mozbuild")
+ 
+ FINAL_LIBRARY = "xul"
+ LOCAL_INCLUDES += [
++    "/camoucfg",
+     "/dom/events",
+     "/dom/media/platforms/apple",
+     "/layout/base",
+diff --git a/widget/TextEventDispatcher.cpp b/widget/TextEventDispatcher.cpp
+--- a/widget/TextEventDispatcher.cpp
++++ b/widget/TextEventDispatcher.cpp
+@@ -5,6 +5,7 @@
+ #include "TextEventDispatcher.h"
+ 
+ #include "IMEData.h"
++#include "MaskConfig.hpp"
+ #include "MiscEvents.h"
+ #include "PuppetWidget.h"
+ #include "TextEvents.h"
+@@ -249,6 +250,9 @@ void TextEventDispatcher::InitEvent(WidgetGUIEvent& aEvent) const {
+   if (aEvent.mClass != eCompositionEventClass) {
+     return;
+   }
++  // AliasMode: Windows gives compositions the time of its message; GTK, Cocoa
++  // and the driver give none.
++  aEvent.mTimeStamp = MaskConfig::InputTimeStamp();
+   void* pseudoIMEContext = GetPseudoIMEContext();
+   if (pseudoIMEContext) {
+     aEvent.AsCompositionEvent()->mNativeIMEContext.InitWithRawNativeIMEContext(
+diff --git a/widget/moz.build b/widget/moz.build
+--- a/widget/moz.build
++++ b/widget/moz.build
+@@ -362,6 +362,7 @@ DEFINES["MOZ_CROSS_PROCESS_IME"] = True
+ include("/ipc/chromium/chromium-config.mozbuild")
+ 
+ LOCAL_INCLUDES += [
++    "/camoucfg",
+     "/dom/base",
+     "/dom/ipc",
+     "/gfx/2d",

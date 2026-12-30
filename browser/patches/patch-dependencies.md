@@ -121,7 +121,9 @@ already set up, and do not add the include or `LOCAL_INCLUDES` themselves:
 | `font-system-fonts-css2.patch`, `pointer-lock-unadjusted.patch`, `system-ui-font-spoofing.patch`, `webauthn-client-capabilities.patch`, `webauthn-uvpaa-macos.patch`, `webrtc-ip-spoofing.patch`, `zz-stock-cost-parity.patch` | `navigator-spoofing.patch` for `NavigatorManager::GetSpoofedOS()` |
 | `webauthn-uvpaa-macos.patch` | `webauthn-client-capabilities.patch` for `/camoucfg` in `dom/webauthn/moz.build` |
 | `per-context-http-user-agent.patch` | `navigator-spoofing.patch` for `NavigatorManager::GetUserAgent()` (exported as `mozilla/dom/NavigatorManager.h`); `cross-process-storage.patch` for reading the context's value in the parent and worker processes |
-| `virtual-display-claimed-screen.patch` | `windows-keyboard.patch` for `/camoucfg` in `widget/gtk/moz.build` |
+| `virtual-display-claimed-screen.patch`, `input-timestamp-tick.patch` | `windows-keyboard.patch` for `/camoucfg` in `widget/gtk/moz.build` |
+| `zzz-identity-wheel.patch` | `input-timestamp-tick.patch` for `/camoucfg` in `widget/cocoa/moz.build` |
+| `zzz-identity-names-and-addresses.patch` | `webgl-stated-limits.patch` for `MaskConfig.hpp` in `dom/canvas/WebGLProgram.cpp` |
 | `windows-keyboard.patch` | `touchscreen-fingerprint-spoofing.patch` for `/camoucfg` in `dom/events/moz.build` |
 | `zz-stock-cost-parity.patch` | `cross-process-storage.patch` for `RoverfoxStorageManager::Generation()`; `screen-spoofing.patch` for `ScreenDimensionManager` in `dom/base/nsScreen.cpp` |
 
