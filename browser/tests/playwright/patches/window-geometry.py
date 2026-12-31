@@ -162,10 +162,12 @@ def launch(binary, profile, env=None, config=CONFIG, headless=True):
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as p:
-        # Marionette writes the port it really listens on into the profile.
+        # Marionette takes a free port, as other guards may run at the same time,
+        # and writes it into the profile.
         context = p.firefox.launch_persistent_context(
             profile, executable_path=str(binary), headless=headless, args=marionette_args(),
-            env={**marionette_env(), "CAMOU_CONFIG_1": json.dumps(config), **(env or {})},
+            env={**marionette_env(), "CAMOU_CONFIG_1": json.dumps(config),
+                 "CAMOU_PREFS_1": json.dumps({"marionette.port": 0}), **(env or {})},
             no_viewport=True)
         try:
             yield context

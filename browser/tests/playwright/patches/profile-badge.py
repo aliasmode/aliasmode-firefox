@@ -84,7 +84,8 @@ def launch(binary, config):
     with sync_playwright() as p:
         context = p.firefox.launch_persistent_context(
             profile, executable_path=str(binary), headless=False, args=marionette_args(),
-            env={**marionette_env(), "CAMOU_CONFIG_1": json.dumps(config)}, no_viewport=True)
+            env={**marionette_env(), "CAMOU_CONFIG_1": json.dumps(config),
+                 "CAMOU_PREFS_1": json.dumps({"marionette.port": 0})}, no_viewport=True)
         try:
             port_file = Path(profile) / "MarionetteActivePort"
             deadline = time.time() + 30
