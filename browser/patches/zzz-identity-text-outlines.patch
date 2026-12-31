@@ -1,12 +1,13 @@
 AliasMode: Skia fills the letters of another system as that system does.
 
-A Linux identity on a Mac had the outlines of its letters without the bolder
-edges of Core Graphics, but still with the table by which a Mac makes white text
-stronger than black text. The edge of a box that covers 1/16 of a pixel had 7 of
-255 in black and 69 in white, where FreeType gives 16 for both. Such text now has
-no table, and the exact area that FreeType takes, with curves of as many lines.
-Its letters also have the changes of the profile (canvas-profile-raster.patch),
-which they missed on a Mac.
+A Linux identity had the letters of its host. On a Mac the table that makes white
+text stronger than black text was left: the edge of a box that covers 1/16 of a
+pixel had 7 of 255 in black and 69 in white, where FreeType gives 16 for both. On
+Windows DirectWrite drew them, which knows only quarters of a pixel, with a table
+too. Such text now has no table, and the exact area that FreeType takes, with
+curves of as many lines. Fonts with colours or with small bitmaps stay with
+DirectWrite, and the widths are not touched. On a Mac its letters also have the
+changes of the profile (canvas-profile-raster.patch), which they missed there.
 
 diff --git a/gfx/skia/skia/src/core/SkScalerContext.cpp b/gfx/skia/skia/src/core/SkScalerContext.cpp
 --- a/gfx/skia/skia/src/core/SkScalerContext.cpp
@@ -220,3 +221,20 @@ diff --git a/gfx/skia/skia/src/ports/SkScalerContext_mac_ct.cpp b/gfx/skia/skia/
      CGGlyph cgGlyph = SkTo<CGGlyph>(glyph.getGlyphID());
  
      // FIXME: lcd smoothed un-hinted rasterization unsupported.
+diff --git a/gfx/skia/skia/src/ports/SkScalerContext_win_dw.cpp b/gfx/skia/skia/src/ports/SkScalerContext_win_dw.cpp
+--- a/gfx/skia/skia/src/ports/SkScalerContext_win_dw.cpp
++++ b/gfx/skia/skia/src/ports/SkScalerContext_win_dw.cpp
+@@ -1834,6 +1834,13 @@
+ #endif
+     }
+ 
++    // AliasMode: DirectWrite draws the small bitmaps of a font.
++    if (this->fillsOutlines() && fRenderingMode != DWRITE_RENDERING_MODE_GDI_CLASSIC) {
++        mx.computeFromPath = true;
++        mx.extraBits = ScalerContextBits::PATH;
++        return mx;
++    }
++
+     if (this->generateDWMetrics(glyph, fRenderingMode, fTextureType, &mx.bounds)) {
+         mx.extraBits = ScalerContextBits::DW;
+         return mx;
