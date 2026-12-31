@@ -1,0 +1,79 @@
+AliasMode: a picture-in-picture window goes by the claimed screen.
+
+After a click a page can open two kinds of small windows: one of its own
+(documentPictureInPicture, new in Firefox 163) and one for a video. The first
+stands at the lower right of the screen and has at most 80 % of its size, the
+other has at most a quarter of its height and a third of its width. All of it
+was taken from the real screen, so a page could read how large that is, and the
+same numbers in every profile of a computer. They now come from the screen that
+the page reads. A page's own window opens again where the page last read it, not
+where the real window was. Builds on zzz-identity-window-frame.patch.
+
+diff --git a/dom/base/nsScreen.h b/dom/base/nsScreen.h
+--- a/dom/base/nsScreen.h
++++ b/dom/base/nsScreen.h
+@@ -47,6 +47,10 @@ class nsScreen : public mozilla::DOMEventTargetHelper {
+   bool ClaimsMacOS();
+   // AliasMode: the OS the page is told, if the browser runs on another one.
+   MaskConfig::SpoofedOS OtherOS();
++  // AliasMode: GetRect() of a claimed screen.
++  mozilla::Maybe<mozilla::CSSIntRect> ClaimedRect() {
++    return CamouSpoofed().mRect ? mozilla::Some(GetRect()) : mozilla::Nothing();
++  }
+   int32_t AvailLeft() { return GetAvailRect().x; }
+   int32_t AvailWidth() { return GetAvailRect().Width(); }
+   int32_t AvailHeight() { return GetAvailRect().Height(); }
+diff --git a/dom/documentpip/DocumentPictureInPicture.cpp b/dom/documentpip/DocumentPictureInPicture.cpp
+--- a/dom/documentpip/DocumentPictureInPicture.cpp
++++ b/dom/documentpip/DocumentPictureInPicture.cpp
+@@ -20,6 +20,7 @@
+ #include "nsNetUtil.h"
+ #include "nsPIDOMWindowInlines.h"
+ #include "nsPIWindowWatcher.h"
++#include "nsScreen.h"
+ #include "nsServiceManagerUtils.h"
+ #include "nsWindowWatcher.h"
+ 
+@@ -76,8 +77,10 @@ void DocumentPictureInPicture::OnPiPResized() {
+   RefPtr<nsGlobalWindowInner> innerWindow =
+       nsGlobalWindowInner::Cast(mLastOpenedWindow);
+ 
+-  int x = innerWindow->GetScreenLeft(CallerType::System, IgnoreErrors());
+-  int y = innerWindow->GetScreenTop(CallerType::System, IgnoreErrors());
++  // AliasMode: as the page reads the place, since the next window is asked for
++  // there as by a page.
++  int x = innerWindow->GetScreenLeft(CallerType::NonSystem, IgnoreErrors());
++  int y = innerWindow->GetScreenTop(CallerType::NonSystem, IgnoreErrors());
+   int width = static_cast<int>(std::round(
+       innerWindow->GetInnerWidth(dom::CallerType::System, IgnoreErrors())));
+   int height = static_cast<int>(std::round(
+@@ -174,6 +177,13 @@ Maybe<CSSIntRect> DocumentPictureInPicture::GetScreenRect(
+ 
+   nsGlobalWindowOuter* outerWindow = nsGlobalWindowOuter::Cast(aWindow);
+   NS_ENSURE_TRUE(outerWindow, Nothing());
++  // AliasMode: the screen that the page reads, which reads the place and the
++  // size of this window too.
++  if (RefPtr<nsScreen> screenOfPage = outerWindow->GetScreen()) {
++    if (Maybe<CSSIntRect> claimed = screenOfPage->ClaimedRect()) {
++      return claimed;
++    }
++  }
+   nsCOMPtr<nsIBaseWindow> treeOwnerAsWin = outerWindow->GetTreeOwnerWindow();
+   NS_ENSURE_TRUE(treeOwnerAsWin, Nothing());
+   auto scale = outerWindow->CSSToDevScaleForBaseWindow(treeOwnerAsWin);
+diff --git a/toolkit/components/pictureinpicture/PictureInPicture.sys.mjs b/toolkit/components/pictureinpicture/PictureInPicture.sys.mjs
+--- a/toolkit/components/pictureinpicture/PictureInPicture.sys.mjs
++++ b/toolkit/components/pictureinpicture/PictureInPicture.sys.mjs
+@@ -1504,8 +1504,10 @@ export var PictureInPicture = {
+ 
+     // The Picture in Picture window will be a maximum of a quarter of
+     // the screen height, and a third of the screen width.
+-    const MAX_HEIGHT = screenHeight / 4;
+-    const MAX_WIDTH = screenWidth / 3;
++    // AliasMode: of the screen that a page reads, since it reads this size too.
++    const { availWidth, availHeight } = requestingWin.screen;
++    const MAX_HEIGHT = (availHeight * screenCssToDesktopScale) / 4;
++    const MAX_WIDTH = (availWidth * screenCssToDesktopScale) / 3;
+ 
+     width = videoWidth * screenCssToDesktopScale;
+     height = videoHeight * screenCssToDesktopScale;

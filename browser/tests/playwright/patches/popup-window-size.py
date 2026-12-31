@@ -47,6 +47,12 @@ A popup that is given neither size nor place is as large as its opener, and
 stands 22 px beside it in Firefox on Windows and macOS. On Linux the window
 manager put that of a claimed OS anywhere, beyond the claimed screen too.
 
+After a click a page can open small windows too. Its own
+(documentPictureInPicture) stands 100 and 180 px from the corner of the screen,
+has the frame of a popup, at most 80 % of the screen's size, and opens again
+where it was. A video's is at most a quarter as high as the available area. Both
+took the real screen, which every profile of a computer shares.
+
     python browser/tests/playwright/patches/popup-window-size.py
 """
 
@@ -79,8 +85,39 @@ AVAILABLE = {"windows": (0, 1032), "macos": (25, 1004), "linux": (0, 1080)}
 # The real screen, and what a popup of each OS has around its page.
 REAL_SCREEN = {"MOZ_HEADLESS_WIDTH": "2560", "MOZ_HEADLESS_HEIGHT": "1440"}
 AROUND = {"windows": [16, 80], "macos": [0, 69], "linux": [0, 41]}
+# 80 % of the claimed screen.
+LARGEST = [1536, 864]
+PAGE = "https://camoufox.test/"
 OWN_OS = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
 READ = "() => [outerWidth, outerHeight, innerWidth, innerHeight, screenX, screenY]"
+# A page's own small window: it opens, or it takes another size, and is read once
+# it has settled.
+SMALL = """async ([action, values]) => {
+  const open = action === 'open';
+  const pip = open ? await documentPictureInPicture.requestWindow(...values) : documentPictureInPicture.window;
+  if (!open) pip[action](...values);
+  const read = () => [pip.outerWidth, pip.outerHeight, pip.innerWidth, pip.innerHeight, pip.screenX, pip.screenY];
+  let last, same = 0;
+  while (same < 5) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    const now = String(read());
+    same = now === last ? same + 1 : 0;
+    last = now;
+  }
+  return read();
+}"""
+HIGH_VIDEO = """async () => {
+  const canvas = document.createElement('canvas');
+  [canvas.width, canvas.height] = [300, 600];
+  const context = canvas.getContext('2d');
+  setInterval(() => { context.fillStyle = `rgb(${Date.now() % 255}, 0, 0)`; context.fillRect(0, 0, 300, 600); }, 40);
+  const video = document.body.appendChild(document.createElement('video'));
+  video.muted = true;
+  video.srcObject = canvas.captureStream(25);
+  await video.play();
+  const small = await video.requestPictureInPicture();
+  return [small.width, small.height];
+}"""
 FRAME_SIZE = f"""() => new Promise(resolve => {{
   const frame = document.createElement('iframe');
   frame.style = 'border:0;width:{FRAME[0]}px;height:{FRAME[1]}px';
@@ -127,19 +164,32 @@ async def probe(binary, os_name):
         free = await free_info.value
         await free.wait_for_load_state()
         await asyncio.sleep(1)
-        return main_size, main_pos, frame_size, readings, positions, around, corner, await free.evaluate(READ)
+        beside = await free.evaluate(READ)
+
+        await page.route(PAGE, lambda route: route.fulfill(content_type="text/html", body="<p>small windows</p>"))
+        await page.goto(PAGE)
+        await page.bring_to_front()
+        small = {}
+        for name, action, *values in (("first", "open"), ("smaller", "resizeTo", 360, 340), ("again", "open"),
+                                      ("widened", "resizeBy", 9999, 9999), ("largest", "open", {"width": 3000, "height": 3000}),
+                                      ("grown", "resizeTo", 9999, 9999)):
+            await page.mouse.click(200, 200)  # Each needs a click of its own.
+            small[name] = await page.evaluate(SMALL, [action, values])
+        await page.mouse.click(200, 200)
+        small["video"] = await page.evaluate(HIGH_VIDEO)
+        return main_size, main_pos, frame_size, readings, positions, around, corner, beside, small
 
 
 def main() -> int:
     failures = []
     for os_name in ("windows", "macos", "linux"):
-        main_size, main_pos, frame_size, readings, positions, around, corner, free = asyncio.run(
+        main_size, main_pos, frame_size, readings, positions, around, corner, free, small = asyncio.run(
             probe(resolve_binary(), os_name))
         menu_bar = 25 if os_name == "macos" and sys.platform != "darwin" else 0
         border = 8 if os_name == "windows" and sys.platform != "win32" else 0
         claimed, placed = [CLAIMED[0] - border, CLAIMED[1] + menu_bar], PLACED
         print(f"{os_name}: main window inner and outer {main_size} at {main_pos}, iframe inner {frame_size}, "
-              f"popup inner {readings} at {positions}; {around}, corner {corner}, free {free}")
+              f"popup inner {readings} at {positions}; {around}, corner {corner}, free {free}, small {small}")
         if main_size[:2] != [CONFIG["window.innerWidth"], CONFIG["window.innerHeight"]]:
             failures.append(f"{os_name}: the main window's content area {main_size[:2]} is not the identity's")
         if main_size[2] == REQUESTED[0]:
@@ -165,11 +215,27 @@ def main() -> int:
         beside = [main_pos[0] + 22, main_pos[1] + 22]
         if sys.platform == "linux" and os_name != OWN_OS and free[4:] != beside:
             failures.append(f"{os_name}: a popup without a place reads {free[4:]}, not {beside}, 22 px beside its opener")
+        place = [1920 - 400 - 100, 1080 - 300 - 180]
+        inner = [360 - frame[0], 340 - frame[1]]
+        for name, expected in {
+            "first": [400 + frame[0], 300 + frame[1], 400, 300, *place],
+            "smaller": [360, 340, *inner, *place],
+            "again": [360, 340, *inner, *place],
+        }.items():
+            if small[name] != expected:
+                failures.append(f"{os_name}: the {name} window of the page's own reads {small[name]}, not {expected}")
+        if small["largest"][2:4] != LARGEST:
+            failures.append(f"{os_name}: the largest window of the page's own shows {small['largest'][2:4]}, not {LARGEST}")
+        for name in ("widened", "grown"):
+            if small[name][:2] != LARGEST:
+                failures.append(f"{os_name}: the {name} window of the page's own reads {small[name][:2]}, not {LARGEST}")
+        if small["video"] != [round(height / 8), round(height / 4)]:
+            failures.append(f"{os_name}: the window of a high video reads {small['video']}, not a quarter of {height}")
     for failure in failures:
         print(f"FAIL: {failure}")
     if failures:
         return 1
-    print("PASS: a page's popup has the size, position and frame of its OS, and an iframe its own size")
+    print("PASS: a page's popup and small windows have the size, position and frame of its OS, and an iframe its own size")
     return 0
 
 
