@@ -4,16 +4,19 @@ A window of Windows has an invisible border of 8 px for resizing at the left,
 the right and the bottom, at the top too when it is maximized; Linux and macOS
 have none. outerWidth, outerHeight, screenX and screenY now count it as the
 claimed OS does, moveTo, moveBy and resizeTo take such a rectangle, and the
-positions of the page and of the pointer stay the real ones. A pop-up has the
-title bar of the system: 31 px on Windows, 28 px on macOS, and on Linux what the
-window manager draws, which other windows had there too; for such an identity it is
-the one of the claimed OS. window.open() takes the position as the page reads it
-back, and a pop-up asked for beyond the edge of the screen stops at the edge of
-the claimed one: a page could read the size of the real screen there. A pop-up
+positions of the page and of the pointer stay the real ones. The parent process
+sends the real border of each side, which can be uneven: a shadow under Wayland
+is higher below the window than above it. A pop-up has the title bar of the
+system: 31 px on Windows, 28 px on macOS, and on Linux what the window manager
+draws, which other windows had there too; for such an identity it is the one of
+the claimed OS. window.open() takes the position as the page reads it back, and
+a pop-up asked for beyond the edge of the screen stops at the edge of the
+claimed one: a page could read the size of the real screen there. A pop-up
 without a size is as large as its opener, as the page reads both. The frame and
 the menu bar are worked out again only after the parent process sent this one
-something new about a window or the screens, or the identity changed: worked out at
-every read, screenX took 186 to 293 ns where stock takes 63 (getter-cost-parity.py).
+something new about a window or the screens, or the identity changed: worked out
+at every read, screenX took 186 to 293 ns where stock takes 63
+(getter-cost-parity.py).
 Builds on zz-window-menu-bar.patch.
 
 diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
@@ -36,7 +39,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
  #include "nsScreen.h"
  #include "nsVariant.h"
  #include "nsWindowMemoryReporter.h"
-@@ -3608,8 +3611,140 @@ CSSIntSize nsGlobalWindowOuter::GetOuterSize(CallerType aCallerType,
+@@ -3608,8 +3611,143 @@ CSSIntSize nsGlobalWindowOuter::GetOuterSize(CallerType aCallerType,
      return {};
    }
  
@@ -51,16 +54,16 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
 +}
 +
 +// AliasMode: what the frame of a window of Firefox on `aOS` has more than the
-+// real one, which begins `aReal` before the window's content. Windows has an
-+// invisible border for resizing at the left, the right and the bottom, and at the
-+// top too when the window is maximized: then the border is outside of the screen.
-+// macOS has none, nor has a claimed Linux, whose window managers differ. A pop-up
-+// has the title bar of the system, where other windows have their tabs; that of a
-+// claimed Linux keeps its height.
++// real one, `aReal`. Windows has an invisible border for resizing at the left,
++// the right and the bottom, and at the top too when the window is maximized:
++// then the border is outside of the screen. macOS has none, nor has a claimed
++// Linux, whose window managers differ. A pop-up has the title bar of the
++// system, where other windows have their tabs; that of a claimed Linux keeps
++// its height.
 +static LayoutDeviceIntMargin MissingFrame(MaskConfig::SpoofedOS aOS,
 +                                          bool aPopup, bool aMaximized,
 +                                          double aScale,
-+                                          const LayoutDeviceIntPoint& aReal) {
++                                          const LayoutDeviceIntMargin& aReal) {
 +  const bool windows = aOS == MaskConfig::SpoofedOS::Windows;
 +  // SM_CXSIZEFRAME and SM_CXPADDEDBORDER of GetSystemMetricsForDpi(), and
 +  // SM_CYCAPTION.
@@ -70,10 +73,9 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
 +  if (aPopup) {
 +    top = windows ? border + 1 + NSToIntRound(22 * aScale)
 +          : aOS == MaskConfig::SpoofedOS::MacOS ? NSToIntRound(28 * aScale)
-+                                                : int32_t(aReal.y);
++                                                : int32_t(aReal.top);
 +  }
-+  const int32_t side = border - int32_t(aReal.x);
-+  return LayoutDeviceIntMargin(top - int32_t(aReal.y), side, side, side);
++  return LayoutDeviceIntMargin(top, border, border, border) - aReal;
 +}
 +
 +nsGlobalWindowOuter::ClaimedPlace& nsGlobalWindowOuter::GetClaimedPlace() {
@@ -115,7 +117,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
 +    return {};
 +  }
 +
-+  const LayoutDeviceIntRect window = treeOwnerAsWin->GetPositionAndSize();
++  LayoutDeviceIntRect window = treeOwnerAsWin->GetPositionAndSize();
 +  const LayoutDeviceIntRect full = realScreen->GetRect();
 +  const LayoutDeviceIntRect avail = realScreen->GetAvailRect();
 +  // A full-screen window has no frame. A cross-origin frame is not told that
@@ -126,15 +128,18 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
 +    return {};
 +  }
 +  const double scale = treeOwnerAsWin->UnscaledDevicePixelsPerCSSPixel().scale;
++  const LayoutDeviceIntMargin real =
++      child ? child->GetWindowFrame()
++            : widget->GetScreenBounds() - widget->GetClientBounds();
++  window.Deflate(real);
 +  // On a screen larger than the claimed one a maximized window gets the
-+  // claimed available area (CamoufoxWindow.sys.mjs).
++  // claimed available area (CamoufoxWindow.sys.mjs), up to a rounded pixel.
 +  const bool maximized =
 +      window.Contains(avail) ||
-+      (window.width >= NSToIntRound(screen->AvailWidth() * scale) &&
-+       window.height >= NSToIntRound(screen->AvailHeight() * scale));
-+  place.mFrame.emplace(MissingFrame(
-+      os, place.mIsPopup, maximized, scale,
-+      child ? child->GetClientOffset() : widget->GetClientOffset()));
++      (window.width >= NSToIntRound((screen->AvailWidth() - 2) * scale) &&
++       window.height >= NSToIntRound((screen->AvailHeight() - 2) * scale));
++  place.mFrame.emplace(
++      MissingFrame(os, place.mIsPopup, maximized, scale, real));
 +  return *place.mFrame;
 +}
 +
@@ -151,13 +156,14 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
 +    widget = mine;
 +  }
 +#endif
-+  const LayoutDeviceIntPoint real = widget->GetClientOffset();
++  const LayoutDeviceIntMargin real =
++      widget->GetScreenBounds() - widget->GetClientBounds();
 +  LayoutDeviceIntMargin frame = MissingFrame(
 +      os, true, false, aPopup->UnscaledDevicePixelsPerCSSPixel().scale, real);
 +#ifdef MOZ_WIDGET_GTK
 +  // This window has its tabs there. The desktop's title bar is about as high as
 +  // the claimed one.
-+  if (!real.y && LookAndFeel::GetInt(LookAndFeel::IntID::GTKCSDAvailable)) {
++  if (!real.top && LookAndFeel::GetInt(LookAndFeel::IntID::GTKCSDAvailable)) {
 +    frame.top = 0;
 +  }
 +#endif
@@ -179,7 +185,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
  }
  
  int32_t nsGlobalWindowOuter::GetOuterWidthOuter(CallerType aCallerType,
-@@ -3656,6 +3791,10 @@ CSSIntPoint nsGlobalWindowOuter::GetScreenXY(CallerType aCallerType,
+@@ -3656,6 +3794,10 @@ CSSIntPoint nsGlobalWindowOuter::GetScreenXY(CallerType aCallerType,
  
    LayoutDeviceIntPoint windowPos;
    aError = treeOwnerAsWin->GetPosition(&windowPos.x.value, &windowPos.y.value);
@@ -190,7 +196,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
  
    CSSToLayoutDeviceScale scale = CSSToDevScaleForBaseWindow(treeOwnerAsWin);
    return RoundedToInt(windowPos / scale);
-@@ -3768,26 +3907,39 @@ int32_t nsGlobalWindowOuter::GetScreenYOuter(CallerType aCallerType,
+@@ -3768,26 +3910,39 @@ int32_t nsGlobalWindowOuter::GetScreenYOuter(CallerType aCallerType,
  // page reads every vertical position (screenY, mozInnerScreenY, a pointer
  // event's screenY) that much lower, and moveTo/moveBy take positions on that
  // screen. Elsewhere, and on a Mac, positions are the real ones, as in stock.
@@ -239,7 +245,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
  }
  
  // NOTE: Arguments to this function should have values scaled to
-@@ -3856,8 +4008,9 @@ void nsGlobalWindowOuter::CheckSecurityLeftAndTop(int32_t* aLeft, int32_t* aTop,
+@@ -3856,8 +4011,9 @@ void nsGlobalWindowOuter::CheckSecurityLeftAndTop(int32_t* aLeft, int32_t* aTop,
  
      if (treeOwnerAsWin && screen) {
        CSSToLayoutDeviceScale scale = CSSToDevScaleForBaseWindow(treeOwnerAsWin);
@@ -251,7 +257,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
  
        // Get the screen dimensions
        // XXX This should use nsIScreenManager once it's fully fleshed out.
-@@ -5418,6 +5571,10 @@ void nsGlobalWindowOuter::MoveToOuter(int32_t aXPos, int32_t aYPos,
+@@ -5418,6 +5574,10 @@ void nsGlobalWindowOuter::MoveToOuter(int32_t aXPos, int32_t aYPos,
  
    auto devPos =
        RoundedToInt(cssPos * CSSToDevScaleForBaseWindow(treeOwnerAsWin));
@@ -262,7 +268,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
    aError = treeOwnerAsWin->SetPosition(devPos.x, devPos.y);
    CheckForDPIChange();
  }
-@@ -5446,7 +5603,13 @@ void nsGlobalWindowOuter::MoveByOuter(int32_t aXDif, int32_t aYDif,
+@@ -5446,7 +5606,13 @@ void nsGlobalWindowOuter::MoveByOuter(int32_t aXDif, int32_t aYDif,
    }
  
    auto cssScale = CSSToDevScaleForBaseWindow(treeOwnerAsWin);
@@ -277,7 +283,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
  
    cssPos.x += aXDif;
    cssPos.y += aYDif;
-@@ -5458,7 +5621,8 @@ void nsGlobalWindowOuter::MoveByOuter(int32_t aXDif, int32_t aYDif,
+@@ -5458,7 +5624,8 @@ void nsGlobalWindowOuter::MoveByOuter(int32_t aXDif, int32_t aYDif,
  
    CheckSecurityLeftAndTop(&cssPos.x.value, &cssPos.y.value, aCallerType);
  
@@ -287,7 +293,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
    aError = treeOwnerAsWin->SetPosition(newDevPos.x, newDevPos.y);
  
    CheckForDPIChange();
-@@ -5508,6 +5672,10 @@ void nsGlobalWindowOuter::ResizeToOuter(int32_t aWidth, int32_t aHeight,
+@@ -5508,6 +5675,10 @@ void nsGlobalWindowOuter::ResizeToOuter(int32_t aWidth, int32_t aHeight,
  
    LayoutDeviceIntSize devSize =
        RoundedToInt(cssSize * CSSToDevScaleForBaseWindow(treeOwnerAsWin));
@@ -487,6 +493,22 @@ diff --git a/dom/ipc/BrowserChild.h b/dom/ipc/BrowserChild.h
    bool IsTransparent() const { return mIsTransparent; }
  
    const EffectsInfo& GetEffectsInfo() const { return mEffectsInfo; }
+@@ -563,6 +567,7 @@ class BrowserChild final : public nsMessageManagerScriptExecutor,
+ 
+   LayoutDeviceIntPoint GetClientOffset() const { return mClientOffset; }
+   LayoutDeviceIntPoint GetChromeOffset() const { return mChromeOffset; };
++  LayoutDeviceIntMargin GetWindowFrame() const { return mWindowFrame; }
+   ScreenIntCoord GetDynamicToolbarMaxHeight() const {
+     return mDynamicToolbarMaxHeight;
+   };
+@@ -899,6 +904,7 @@ class BrowserChild final : public nsMessageManagerScriptExecutor,
+   // Position of tab, relative to parent widget (typically the window)
+   // NOTE: This value is valuable only for the top level browser.
+   LayoutDeviceIntPoint mChromeOffset;
++  LayoutDeviceIntMargin mWindowFrame;
+   ScreenIntCoord mDynamicToolbarMaxHeight;
+   // The software keyboard height.
+   ScreenIntCoord mKeyboardHeight;
 diff --git a/dom/ipc/BrowserChild.cpp b/dom/ipc/BrowserChild.cpp
 --- a/dom/ipc/BrowserChild.cpp
 +++ b/dom/ipc/BrowserChild.cpp
@@ -498,7 +520,15 @@ diff --git a/dom/ipc/BrowserChild.cpp b/dom/ipc/BrowserChild.cpp
  
    if (mDidSetRealShowInfo) {
      return;
-@@ -1175,6 +1176,7 @@ mozilla::ipc::IPCResult BrowserChild::RecvUpdateDimensions(
+@@ -1154,6 +1155,7 @@ mozilla::ipc::IPCResult BrowserChild::RecvUpdateDimensions(
+   mUnscaledOuterRect = aDimensionInfo.rect();
+   mClientOffset = aDimensionInfo.clientOffset();
+   mChromeOffset = aDimensionInfo.chromeOffset();
++  mWindowFrame = aDimensionInfo.windowFrame();
+   MOZ_ASSERT_IF(!IsTopLevel(), mChromeOffset == LayoutDeviceIntPoint());
+ 
+   SetUnscaledInnerSize(aDimensionInfo.size());
+@@ -1175,6 +1177,7 @@ mozilla::ipc::IPCResult BrowserChild::RecvUpdateDimensions(
        GetOuterRect().TopLeft() + mClientOffset + mChromeOffset, innerSize);
    mPuppetWidget->Resize(widgetRect / mPuppetWidget->GetDesktopToDeviceScale(),
                          true);
@@ -506,7 +536,7 @@ diff --git a/dom/ipc/BrowserChild.cpp b/dom/ipc/BrowserChild.cpp
  
    RecvSafeAreaInsetsChanged(mPuppetWidget->GetSafeAreaInsets());
  
-@@ -1184,6 +1186,7 @@ mozilla::ipc::IPCResult BrowserChild::RecvUpdateDimensions(
+@@ -1184,6 +1187,7 @@ mozilla::ipc::IPCResult BrowserChild::RecvUpdateDimensions(
  mozilla::ipc::IPCResult BrowserChild::RecvSizeModeChanged(
      const nsSizeMode& aSizeMode) {
    mPuppetWidget->SetSizeMode(aSizeMode);
@@ -514,7 +544,7 @@ diff --git a/dom/ipc/BrowserChild.cpp b/dom/ipc/BrowserChild.cpp
    if (!mPuppetWidget->IsVisible()) {
      return IPC_OK();
    }
-@@ -3704,6 +3707,7 @@ mozilla::ipc::IPCResult BrowserChild::RecvUIResolutionChanged(
+@@ -3704,6 +3708,7 @@ mozilla::ipc::IPCResult BrowserChild::RecvUIResolutionChanged(
      mPuppetWidget->Resize(widgetRect / mPuppetWidget->GetDesktopToDeviceScale(),
                            true);
    }
@@ -533,3 +563,69 @@ diff --git a/dom/ipc/ContentChild.cpp b/dom/ipc/ContentChild.cpp
    return IPC_OK();
  }
  
+diff --git a/dom/ipc/BrowserParent.h b/dom/ipc/BrowserParent.h
+--- a/dom/ipc/BrowserParent.h
++++ b/dom/ipc/BrowserParent.h
+@@ -949,6 +949,7 @@ class BrowserParent final : public PBrowserParent,
+   nsSizeMode mSizeMode;
+   LayoutDeviceIntPoint mClientOffset;
+   LayoutDeviceIntPoint mChromeOffset;
++  LayoutDeviceIntMargin mWindowFrame;
+ 
+   // When loading a new tab or window via window.open, the child is
+   // responsible for loading the URL it wants into the new BrowserChild. When
+diff --git a/dom/ipc/BrowserParent.cpp b/dom/ipc/BrowserParent.cpp
+--- a/dom/ipc/BrowserParent.cpp
++++ b/dom/ipc/BrowserParent.cpp
+@@ -1202,14 +1202,19 @@ void BrowserParent::UpdateDimensions(const LayoutDeviceIntRect& rect,
+   LayoutDeviceIntPoint chromeOffset = !GetBrowserBridgeParent()
+                                           ? GetChildProcessOffset()
+                                           : LayoutDeviceIntPoint();
++  nsCOMPtr<nsIWidget> window = GetDocWidget();
++  LayoutDeviceIntMargin windowFrame =
++      window->GetScreenBounds() - window->GetClientBounds();
+ 
+   if (!mUpdatedDimensions || mDimensions != size || !mRect.IsEqualEdges(rect) ||
+-      clientOffset != mClientOffset || chromeOffset != mChromeOffset) {
++      clientOffset != mClientOffset || chromeOffset != mChromeOffset ||
++      windowFrame != mWindowFrame) {
+     mUpdatedDimensions = true;
+     mRect = rect;
+     mDimensions = size;
+     mClientOffset = clientOffset;
+     mChromeOffset = chromeOffset;
++    mWindowFrame = windowFrame;
+ 
+     (void)SendUpdateDimensions(GetDimensionInfo());
+   }
+@@ -1218,8 +1223,8 @@ void BrowserParent::UpdateDimensions(const LayoutDeviceIntRect& rect,
+ DimensionInfo BrowserParent::GetDimensionInfo() {
+   CSSRect unscaledRect = mRect / mDefaultScale;
+   CSSSize unscaledSize = mDimensions / mDefaultScale;
+-  return DimensionInfo(unscaledRect, unscaledSize, mClientOffset,
+-                       mChromeOffset);
++  return DimensionInfo(unscaledRect, unscaledSize, mClientOffset, mChromeOffset,
++                       mWindowFrame);
+ }
+ 
+ void BrowserParent::SizeModeChanged(const nsSizeMode& aSizeMode) {
+diff --git a/dom/ipc/DOMTypes.ipdlh b/dom/ipc/DOMTypes.ipdlh
+--- a/dom/ipc/DOMTypes.ipdlh
++++ b/dom/ipc/DOMTypes.ipdlh
+@@ -40,6 +40,7 @@ using mozilla::CSSToLayoutDeviceScale from "Units.h";
+ using mozilla::CSSRect from "Units.h";
+ using mozilla::CSSSize from "Units.h";
+ using mozilla::LayoutDeviceIntSize from "Units.h";
++using mozilla::LayoutDeviceIntMargin from "Units.h";
+ using mozilla::LayoutDeviceIntPoint from "Units.h";
+ using mozilla::ImageIntSize from "Units.h";
+ using nsSizeMode from "nsIWidgetListener.h";
+@@ -115,6 +116,8 @@ struct DimensionInfo
+   CSSSize size;
+   LayoutDeviceIntPoint clientOffset;
+   LayoutDeviceIntPoint chromeOffset;
++  // AliasMode: the real frame of the window.
++  LayoutDeviceIntMargin windowFrame;
+ };
+ 
+ struct FrameScriptInfo

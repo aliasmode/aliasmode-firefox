@@ -61,18 +61,24 @@ a page must see:
             exactly over the first one. A window the user moves right after
             startup stays there: it used to jump back for five seconds
 
+  later     a window manager on Linux puts a window back a moment after it was
+            asked to. The window from before was read at once: the next maximize
+            brought back the maximized size, and no window went to the corner
+
 The headless screen is the real one: MOZ_HEADLESS_WIDTH x MOZ_HEADLESS_HEIGHT,
-1366x768 unless set. The last case runs on a private Xvfb display whose
-_NET_WORKAREA plays the desktop.
+1366x768 unless set. The elsewhere and later cases run on a private Xvfb display
+whose window manager the guard plays.
 
     python tests/patches/window-geometry.py
 """
 
 import contextlib
+import ctypes
 import importlib.util
 import json
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -198,12 +204,109 @@ def own_system(binary, failures):
             failures.append(f"{where}: a window made 1300x900 reads {tall['outer']}, not {expected}")
 
 
+def frame_extents():
+    """The guard that has the X11 calls of a window manager."""
+    spec = importlib.util.spec_from_file_location("frame_extents", HERE / "startup-size-frame-extents.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class ClientMessage(ctypes.Structure):
+    """An XClientMessageEvent, padded to the size of an XEvent."""
+    _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong), ("send_event", ctypes.c_int),
+                ("display", ctypes.c_void_p), ("window", ctypes.c_ulong), ("message_type", ctypes.c_ulong),
+                ("format", ctypes.c_int), ("data", ctypes.c_long * 5), ("pad", ctypes.c_long * 24)]
+
+
+def maximize_for(x, stop, put_back):
+    """Maximizes a window when it asks to, and puts it back half a second after
+    it asks for that."""
+    wm = x.X11()
+    state = wm.atom("_NET_WM_STATE")
+    sides = [wm.atom(f"_NET_WM_STATE_MAXIMIZED_{side}") for side in ("VERT", "HORZ")]
+    wm.set32(wm.root, "_NET_SUPPORTING_WM_CHECK", x.XA_WINDOW, [wm.root])
+    wm.set32(wm.root, "_NET_SUPPORTED", x.XA_ATOM, [state, *sides])
+    # A window can be gone when its turn comes; Xlib would end the process.
+    ignore = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(lambda *_: 0)
+    wm.lib.XSetErrorHandler(ignore)
+    wm.lib.XSelectInput(wm.dpy, ctypes.c_ulong(wm.root), ctypes.c_long(1 << 19))  # SubstructureNotifyMask
+    wm.lib.XSync(wm.dpy, False)
+    before = None
+    while not stop.is_set():
+        if not wm.lib.XPending(wm.dpy):
+            time.sleep(0.02)
+            continue
+        event = ClientMessage()
+        wm.lib.XNextEvent(wm.dpy, ctypes.byref(event))
+        if event.type != 33 or event.message_type != state or event.data[1] not in sides:
+            continue
+        window = ctypes.c_ulong(event.window)
+        if event.data[0]:
+            root, left, top, width, height, border, depth = (ctypes.c_ulong(), ctypes.c_int(), ctypes.c_int(), ctypes.c_uint(),
+                                                             ctypes.c_uint(), ctypes.c_uint(), ctypes.c_uint())
+            wm.lib.XGetGeometry(wm.dpy, window, *(ctypes.byref(v) for v in (root, left, top, width, height, border, depth)))
+            before = (left, top, width, height)
+            wm.set32(event.window, "_NET_WM_STATE", x.XA_ATOM, sides)
+            wm.lib.XMoveResizeWindow(wm.dpy, window, 0, 0, 1400, 900)
+        elif before:
+            time.sleep(0.5)
+            wm.set32(event.window, "_NET_WM_STATE", x.XA_ATOM, [])
+            wm.lib.XMoveResizeWindow(wm.dpy, window, *before)
+            before = None
+            put_back.set()
+        wm.lib.XSync(wm.dpy, False)
+
+
+def restored_later(binary, failures):
+    """A maximize on a screen larger than the claimed one, twice, where the
+    window manager puts the window back later."""
+    x = frame_extents()
+    config = {**CONFIG, "window.outerWidth": 900, "window.outerHeight": 600, "window.screenX": 120, "window.screenY": 40}
+    with hidden_display(screen="1400x900"):
+        stop, put_back = threading.Event(), threading.Event()
+        manager = threading.Thread(target=maximize_for, args=(x, stop, put_back))
+        manager.start()
+        profile = tempfile.mkdtemp(prefix="window-geometry-later-")
+        try:
+            with launch(binary, profile, config=config, headless=False) as context:
+                hold_ends = time.time() + 5.5
+                page = context.pages[0] if context.pages else context.new_page()
+                page.goto(PAGE)
+                m = marionette(profile)
+
+                def reads(wanted):
+                    deadline = time.time() + 10
+                    while (got := [(g := page.evaluate(GEOMETRY))["screen"], g["outer"]]) != wanted and time.time() < deadline:
+                        time.sleep(0.1)
+                    return got
+                try:
+                    time.sleep(max(0.0, hold_ends - time.time()))
+                    first = reads([[120 - FRAME, 40], [900 + 2 * FRAME, 600 + FRAME]])
+                    m.js(CHROME_MAXIMIZE)
+                    put_back.wait(10)
+                    full = [[-FRAME, -FRAME], [1200 + 2 * FRAME, 692 + 2 * FRAME]]
+                    maximized = reads(full)
+                    put_back.clear()
+                    m.js(CHROME_MAXIMIZE)
+                    put_back.wait(10)
+                    again = reads(first)
+                finally:
+                    m.close()
+        finally:
+            stop.set()
+            manager.join()
+    print(f"later: before {first}, maximized {maximized}, maximized again {again}")
+    if maximized != full:
+        failures.append(f"later: a maximize gave a window at {maximized[0]}, {maximized[1]}, not {full[1]} at {full[0]}")
+    if again != first:
+        failures.append(f"later: a second maximize gave a window at {again[0]}, {again[1]}, not the one from before")
+
+
 def elsewhere(binary, failures):
     """The window's real position on a desktop whose available area does not
     start at 0,0, for an identity drawn on a second monitor."""
-    spec = importlib.util.spec_from_file_location("frame_extents", HERE / "startup-size-frame-extents.py")
-    x = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(x)
+    x = frame_extents()
     with hidden_display(screen="1400x900"):
         # The EWMH workarea a desktop's window manager announces; GDK reads it
         # as the screen's available area.
@@ -421,6 +524,7 @@ def main() -> int:
 
     own_system(binary, failures)
     elsewhere(binary, failures)
+    restored_later(binary, failures)
     macos(binary, failures)
     placed_window(binary, failures)
 

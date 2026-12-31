@@ -17,8 +17,9 @@ identity's outer size once the hold has run.
 
 Stock Firefox on Linux counts such a frame in outerWidth and outerHeight. No
 window of Windows or macOS has it: a page with an identity of theirs reads the
-frame its own OS has, 8 px at the left and the right on Windows and none on
-macOS (zzz-identity-window-frame.patch).
+frame its own OS has, 8 px at the left, the right and the bottom on Windows and
+none on macOS (zzz-identity-window-frame.patch). It used to count the left side
+for the other two, and openbox draws 5 px at the bottom and 1 at the sides.
 
     python browser/tests/playwright/patches/startup-size-frame-extents.py
 """
@@ -39,8 +40,9 @@ OUTER = {"window.outerWidth": 1200, "window.outerHeight": 800}
 # was sometimes 1280x800, whose area (less the 48 px Windows taskbar) capped the
 # window at 1200x752 before the frame came.
 SCREEN = {"screen.width": 1920, "screen.height": 1080}
-# left, right, top, bottom: what WSLg's window manager sets.
-FRAME = (38, 38, 59, 38)
+# left, right, top, bottom: what WSLg's window manager sets, uneven.
+FRAME = (38, 40, 59, 45)
+READ = "[outerWidth, outerHeight, innerWidth, innerHeight, mozInnerScreenX - screenX, mozInnerScreenY - screenY]"
 # CamoufoxWindow.sys.mjs holds the startup size for 5 s from the window opening.
 HOLD_S = 5
 
@@ -113,11 +115,11 @@ def probe(os_name: str) -> tuple:
                                       i_know_what_im_doing=True)) as browser:
             page = browser.new_page()
             started = time.monotonic()
-            before = page.evaluate("[outerWidth, outerHeight, innerWidth, innerHeight]")
+            before = page.evaluate(READ)
             x11.set32(x11.browser_window(), "_NET_FRAME_EXTENTS", XA_CARDINAL, FRAME)
             readings = []
             while time.monotonic() - started < HOLD_S + 2:
-                readings.append(page.evaluate("[outerWidth, outerHeight, innerWidth, innerHeight]"))
+                readings.append(page.evaluate(READ))
                 time.sleep(0.5)
             return before, readings
 
@@ -138,12 +140,14 @@ def main() -> int:
     if last[:2] != want:
         failures.append(f"outer size settled at {last[:2]}, not the identity's {want}")
 
-    for os_name, sides in (("windows", 16), ("macos", 0)):
+    for os_name, border in (("windows", 8), ("macos", 0)):
         before, readings = probe(os_name)
         print(json.dumps({os_name: {"before": before, "after": readings}}))
-        for reading in (before, readings[-1]):
-            if reading[0] - reading[2] != sides:
-                failures.append(f"{os_name}: outerWidth - innerWidth is {reading[0] - reading[2]}, not {sides}")
+        for width, height, page_width, page_height, x, y in (before, readings[-1]):
+            sides = [x, width - page_width - x, height - page_height - y]
+            if sides != [border] * 3:
+                failures.append(f"{os_name}: the frame is {sides} at the left, the right and the bottom, "
+                                f"not {border} each")
         # Content sized for the real frame: the page is as much smaller as the frame is wide.
         if readings[-1][2] != want[0] - left - right:
             failures.append(f"{os_name}: the page is {readings[-1][2]} wide in a window of {want[0]} "

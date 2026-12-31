@@ -155,6 +155,15 @@ function applyWindowPosition(win) {
   win.addEventListener("MozAfterPaint", place);
 }
 
+// The system the identity claims, as Services.appinfo.OS names it.
+function claimedSystem() {
+  const platform = ChromeUtils.camouGetString("navigator.platform");
+  if (!platform) {
+    return Services.appinfo.OS;
+  }
+  return platform.startsWith("Win") ? "WINNT" : platform.startsWith("Mac") ? "Darwin" : "Linux";
+}
+
 // The available area of the screen the identity claims, as a page reads it.
 // Outside fullscreen a real window is never larger than the available area of
 // its screen. Stock's baseline fingerprinting protection derives that area from
@@ -165,22 +174,27 @@ function claimedAvailSize() {
   if (!width || !height) {
     return null;
   }
-  const platform = ChromeUtils.camouGetString("navigator.platform") || "";
-  const offset = platform.startsWith("Win") ? 48 : platform.startsWith("Mac") ? 76 : 0;
-  return { width, height: height - offset };
+  return { width, height: height - { WINNT: 48, Darwin: 76, Linux: 0 }[claimedSystem()] };
 }
 
-// The invisible border of a window on Windows, in CSS pixels, for an identity of
-// another system: a page of it reads the window without that border
-// (nsGlobalWindowOuter::ClaimedFrame), so the real one is larger by it at the
-// left, the right and the bottom. 0 for every other identity.
-function hiddenBorder(win) {
-  const platform = ChromeUtils.camouGetString("navigator.platform") || "";
-  if (Services.appinfo.OS !== "WINNT" || !platform || platform.startsWith("Win")) {
-    return 0;
+// What nobody sees of a window's frame, in CSS pixels: the border on Windows, and
+// on Linux the shadow, where Firefox draws the title bar itself. A page of an
+// identity of another system reads that system's frame instead
+// (nsGlobalWindowOuter::ClaimedFrame), so the real window is larger by it. 0 for
+// every other identity.
+function hiddenFrame(win) {
+  const root = win.document.documentElement;
+  if (claimedSystem() === Services.appinfo.OS || !root.hasAttribute("customtitlebar")) {
+    return { left: 0, top: 0, width: 0, height: 0 };
   }
-  const scale = win.devicePixelRatio;
-  return Math.round((3 + Math.round(scale) + Math.round(4 * scale)) / scale);
+  // Chrome reads the identity's innerWidth/innerHeight too, so the window is measured.
+  const client = root.getBoundingClientRect();
+  return {
+    left: Math.round(win.mozInnerScreenX - win.screenX),
+    top: Math.round(win.mozInnerScreenY - win.screenY),
+    width: Math.round(win.outerWidth - client.width),
+    height: Math.round(win.outerHeight - client.height),
+  };
 }
 
 // The real screen the window is on, or its available area, in the window's CSS
@@ -212,9 +226,7 @@ function realScreenRect(win, availableOnly) {
 // that area too when it is maximized and the taskbar or the Dock is small or
 // hidden, and when it is snapped to a side of the screen.
 function onClaimedScreen(win) {
-  const platform = ChromeUtils.camouGetString("navigator.platform") || "";
-  const system = platform.startsWith("Win") ? "WINNT" : platform.startsWith("Mac") ? "Darwin" : "Linux";
-  if (system !== Services.appinfo.OS) {
+  if (claimedSystem() !== Services.appinfo.OS) {
     return false;
   }
   const real = realScreenRect(win, false);
@@ -233,19 +245,43 @@ function keepInsideClaimedScreen(win, holding = () => false) {
   if (!avail) {
     return;
   }
-  // The window a maximize gave on a screen larger than the claimed one, and
-  // the window before it.
+  // The size a maximize gave on a screen larger than the claimed one, and the
+  // window before it.
   let maximized = null;
   // A size the window manager refuses is not asked for again.
   let refused = "";
   let busy = false;
   const bounds = () => ({ x: win.screenX, y: win.screenY, width: win.outerWidth, height: win.outerHeight });
   const place = b => {
-    win.moveTo(b.x, b.y);
+    // Wayland tells no window its place: one put back "at 0,0" would lose the
+    // place a page reads (nsIWidget::GetAskedPlace).
+    if (!Services.appinfo.isWayland) {
+      win.moveTo(b.x, b.y);
+    }
     win.resizeTo(b.width, b.height);
   };
-  const near = (a, b) => ["x", "y", "width", "height"].every(k => Math.abs(a[k] - b[k]) <= 2);
-  const fitMaximized = () => {
+  const sameSize = (a, b) => Math.abs(a.width - b.width) <= 2 && Math.abs(a.height - b.height) <= 2;
+  // The window as it was before the maximize. On Linux the window manager puts it
+  // back later, and until then a move is refused; read at once, the window from
+  // before was the maximized one.
+  const restored = async () => {
+    const maximizedBounds = bounds();
+    win.restore();
+    const deadline = Date.now() + 1000;
+    let now = bounds();
+    let settled = win.windowState === win.STATE_NORMAL;
+    while (!settled && Date.now() < deadline) {
+      await new Promise(resolve => win.setTimeout(resolve, 16));
+      if (win.closed) {
+        return null;
+      }
+      const last = now;
+      now = bounds();
+      settled = win.windowState === win.STATE_NORMAL && !sameSize(now, maximizedBounds) && sameSize(now, last);
+    }
+    return win.windowState === win.STATE_NORMAL ? now : null;
+  };
+  const fitMaximized = async () => {
     const real = realScreenRect(win, true);
     // On a screen no larger than the claimed one the window stays maximized.
     if (real.width <= avail.width && real.height <= avail.height) {
@@ -254,33 +290,31 @@ function keepInsideClaimedScreen(win, holding = () => false) {
     // On a larger screen it gets what a maximize gives on the claimed screen,
     // its whole available area, here at the corner of the real one. Maximizing
     // that window again puts back the window from before, as a restore does.
-    win.restore();
-    const before = bounds();
-    if (maximized && near(before, maximized.window)) {
+    const before = await restored();
+    if (!before) {
+      return;
+    }
+    if (maximized && sameSize(before, maximized)) {
       place(maximized.before);
       maximized = null;
       return;
     }
-    const border = hiddenBorder(win);
+    const hidden = hiddenFrame(win);
     maximized = {
-      window: {
-        x: real.x - border,
-        y: real.y,
-        width: Math.min(real.width, avail.width) + 2 * border,
-        height: Math.min(real.height, avail.height) + border,
-      },
+      width: Math.min(real.width, avail.width) + hidden.width,
+      height: Math.min(real.height, avail.height) + hidden.height,
       before,
     };
-    place(maximized.window);
+    place({ ...maximized, x: real.x - hidden.left, y: real.y - hidden.top });
   };
   const fitNormal = () => {
     if (holding()) {
       return;
     }
     // A resize past the claimed screen is undone.
-    const border = hiddenBorder(win);
-    const width = Math.min(win.outerWidth, avail.width + 2 * border);
-    const height = Math.min(win.outerHeight, avail.height + border);
+    const hidden = hiddenFrame(win);
+    const width = Math.min(win.outerWidth, avail.width + hidden.width);
+    const height = Math.min(win.outerHeight, avail.height + hidden.height);
     if (width === win.outerWidth && height === win.outerHeight) {
       refused = "";
       return;
@@ -292,13 +326,13 @@ function keepInsideClaimedScreen(win, holding = () => false) {
     win.resizeTo(width, height);
   };
   // Events it causes itself while it runs are ignored.
-  const run = (state, step) => {
+  const run = async (state, step) => {
     if (busy || win.closed || win.fullScreen || win.windowState !== state || onClaimedScreen(win)) {
       return;
     }
     busy = true;
     try {
-      step();
+      await step();
     } finally {
       busy = false;
     }
@@ -349,9 +383,9 @@ function applyWindowSize(win) {
   // AliasMode: the identity's size is the first size only, and never more
   // than its screen.
   const avail = claimedAvailSize();
-  const border = hiddenBorder(win);
-  const outerWidth = Math.min(ChromeUtils.camouGetInt("window.outerWidth"), (avail?.width ?? Infinity) + 2 * border);
-  const outerHeight = Math.min(ChromeUtils.camouGetInt("window.outerHeight"), (avail?.height ?? Infinity) + border);
+  const hidden = hiddenFrame(win);
+  const outerWidth = Math.min(ChromeUtils.camouGetInt("window.outerWidth"), (avail?.width ?? Infinity) + hidden.width);
+  const outerHeight = Math.min(ChromeUtils.camouGetInt("window.outerHeight"), (avail?.height ?? Infinity) + hidden.height);
   const innerWidth = ChromeUtils.camouGetInt("window.innerWidth");
   const innerHeight = ChromeUtils.camouGetInt("window.innerHeight");
   if (!(outerWidth || outerHeight || innerWidth || innerHeight)) {

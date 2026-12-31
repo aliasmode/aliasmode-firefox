@@ -202,6 +202,7 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
         "windows-crt-math",
         "windows-exe-manifest",
         "window-geometry",
+        "window-place-wayland",
         "wheel-notch",
         "windows-keyboard",
     ),

@@ -1,0 +1,373 @@
+AliasMode: under Wayland a window is where it was asked to be.
+
+A Wayland desktop tells no application where its windows are, and none can move
+one, so stock Firefox reads every window at 0,0 for good and moveTo does nothing.
+No window of Windows or macOS is like that: a page of such an identity read each
+profile at the same place, and a pop-up beyond the edge of the screen (-8,-31).
+It now reads a window where the profile, window.open or moveTo last asked it to
+be, inside the available area of the claimed screen. GTK keeps that place, the
+parent process sends it with the window's size, and screenX, screenY,
+mozInnerScreenX, mozInnerScreenY and the pointer count from it. The real window,
+chrome code and an identity of Linux are as in stock. Builds on
+zzz-identity-window-frame.patch.
+
+diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
+--- a/dom/base/nsGlobalWindowOuter.cpp
++++ b/dom/base/nsGlobalWindowOuter.cpp
+@@ -3691,6 +3691,8 @@ LayoutDeviceIntMargin nsGlobalWindowOuter::ClaimedFrame() {
+   if (widget->SizeMode() == nsSizeMode_Fullscreen ||
+       (window.IsEqualEdges(full) && !avail.IsEqualEdges(full))) {
+     place.mFrame.emplace();
++    // Under Wayland too it is at 0,0, wherever it was asked to be before.
++    place.mAsked.emplace();
+     return {};
+   }
+   const double scale = treeOwnerAsWin->UnscaledDevicePixelsPerCSSPixel().scale;
+@@ -3704,6 +3706,7 @@ LayoutDeviceIntMargin nsGlobalWindowOuter::ClaimedFrame() {
+       window.Contains(avail) ||
+       (window.width >= NSToIntRound((screen->AvailWidth() - 2) * scale) &&
+        window.height >= NSToIntRound((screen->AvailHeight() - 2) * scale));
++  place.mMaximized = maximized;
+   place.mFrame.emplace(
+       MissingFrame(os, place.mIsPopup, maximized, scale, real));
+   return *place.mFrame;
+@@ -3718,7 +3721,12 @@ DesktopIntMargin nsGlobalWindowOuter::ClaimedPopupFrame(nsIBaseWindow* aPopup) {
+   }
+ #ifdef MOZ_WIDGET_GTK
+   // The window manager draws the title bar later. It is the one of this window.
+-  if (nsCOMPtr<nsIWidget> mine = GetMainWidget()) {
++  // Under Wayland a place is that of the content, whatever is drawn later.
++  nsCOMPtr<nsIWidget> mine = GetMainWidget();
++  if (widget->GetAskedPlace()) {
++    mine = nullptr;
++  }
++  if (mine) {
+     widget = mine;
+   }
+ #endif
+@@ -3729,7 +3737,8 @@ DesktopIntMargin nsGlobalWindowOuter::ClaimedPopupFrame(nsIBaseWindow* aPopup) {
+ #ifdef MOZ_WIDGET_GTK
+   // This window has its tabs there. The desktop's title bar is about as high as
+   // the claimed one.
+-  if (!real.top && LookAndFeel::GetInt(LookAndFeel::IntID::GTKCSDAvailable)) {
++  if (mine && !real.top &&
++      LookAndFeel::GetInt(LookAndFeel::IntID::GTKCSDAvailable)) {
+     frame.top = 0;
+   }
+ #endif
+@@ -3805,7 +3814,11 @@ CSSIntPoint nsGlobalWindowOuter::GetScreenXY(CallerType aCallerType,
+ 
+ int32_t nsGlobalWindowOuter::GetScreenXOuter(CallerType aCallerType,
+                                              ErrorResult& aError) {
+-  return GetScreenXY(aCallerType, aError).x;
++  int32_t x = GetScreenXY(aCallerType, aError).x;
++  if (aCallerType != CallerType::System) {
++    x += PlaceOffset().x;
++  }
++  return x;
+ }
+ 
+ nsRect nsGlobalWindowOuter::GetInnerScreenRect() {
+@@ -3877,7 +3890,11 @@ float nsGlobalWindowOuter::GetMozInnerScreenXOuter(CallerType aCallerType) {
+   }
+ 
+   nsRect r = GetInnerScreenRect();
+-  return nsPresContext::AppUnitsToFloatCSSPixels(r.x);
++  float x = nsPresContext::AppUnitsToFloatCSSPixels(r.x);
++  if (aCallerType != CallerType::System) {
++    x += PlaceOffset().x;
++  }
++  return x;
+ }
+ 
+ float nsGlobalWindowOuter::GetMozInnerScreenYOuter(CallerType aCallerType) {
+@@ -3890,7 +3907,7 @@ float nsGlobalWindowOuter::GetMozInnerScreenYOuter(CallerType aCallerType) {
+   nsRect r = GetInnerScreenRect();
+   float y = nsPresContext::AppUnitsToFloatCSSPixels(r.y);
+   if (aCallerType != CallerType::System) {
+-    y += MenuBarOffset();
++    y += PlaceOffset().y;
+   }
+   return y;
+ }
+@@ -3899,7 +3916,7 @@ int32_t nsGlobalWindowOuter::GetScreenYOuter(CallerType aCallerType,
+                                              ErrorResult& aError) {
+   int32_t y = GetScreenXY(aCallerType, aError).y;
+   if (aCallerType != CallerType::System) {
+-    y += MenuBarOffset();
++    y += PlaceOffset().y;
+   }
+   return y;
+ }
+@@ -3925,6 +3942,11 @@ int32_t nsGlobalWindowOuter::MenuBarOffset() {
+   if (!windows && !mac) {
+     return 0;
+   }
++  // GetAskedPlace() is on the screen a page sees.
++  if (GetAskedPlace()) {
++    GetClaimedPlace().mMenuBar.emplace(0);
++    return 0;
++  }
+   nsDeviceContext* context = nsLayoutUtils::GetDeviceContextForScreenInfo(this);
+   if (!context) {
+     return 0;
+@@ -3945,6 +3967,48 @@ int32_t nsGlobalWindowOuter::MenuBarOffset() {
+   return offset;
+ }
+ 
++Maybe<LayoutDeviceIntPoint> nsGlobalWindowOuter::GetAskedPlace() {
++  if (BrowserChild* child = BrowserChild::GetFrom(GetDocShell())) {
++    return child->GetAskedPlace();
++  }
++  nsCOMPtr<nsIWidget> widget = GetMainWidget();
++  return widget ? widget->GetAskedPlace() : Nothing();
++}
++
++// AliasMode: the way from the real window to where it was asked to be, the
++// claimed frame inside the available area of the claimed screen.
++CSSIntPoint nsGlobalWindowOuter::PlaceOffset() {
++  const CSSIntPoint menuBar(0, MenuBarOffset());
++  const LayoutDeviceIntMargin missing = ClaimedFrame();
++  if (!GetClaimedPlace().mAsked) {
++    const Maybe<LayoutDeviceIntPoint> asked = GetAskedPlace();
++    BrowserChild* child = BrowserChild::GetFrom(GetDocShell());
++    nsCOMPtr<nsIBaseWindow> treeOwnerAsWin = GetTreeOwnerWindow();
++    CSSPoint offset;
++    if (asked && child && treeOwnerAsWin && GetClaimedPlace().mFrame) {
++      const auto scale = treeOwnerAsWin->UnscaledDevicePixelsPerCSSPixel();
++      const auto area = RoundedToInt(ClaimedAvailRect() * scale);
++      LayoutDeviceIntRect window = treeOwnerAsWin->GetPositionAndSize();
++      window.Deflate(child->GetWindowFrame());
++      const LayoutDeviceIntPoint real = window.TopLeft();
++      if (mClaimedPlace.mMaximized) {
++        // Its invisible border is outside of the screen.
++        window.MoveTo(area.TopLeft());
++      } else {
++        const LayoutDeviceIntMargin frame = child->GetWindowFrame() + missing;
++        window.MoveTo(*asked);
++        window.Inflate(frame);
++        window = window.MoveInsideAndClamp(area);
++        window.Deflate(frame);
++      }
++      offset = (window.TopLeft() - real) / scale;
++    }
++    GetClaimedPlace().mAsked = Some(offset);
++  }
++  const float zoom = mBrowsingContext ? mBrowsingContext->FullZoom() : 1.0f;
++  return menuBar + RoundedToInt(*mClaimedPlace.mAsked / zoom);
++}
++
+ // NOTE: Arguments to this function should have values scaled to
+ // CSS pixels, not device pixels.
+ void nsGlobalWindowOuter::CheckSecurityWidthAndHeight(int32_t* aWidth,
+@@ -5618,8 +5682,8 @@ void nsGlobalWindowOuter::MoveByOuter(int32_t aXDif, int32_t aYDif,
+   cssPos.y += aYDif;
+   if (aCallerType != CallerType::System) {
+     // AliasMode: CheckSecurityLeftAndTop takes a position on the screen a
+-    // page sees (MenuBarOffset).
+-    cssPos += CSSIntPoint(0, MenuBarOffset());
++    // page sees (PlaceOffset).
++    cssPos += PlaceOffset();
+   }
+ 
+   CheckSecurityLeftAndTop(&cssPos.x.value, &cssPos.y.value, aCallerType);
+diff --git a/dom/base/nsGlobalWindowOuter.h b/dom/base/nsGlobalWindowOuter.h
+--- a/dom/base/nsGlobalWindowOuter.h
++++ b/dom/base/nsGlobalWindowOuter.h
+@@ -581,6 +581,10 @@ class nsGlobalWindowOuter final : public mozilla::dom::EventTarget,
+   // AliasMode: how much lower than the real window a page sees it, in CSS
+   // pixels: below the menu bar of a macOS identity on another OS.
+   int32_t MenuBarOffset();
++  // AliasMode: how far from the real window a page sees it, in CSS pixels:
++  // that, or under Wayland the place it was asked to be.
++  mozilla::CSSIntPoint PlaceOffset();
++  mozilla::Maybe<mozilla::LayoutDeviceIntPoint> GetAskedPlace();
+   // AliasMode: how much larger a page reads the window than it is, in device
+   // pixels: the frame of the claimed OS less the real one.
+   mozilla::LayoutDeviceIntMargin ClaimedFrame();
+@@ -598,6 +602,10 @@ class nsGlobalWindowOuter final : public mozilla::dom::EventTarget,
+     bool mIsPopup = false;
+     mozilla::Maybe<mozilla::LayoutDeviceIntMargin> mFrame;
+     mozilla::Maybe<int32_t> mMenuBar;
++    // PlaceOffset() at 100 % zoom, without mMenuBar.
++    mozilla::Maybe<mozilla::CSSPoint> mAsked;
++    // Whether the window fills the available area; known with mFrame.
++    bool mMaximized = false;
+   };
+   ClaimedPlace& GetClaimedPlace();
+   ClaimedPlace mClaimedPlace;
+diff --git a/dom/events/MouseEvent.cpp b/dom/events/MouseEvent.cpp
+--- a/dom/events/MouseEvent.cpp
++++ b/dom/events/MouseEvent.cpp
+@@ -330,7 +330,7 @@ CSSDoublePoint MouseEvent::ScreenPoint(CallerType aCallerType) const {
+       Event::GetScreenCoords(mPresContext, mEvent, mWidgetOrScreenRelativePoint)
+           .extract();
+   // AliasMode: a real pointer is where the page reads its window
+-  // (nsGlobalWindowOuter::MenuBarOffset). An event the page built itself keeps
++  // (nsGlobalWindowOuter::PlaceOffset). An event the page built itself keeps
+   // the position it was given.
+   if (aCallerType != CallerType::System && IsTrusted()) {
+     nsIGlobalObject* global = GetParentObject();
+@@ -338,7 +338,7 @@ CSSDoublePoint MouseEvent::ScreenPoint(CallerType aCallerType) const {
+     if (nsGlobalWindowOuter* outer =
+             inner ? nsGlobalWindowOuter::Cast(inner->GetOuterWindow())
+                   : nullptr) {
+-      screenPoint += CSSDoublePoint(0, outer->MenuBarOffset());
++      screenPoint += CSSDoublePoint(outer->PlaceOffset());
+     }
+   }
+   return mUseFractionalCoords ? screenPoint : RoundedToInt(screenPoint);
+diff --git a/dom/ipc/BrowserChild.cpp b/dom/ipc/BrowserChild.cpp
+--- a/dom/ipc/BrowserChild.cpp
++++ b/dom/ipc/BrowserChild.cpp
+@@ -1156,6 +1156,7 @@ mozilla::ipc::IPCResult BrowserChild::RecvUpdateDimensions(
+   mClientOffset = aDimensionInfo.clientOffset();
+   mChromeOffset = aDimensionInfo.chromeOffset();
+   mWindowFrame = aDimensionInfo.windowFrame();
++  mAskedPlace = aDimensionInfo.askedPlace();
+   MOZ_ASSERT_IF(!IsTopLevel(), mChromeOffset == LayoutDeviceIntPoint());
+ 
+   SetUnscaledInnerSize(aDimensionInfo.size());
+diff --git a/dom/ipc/BrowserChild.h b/dom/ipc/BrowserChild.h
+--- a/dom/ipc/BrowserChild.h
++++ b/dom/ipc/BrowserChild.h
+@@ -568,6 +568,7 @@ class BrowserChild final : public nsMessageManagerScriptExecutor,
+   LayoutDeviceIntPoint GetClientOffset() const { return mClientOffset; }
+   LayoutDeviceIntPoint GetChromeOffset() const { return mChromeOffset; };
+   LayoutDeviceIntMargin GetWindowFrame() const { return mWindowFrame; }
++  Maybe<LayoutDeviceIntPoint> GetAskedPlace() const { return mAskedPlace; }
+   ScreenIntCoord GetDynamicToolbarMaxHeight() const {
+     return mDynamicToolbarMaxHeight;
+   };
+@@ -905,6 +906,7 @@ class BrowserChild final : public nsMessageManagerScriptExecutor,
+   // NOTE: This value is valuable only for the top level browser.
+   LayoutDeviceIntPoint mChromeOffset;
+   LayoutDeviceIntMargin mWindowFrame;
++  Maybe<LayoutDeviceIntPoint> mAskedPlace;
+   ScreenIntCoord mDynamicToolbarMaxHeight;
+   // The software keyboard height.
+   ScreenIntCoord mKeyboardHeight;
+diff --git a/dom/ipc/BrowserParent.cpp b/dom/ipc/BrowserParent.cpp
+--- a/dom/ipc/BrowserParent.cpp
++++ b/dom/ipc/BrowserParent.cpp
+@@ -1205,16 +1205,18 @@ void BrowserParent::UpdateDimensions(const LayoutDeviceIntRect& rect,
+   nsCOMPtr<nsIWidget> window = GetDocWidget();
+   LayoutDeviceIntMargin windowFrame =
+       window->GetScreenBounds() - window->GetClientBounds();
++  Maybe<LayoutDeviceIntPoint> askedPlace = window->GetAskedPlace();
+ 
+   if (!mUpdatedDimensions || mDimensions != size || !mRect.IsEqualEdges(rect) ||
+       clientOffset != mClientOffset || chromeOffset != mChromeOffset ||
+-      windowFrame != mWindowFrame) {
++      windowFrame != mWindowFrame || askedPlace != mAskedPlace) {
+     mUpdatedDimensions = true;
+     mRect = rect;
+     mDimensions = size;
+     mClientOffset = clientOffset;
+     mChromeOffset = chromeOffset;
+     mWindowFrame = windowFrame;
++    mAskedPlace = askedPlace;
+ 
+     (void)SendUpdateDimensions(GetDimensionInfo());
+   }
+@@ -1224,7 +1226,7 @@ DimensionInfo BrowserParent::GetDimensionInfo() {
+   CSSRect unscaledRect = mRect / mDefaultScale;
+   CSSSize unscaledSize = mDimensions / mDefaultScale;
+   return DimensionInfo(unscaledRect, unscaledSize, mClientOffset, mChromeOffset,
+-                       mWindowFrame);
++                       mWindowFrame, mAskedPlace);
+ }
+ 
+ void BrowserParent::SizeModeChanged(const nsSizeMode& aSizeMode) {
+diff --git a/dom/ipc/BrowserParent.h b/dom/ipc/BrowserParent.h
+--- a/dom/ipc/BrowserParent.h
++++ b/dom/ipc/BrowserParent.h
+@@ -950,6 +950,7 @@ class BrowserParent final : public PBrowserParent,
+   LayoutDeviceIntPoint mClientOffset;
+   LayoutDeviceIntPoint mChromeOffset;
+   LayoutDeviceIntMargin mWindowFrame;
++  Maybe<LayoutDeviceIntPoint> mAskedPlace;
+ 
+   // When loading a new tab or window via window.open, the child is
+   // responsible for loading the URL it wants into the new BrowserChild. When
+diff --git a/dom/ipc/DOMTypes.ipdlh b/dom/ipc/DOMTypes.ipdlh
+--- a/dom/ipc/DOMTypes.ipdlh
++++ b/dom/ipc/DOMTypes.ipdlh
+@@ -118,6 +118,8 @@ struct DimensionInfo
+   LayoutDeviceIntPoint chromeOffset;
+   // AliasMode: the real frame of the window.
+   LayoutDeviceIntMargin windowFrame;
++  // AliasMode: nsIWidget::GetAskedPlace().
++  LayoutDeviceIntPoint? askedPlace;
+ };
+ 
+ struct FrameScriptInfo
+diff --git a/widget/gtk/nsWindow.cpp b/widget/gtk/nsWindow.cpp
+--- a/widget/gtk/nsWindow.cpp
++++ b/widget/gtk/nsWindow.cpp
+@@ -1422,6 +1422,13 @@ LayoutDeviceIntPoint nsWindow::GetClientOffset() {
+                               int(round(mClientMargin.top * scale)));
+ }
+ 
++Maybe<LayoutDeviceIntPoint> nsWindow::GetAskedPlace() {
++  if (!GdkIsWaylandDisplay() || !IsTopLevelWidget()) {
++    return Nothing();
++  }
++  return Some(ToLayoutDevicePixels(mAskedPlace.valueOr(mClientArea.TopLeft())));
++}
++
+ nsresult nsWindow::GetRestoredBounds(LayoutDeviceIntRect& aRect) {
+   if (SizeMode() != nsSizeMode_Normal) {
+     return NS_ERROR_FAILURE;
+@@ -4992,6 +4999,15 @@ void nsWindow::NativeMoveResize(bool aMoved, bool aResized) {
+       DispatchResized();
+     }
+   }
++
++  // AliasMode: the compositor does not answer a move, so what is asked is all
++  // that is known.
++  const DesktopIntPoint place(moveResizeRect.x, moveResizeRect.y);
++  if (aMoved && GdkIsWaylandDisplay() && IsTopLevelWidget() &&
++      mAskedPlace != Some(place)) {
++    mAskedPlace = Some(place);
++    NotifyWindowMoved(GetScreenBoundsUnscaled().TopLeft());
++  }
+ }
+ 
+ void nsWindow::SetHasMappedToplevel(bool aState) {
+diff --git a/widget/gtk/nsWindow.h b/widget/gtk/nsWindow.h
+--- a/widget/gtk/nsWindow.h
++++ b/widget/gtk/nsWindow.h
+@@ -217,6 +217,7 @@ class nsWindow : public nsIWidget {
+   LayoutDeviceIntRect GetClientBounds() override;
+   LayoutDeviceIntSize GetClientSize() override;
+   LayoutDeviceIntPoint GetClientOffset() override;
++  mozilla::Maybe<LayoutDeviceIntPoint> GetAskedPlace() override;
+   LayoutDeviceIntPoint GetScreenEdgeSlop() override;
+   nsresult GetRestoredBounds(LayoutDeviceIntRect&) override;
+   bool PersistClientBounds() const override { return true; }
+@@ -686,6 +687,8 @@ class nsWindow : public nsIWidget {
+   DesktopIntSize mLastSizeRequest;
+   // Same but for positioning. Used to track move requests.
+   DesktopIntPoint mLastMoveRequest;
++  // AliasMode: GetAskedPlace().
++  mozilla::Maybe<DesktopIntPoint> mAskedPlace;
+ 
+   // See Bounds for these members.
+   DesktopIntRect mClientArea;
+diff --git a/widget/nsIWidget.h b/widget/nsIWidget.h
+--- a/widget/nsIWidget.h
++++ b/widget/nsIWidget.h
+@@ -958,6 +958,12 @@ class nsIWidget : public nsSupportsWeakReference {
+    */
+   virtual LayoutDeviceIntPoint GetClientOffset();
+ 
++  /**
++   * AliasMode: where the content of this window was last asked to be, on a
++   * desktop that tells no application where its windows are.
++   */
++  virtual mozilla::Maybe<LayoutDeviceIntPoint> GetAskedPlace() { return {}; }
++
+   /**
+    * Returns the slop from the screen edges in device pixels.
+    * @see Window.screenEdgeSlop{X,Y}
