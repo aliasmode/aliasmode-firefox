@@ -3,8 +3,8 @@ AliasMode: on a Mac, letters look as on the OS a page is told.
 Core Graphics makes letters bolder and has given them no coloured edges since
 macOS 10.14. Windows and Linux draw the outlines as they are, and on an opaque
 canvas Windows gives them coloured edges, which a page can see. For an identity
-of Windows or Linux on a Mac, Skia now draws the outlines itself. On Linux and
-Windows the app chooses this with the settings that the browser has there.
+of Windows or Linux on a Mac, Skia now draws the outlines itself
+(zzz-identity-text-outlines.patch fills them as that system does).
 
 diff --git a/gfx/2d/ProfileRaster.cpp b/gfx/2d/ProfileRaster.cpp
 --- a/gfx/2d/ProfileRaster.cpp

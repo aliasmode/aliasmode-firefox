@@ -6,9 +6,99 @@ pixel had 7 of 255 in black and 69 in white, where FreeType gives 16 for both. O
 Windows DirectWrite drew them, which knows only quarters of a pixel, with a table
 too. Such text now has no table, and the exact area that FreeType takes, with
 curves of as many lines. Fonts with colours or with small bitmaps stay with
-DirectWrite, and the widths are not touched. On a Mac its letters also have the
-changes of the profile (canvas-profile-raster.patch), which they missed there.
+DirectWrite, and the widths are not touched.
 
+A Windows identity on a Mac had 15 covers for the 15 sixteenths of a pixel, and
+on Linux FreeType moved the edges. Firefox on Windows has three: black 54, 108
+and 164, white 118, 174 and 217. Its letters now have the samples that
+DirectWrite takes of a pixel, and the table of ClearType with the gamma and
+contrast of its preferences. FreeType makes no hints of its own for a font
+without them, as they moved the edges.
+
+On a Mac the letters of both also have the changes of the profile
+(canvas-profile-raster.patch), which they missed there.
+
+diff --git a/dom/canvas/DrawTargetWebgl.cpp b/dom/canvas/DrawTargetWebgl.cpp
+--- a/dom/canvas/DrawTargetWebgl.cpp
++++ b/dom/canvas/DrawTargetWebgl.cpp
+@@ -6310,8 +6310,8 @@
+   // macOS uses gamma-aware blending with font smooth from subpixel AA.
+   // If font smoothing is requested, even if there is no subpixel AA, gamma-
+   // aware blending might be used and differing amounts of dilation might be
+-  // applied.
+-  bool usePreblend = aUseSubpixelAA ||
++  // applied. AliasMode: the text of a Windows profile always has it.
++  bool usePreblend = aUseSubpixelAA || profile_raster::ClaimsWindows() ||
+                      (aFont->GetType() == FontType::MAC &&
+                       static_cast<ScaledFontMac*>(aFont)->UseFontSmoothing());
+ #elif defined(XP_WIN)
+@@ -6321,11 +6321,11 @@
+       aUseSubpixelAA || aOptions.mAntialiasMode != AntialiasMode::NONE;
+ #elif defined(MOZ_WIDGET_GTK) || defined(MOZ_WIDGET_ANDROID)
+   // FreeType preblend is conditional on gamma pref being enabled. AliasMode:
+-  // the text of a macOS profile always has it.
++  // the text of a macOS or Windows profile always has it.
+   bool usePreblend =
+       (StaticPrefs::gfx_font_rendering_freetype_gamma() >= 0 ||
+        StaticPrefs::gfx_font_rendering_freetype_enhanced_contrast() > 0 ||
+-       profile_raster::ClaimsMacOS()) &&
++       profile_raster::ClaimsMacOS() || profile_raster::ClaimsWindows()) &&
+       (aUseSubpixelAA || aOptions.mAntialiasMode != AntialiasMode::NONE);
+ #else
+   // Other platforms (uikit) do not use preblend.
+diff --git a/gfx/2d/ProfileRaster.cpp b/gfx/2d/ProfileRaster.cpp
+--- a/gfx/2d/ProfileRaster.cpp
++++ b/gfx/2d/ProfileRaster.cpp
+@@ -9,6 +9,7 @@
+ #include <utility>
+ 
+ #include "MaskConfig.hpp"
++#include "mozilla/StaticPrefs_gfx.h"
+ 
+ namespace mozilla::gfx::profile_raster {
+ 
+@@ -42,6 +43,27 @@
+   return claims;
+ }
+ 
++// On Windows the prefs are not static, and nothing asks for them here.
++#ifdef XP_WIN
++float ClearTypeGamma() { return 1.8f; }
++float ClearTypeContrast() { return 0.5f; }
++#else
++float ClearTypeGamma() {
++  return float(std::clamp(
++             int(StaticPrefs::gfx_font_rendering_cleartype_params_gamma()),
++             1000, 2200)) /
++         1000;
++}
++
++float ClearTypeContrast() {
++  return float(std::clamp(
++             int(StaticPrefs::
++                     gfx_font_rendering_cleartype_params_enhanced_contrast()),
++             0, 100)) /
++         100;
++}
++#endif
++
+ bool ClaimsMacOS() {
+   static const bool claims =
+       MaskConfig::ClaimedOS() == MaskConfig::SpoofedOS::MacOS;
+diff --git a/gfx/2d/ProfileRaster.h b/gfx/2d/ProfileRaster.h
+--- a/gfx/2d/ProfileRaster.h
++++ b/gfx/2d/ProfileRaster.h
+@@ -42,6 +42,10 @@
+ bool ClaimsWindowsOrLinux();
+ bool ClaimsWindows();
+ 
++// The table by which Windows makes the edges of text darker or lighter.
++float ClearTypeGamma();
++float ClearTypeContrast();
++
+ // Whether the page is told macOS on a computer that runs another OS.
+ bool ClaimsMacOS();
+ 
 diff --git a/gfx/skia/skia/src/core/SkScalerContext.cpp b/gfx/skia/skia/src/core/SkScalerContext.cpp
 --- a/gfx/skia/skia/src/core/SkScalerContext.cpp
 +++ b/gfx/skia/skia/src/core/SkScalerContext.cpp
@@ -36,20 +126,25 @@ diff --git a/gfx/skia/skia/src/core/SkScalerContext.cpp b/gfx/skia/skia/src/core
  
      , fPreBlend(fMaskFilter ? SkMaskGamma::PreBlend() : SkScalerContext::GetMaskPreBlend(fRec))
  {
-@@ -519,6 +522,12 @@
+@@ -519,6 +522,17 @@
      const bool doVert = SkToBool(fRec.fFlags & SkScalerContext::kLCD_Vertical_Flag);
      const bool a8LCD = SkToBool(fRec.fFlags & SkScalerContext::kGenA8FromLCD_Flag);
      const bool hairline = glyph.pathIsHairline();
-+    if (fFillsOutlines && !mozilla::gfx::profile_raster::ClaimsWindows() &&
-+        SkCoreGraphicsText::Fits(mask.fBounds, *devPath)) {
-+        SkSystemText::Fill(*devPath, &mask);
-+        this->profileCovers(glyph, mask.image(), mask.fRowBytes, 255);
++    if (fFillsOutlines && SkCoreGraphicsText::Fits(mask.fBounds, *devPath)) {
++        SkSystemText::Fill(*devPath, glyph, a8LCD, fPreBlend, &mask);
++        if (mask.fFormat == SkMask::kA8_Format) {
++            const bool samples = mozilla::gfx::profile_raster::ClaimsWindows() && !a8LCD;
++            this->profileCovers(glyph, mask.image(), mask.fRowBytes, samples ? 16 : 255);
++            if (fPreBlend.isApplicable()) {
++                applyLUTToA8Mask(mask, fPreBlend.fG);
++            }
++        }
 +        return;
 +    }
      GenerateImageFromPath(mask, *devPath, fPreBlend, doBGR, doVert, a8LCD, hairline);
  }
  
-@@ -643,14 +652,15 @@
+@@ -643,14 +657,15 @@
  }
  
  // AliasMode: the image as this profile's font rasterizer draws it. On Windows and macOS 8-bit covers
@@ -92,7 +187,7 @@ diff --git a/gfx/skia/skia/src/core/SkSystemText.h b/gfx/skia/skia/src/core/SkSy
 new file mode 100644
 --- /dev/null
 +++ b/gfx/skia/skia/src/core/SkSystemText.h
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,207 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -105,9 +200,12 @@ new file mode 100644
 +#include "include/core/SkPoint.h"
 +#include "include/core/SkRect.h"
 +#include "mozilla/gfx/ProfileRaster.h"
++#include "src/core/SkColorData.h"
 +#include "src/core/SkCoreGraphicsText.h"
 +#include "src/core/SkGeometry.h"
++#include "src/core/SkGlyph.h"
 +#include "src/core/SkMask.h"
++#include "src/core/SkMaskGamma.h"
 +#include "src/core/SkPathPriv.h"
 +#include "src/core/SkScalerContext.h"
 +
@@ -117,7 +215,8 @@ new file mode 100644
 +
 +/**
 + *  AliasMode: the text of a Windows or Linux profile on another system. Its outlines are filled as
-+ *  there. FreeType gives a pixel the exact area that the letter has of it.
++ *  there. FreeType gives a pixel the exact area that the letter has of it. DirectWrite looks at
++ *  some points of a pixel: 4 by 4 for gray edges, and 6 by 5 for coloured ones.
 + */
 +class SkSystemText {
 +public:
@@ -126,10 +225,12 @@ new file mode 100644
 +               (rec.fMaskFormat == SkMask::kA8_Format || rec.fMaskFormat == SkMask::kLCD16_Format);
 +    }
 +
-+    /** On Linux the edges of black and of white text are equal and gray. */
++    /** The edges of black and of white text differ on Windows. On Linux they are equal and gray. */
 +    static void FilterRec(SkScalerContextRec* rec) {
-+        if (mozilla::gfx::profile_raster::ClaimsWindowsOrLinux() &&
-+            !mozilla::gfx::profile_raster::ClaimsWindows()) {
++        if (mozilla::gfx::profile_raster::ClaimsWindows()) {
++            rec->setDeviceGamma(mozilla::gfx::profile_raster::ClearTypeGamma());
++            rec->setContrast(mozilla::gfx::profile_raster::ClearTypeContrast());
++        } else if (mozilla::gfx::profile_raster::ClaimsWindowsOrLinux()) {
 +            rec->ignorePreBlend();
 +            rec->fFlags &= ~SkScalerContext::kGenA8FromLCD_Flag;
 +            if (rec->fMaskFormat == SkMask::kLCD16_Format) {
@@ -138,21 +239,64 @@ new file mode 100644
 +        }
 +    }
 +
-+    /** Fills a mask of the box of the outline. */
-+    static void Fill(const SkPath& path, SkMaskBuilder* mask) {
++    /** Fills a mask of the box of the outline. `smooth` is large text with coloured edges: there
++     *  Skia takes the green one for all colours. The table for the colour of the text is used for
++     *  coloured edges only, the caller has it for the others.
++     */
++    static void Fill(const SkPath& path, const SkGlyph& glyph, bool smooth,
++                     const SkMaskGamma::PreBlend& table, SkMaskBuilder* mask) {
 +        const SkIRect& box = mask->fBounds;
 +        const int width = box.width(), height = box.height();
-+        const std::vector<uint8_t> covers =
-+                SkCoreGraphicsLines(Lines(path, 0.25f, OnGrid), 1, SkMatrix::I(), box, 0,
-+                                    SkCoreGraphicsHeights())
-+                        .coverage();
++        if (!mozilla::gfx::profile_raster::ClaimsWindows()) {
++            const std::vector<uint8_t> covers =
++                    SkCoreGraphicsLines(Lines(path, 0.25f, OnGrid), 1, SkMatrix::I(), box, 0,
++                                        SkCoreGraphicsHeights())
++                            .coverage();
++            for (int y = 0; y < height; ++y) {
++                std::copy_n(&covers[size_t(y) * width], width, mask->image() + y * mask->fRowBytes);
++            }
++            return;
++        }
++        const bool gray = mask->fFormat == SkMask::kA8_Format && !smooth;
++        const int columns = gray ? 4 : 6, rows = gray ? 4 : 5;
++        // Of 36 in a pixel, the rows in the middle have more than the others.
++        static constexpr int kGray[] = {9, 9, 9, 9}, kColoured[] = {4, 9, 10, 9, 4};
++        const std::vector<uint8_t> samples = Samples(path, glyph, box, columns, rows);
++        // Red, green and blue are two samples wide, and each gets the samples of both neighbours.
++        std::vector<int> ink(width * 3 + 2);
++        auto sample = samples.begin();
 +        for (int y = 0; y < height; ++y) {
-+            std::copy_n(&covers[size_t(y) * width], width, mask->image() + y * mask->fRowBytes);
++            std::fill(ink.begin(), ink.end(), 0);
++            for (int row = 0; row < rows; ++row) {
++                for (int i = 0; i < width * columns; ++i) {
++                    ink[gray ? i / 4 : i / 2 + 1] += *sample++ * (gray ? kGray : kColoured)[row];
++                }
++            }
++            uint8_t* const line = mask->image() + y * mask->fRowBytes;
++            for (int x = 0; x < width; ++x) {
++                const auto part = [&](int i) -> U8CPU {
++                    const int* const three = &ink[3 * x + i];
++                    return ((three[0] + three[1] + three[2]) * 255 + 108) / 216;
++                };
++                if (gray) {
++                    line[x] = SkToU8((ink[x] * 255 + 72) / 144);
++                } else if (smooth) {
++                    line[x] = SkToU8(part(1));
++                } else {
++                    U8CPU r = part(0), g = part(1), b = part(2);
++                    if (table.isApplicable()) {
++                        r = table.fR[r];
++                        g = table.fG[g];
++                        b = table.fB[b];
++                    }
++                    reinterpret_cast<uint16_t*>(line)[x] = SkPack888ToRGB16(r, g, b);
++                }
++            }
 +        }
 +    }
 +
 +private:
-+    /** FreeType has the points of an outline in steps of 1/64 pixel. */
++    /** FreeType and DirectWrite have the points of an outline in steps of 1/64 pixel. */
 +    static SkPoint OnGrid(SkPoint point) {
 +        return {std::round(point.fX * 64) / 64, std::round(point.fY * 64) / 64};
 +    }
@@ -195,9 +339,110 @@ new file mode 100644
 +        }
 +        return lines.detach();
 +    }
++
++    /** The points of the box in rows from the top, 1 where there is ink. */
++    static std::vector<uint8_t> Samples(const SkPath& path, const SkGlyph& glyph,
++                                        const SkIRect& box, int columns, int rows) {
++        const int width = box.width() * columns, height = box.height() * rows;
++        // DirectWrite has points in steps of 1/64 pixel, and moves a letter by whole samples.
++        const float subX = SkFixedToFloat(glyph.getSubXFixed()),
++                    subY = SkFixedToFloat(glyph.getSubYFixed());
++        const SkPath lines = Lines(path, 1 / 64.0f, [&](SkPoint p) -> SkPoint {
++            p = OnGrid({p.fX - subX, p.fY - subY});
++            return {p.fX * columns + std::round(subX * columns) - box.fLeft * columns - 0.5f,
++                    p.fY * rows + std::round(subY * rows) - box.fTop * rows - 0.5f};
++        });
++        struct Crossing {
++            double fX;
++            int fWay;
++        };
++        // What touches a sample covers it, so each row is seen from just below and just above.
++        std::vector<std::vector<Crossing>> crossings(2 * size_t(height));
++        SkPathEdgeIter edges(lines);
++        while (auto edge = edges.next()) {
++            SkPoint from = edge.fPts[0], to = edge.fPts[1];
++            const int way = from.fY < to.fY ? 1 : -1;
++            if (way < 0) {
++                std::swap(from, to);
++            }
++            const double slope = (double(to.fX) - from.fX) / (double(to.fY) - from.fY);
++            for (const int side : {0, 1}) {
++                const auto past = [&](float y) {
++                    return std::clamp(side ? std::floor(y) + 1 : std::ceil(y), 0.0f, float(height));
++                };
++                for (int row = int(past(from.fY)); row < int(past(to.fY)); ++row) {
++                    crossings[2 * row + side].push_back({from.fX + (row - from.fY) * slope, way});
++                }
++            }
++        }
++        std::vector<uint8_t> samples(size_t(width) * height);
++        for (size_t i = 0; i < crossings.size(); ++i) {
++            std::vector<Crossing>& row = crossings[i];
++            std::sort(row.begin(), row.end(),
++                      [](const Crossing& a, const Crossing& b) { return a.fX < b.fX; });
++            int ways = 0;
++            for (size_t k = 0; k + 1 < row.size(); ++k) {
++                ways += row[k].fWay;
++                const double first = std::max(std::ceil(row[k].fX - 1e-6), 0.0),
++                             after = std::min(std::floor(row[k + 1].fX + 1e-6) + 1, double(width));
++                if (ways && first < after) {
++                    std::fill_n(&samples[i / 2 * width + size_t(first)], size_t(after - first), 1);
++                }
++            }
++        }
++        return samples;
++    }
 +};
 +
 +#endif
+diff --git a/gfx/skia/skia/src/ports/SkFontHost_cairo.cpp b/gfx/skia/skia/src/ports/SkFontHost_cairo.cpp
+--- a/gfx/skia/skia/src/ports/SkFontHost_cairo.cpp
++++ b/gfx/skia/skia/src/ports/SkFontHost_cairo.cpp
+@@ -15,6 +15,7 @@
+ #include "include/core/SkPath.h"
+ #include "include/core/SkPathBuilder.h"
+ #include "include/core/SkStream.h"
++#include "mozilla/gfx/ProfileRaster.h"
+ #include "src/core/SkScalerContext.h"
+ #include "src/core/SkTypefaceCache.h"
+ 
+@@ -552,8 +553,9 @@
+         }
+     }
+ 
+-    // Disable autohinting when asked to disable hinting, except for "tricky" fonts.
+-    if (!gFontHintingEnabled) {
++    // Disable autohinting when asked to disable hinting, except for "tricky" fonts. AliasMode: Windows
++    // never makes hints for a font without them.
++    if (!gFontHintingEnabled || mozilla::gfx::profile_raster::ClaimsWindows()) {
+         if (fFTFace && !(fFTFace->face_flags & FT_FACE_FLAG_TRICKY)) {
+             loadFlags |= FT_LOAD_NO_AUTOHINT;
+         }
+@@ -684,6 +686,12 @@
+         if (!fFTFace->glyph->outline.n_contours) {
+             return mx;
+         }
++        // AliasMode: the extra bits tell generateImage() that this is no bitmap.
++        if (this->fillsOutlines()) {
++            mx.computeFromPath = true;
++            mx.extraBits = 1;
++            return mx;
++        }
+ 
+         FT_BBox bbox;
+         FT_Outline_Get_CBox(&fFTFace->glyph->outline, &bbox);
+@@ -775,6 +783,11 @@
+ 
+ void SkScalerContext_CairoFT::generateImage(const SkGlyph& glyph, void* imageBuffer)
+ {
++    if (glyph.extraBits()) {
++        this->generateImageFromPath(glyph, imageBuffer);
++        return;
++    }
++
+     AutoLockFTFace faceLock(this);
+ 
+     FT_Error err = mozilla_LoadFTGlyph(fFTFace, glyph.getGlyphID(), fLoadGlyphFlags);
 diff --git a/gfx/skia/skia/src/ports/SkScalerContext_mac_ct.cpp b/gfx/skia/skia/src/ports/SkScalerContext_mac_ct.cpp
 --- a/gfx/skia/skia/src/ports/SkScalerContext_mac_ct.cpp
 +++ b/gfx/skia/skia/src/ports/SkScalerContext_mac_ct.cpp
@@ -238,3 +483,27 @@ diff --git a/gfx/skia/skia/src/ports/SkScalerContext_win_dw.cpp b/gfx/skia/skia/
      if (this->generateDWMetrics(glyph, fRenderingMode, fTextureType, &mx.bounds)) {
          mx.extraBits = ScalerContextBits::DW;
          return mx;
+diff --git a/modules/libpref/init/StaticPrefList.yaml b/modules/libpref/init/StaticPrefList.yaml
+--- a/modules/libpref/init/StaticPrefList.yaml
++++ b/modules/libpref/init/StaticPrefList.yaml
+@@ -8203,6 +8203,20 @@
+   value: false
+   mirror: always
+ 
++#if !defined(XP_WIN)
++  # AliasMode: the ClearType settings of a Windows profile on another system.
++  # value/1000.0 and value/100.0, as in all.js for Windows.
++-   name: gfx.font_rendering.cleartype_params.gamma
++    type: RelaxedAtomicInt32
++    value: 1800
++    mirror: always
++
++-   name: gfx.font_rendering.cleartype_params.enhanced_contrast
++    type: RelaxedAtomicInt32
++    value: 50
++    mirror: always
++#endif
++
+ #if defined(MOZ_WIDGET_GTK) || defined(MOZ_WIDGET_ANDROID)
+   # -1 = disabled (no preblend, original behavior)
+   #  0 = sRGB transfer

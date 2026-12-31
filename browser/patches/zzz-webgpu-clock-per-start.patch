@@ -31,9 +31,9 @@ diff --git a/gfx/2d/ProfileRaster.cpp b/gfx/2d/ProfileRaster.cpp
  #include "MaskConfig.hpp"
 +#include "base/time.h"
 +#include "mozilla/RandomNum.h"
+ #include "mozilla/StaticPrefs_gfx.h"
  
  namespace mozilla::gfx::profile_raster {
- 
 @@ -126,4 +128,22 @@ Array<double, 4> VertexPlacement() {
    return amounts;
  }
