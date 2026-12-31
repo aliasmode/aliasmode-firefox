@@ -1,0 +1,32 @@
+name: Guards on a Linux computer (temporary)
+on: { push: { branches: [tmp/ff-lxguards] } }
+permissions: { contents: read, actions: read }
+jobs:
+  guards:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: parity, cmd: "python3 -m ci.run_patch_guards --group parity --binary $CAMOUFOX_BINARY" }
+          - { name: wayland, cmd: "python3 browser/tests/playwright/patches/window-place-wayland.py --binary $CAMOUFOX_BINARY" }
+    env: { GH_TOKEN: "${{ github.token }}", PYTHONUNBUFFERED: "1" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -e python
+      - uses: ./.github/actions/fpgen-model
+      - run: |
+          grep -oE "sudo apt-get update -qq && sudo apt-get install .* labwc$" line.txt > apt.sh; cat apt.sh; bash apt.sh > apt.log 2>&1; tail -n 2 apt.log; labwc --version
+          gh run download 52877265337 -n AliasModeBuilds-linux-x86_64 -D dl
+          mkdir b; unzip -q dl/*.zip -d b; exe=$(find "$PWD/b" -name aliasmode -type f | head -1); d=$(dirname "$exe")
+          mkdir o; unzip -q "$d/browser/omni.ja" -d o || true
+          cp browser/additions/browser/modules/CamoufoxWindow.sys.mjs "$(find o -name CamoufoxWindow.sys.mjs)"
+          (cd o; rm "$d/browser/omni.ja"; zip -qr0XD "$d/browser/omni.ja" *)
+          echo "CAMOUFOX_BINARY=$exe" >> "$GITHUB_ENV"
+      - run: |
+          set -o pipefail
+          xvfb-run -a ${{ matrix.cmd }} 2>&1 | cut -c1-400

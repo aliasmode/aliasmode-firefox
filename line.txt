@@ -1,0 +1,1 @@
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends xdotool x11-xkb-utils libegl1 libgles2 libgl1-mesa-dri labwc
