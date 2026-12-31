@@ -400,7 +400,7 @@ index 1587fcffd8..4b1952bc5d 100644
  #include "PreferenceSheet.h"
  #include "mozilla/GeckoBindings.h"
  #include "mozilla/LookAndFeel.h"
-@@ -12,10 +13,12 @@
+@@ -12,10 +13,13 @@
  #include "mozilla/StaticPrefs_gfx.h"
  #include "mozilla/StyleSheet.h"
  #include "mozilla/StyleSheetInlines.h"
@@ -408,12 +408,13 @@ index 1587fcffd8..4b1952bc5d 100644
  #include "mozilla/dom/BrowsingContextBinding.h"
  #include "mozilla/dom/Document.h"
  #include "mozilla/dom/DocumentInlines.h"
++#include "mozilla/dom/NavigatorManager.h"
  #include "mozilla/dom/ScreenBinding.h"
 +#include "mozilla/dom/ScreenDimensionManager.h"
  #include "mozilla/gfx/gfxVars.h"
  #include "nsCSSProps.h"
  #include "nsCSSValue.h"
-@@ -58,6 +61,26 @@ static nsSize GetSize(const Document& aDocument) {
+@@ -58,6 +62,26 @@ static nsSize GetSize(const Document& aDocument) {
  
  // A helper for three features below.
  static nsSize GetDeviceSize(const Document& aDocument) {
@@ -440,7 +441,7 @@ index 1587fcffd8..4b1952bc5d 100644
    if (aDocument.ShouldResistFingerprinting(RFPTarget::CSSDeviceSize)) {
      return GetSize(aDocument);
    }
-@@ -171,6 +194,27 @@ int32_t Gecko_MediaFeatures_GetColorDepth(const Document* aDocument) {
+@@ -171,6 +195,27 @@ int32_t Gecko_MediaFeatures_GetColorDepth(const Document* aDocument) {
      return 0;
    }
  
@@ -468,6 +469,21 @@ index 1587fcffd8..4b1952bc5d 100644
    // Use depth of 24 when resisting fingerprinting, or when we're not being
    // rendered.
    int32_t depth = 24;
+@@ -390,6 +435,14 @@ StyleDynamicRange Gecko_MediaFeatures_VideoDynamicRange(
+   if (aDocument->ShouldResistFingerprinting(RFPTarget::CSSVideoDynamicRange)) {
+     return StyleDynamicRange::Standard;
+   }
++  // Camoufox: a page that is told another OS does not learn that this computer
++  // has an HDR screen. Firefox has no HDR on Linux, and on Windows only where
++  // the user turned it on.
++  const auto os = dom::NavigatorManager::GetSpoofedOS(
++      dom::RoverfoxStorageManager::UserContextId(aDocument));
++  if (os != MaskConfig::SpoofedOS::None && os != MaskConfig::HostOS()) {
++    return StyleDynamicRange::Standard;
++  }
+   // Usually compositors can process HDR content even without HDR displays.
+   //
+   // This parallels logic in gfxPlatform::UseHDR().
 diff --git a/toolkit/components/resistfingerprinting/nsRFPService.cpp b/toolkit/components/resistfingerprinting/nsRFPService.cpp
 index 6ce393b112..c48bac2b05 100644
 --- a/toolkit/components/resistfingerprinting/nsRFPService.cpp

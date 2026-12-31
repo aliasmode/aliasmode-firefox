@@ -1,6 +1,6 @@
 r"""
-What a page is told about names of files, addresses and an empty program follows
-its identity's OS, on every host.
+What a page is told about names of files, addresses, an empty program and HDR
+video follows its identity's OS, on every host.
 
 Four answers are compiled for one system in Firefox, so a page read the real one
 under another identity:
@@ -9,6 +9,9 @@ under another identity:
 - "file:///c:" is a drive on Windows and gets a slash;
 - smb: and sftp: have a host, in small letters, on Linux only;
 - on macOS every WebGL program is valid, also one that was never linked.
+
+And (video-dynamic-range: high) is true on a computer with an HDR screen: only an
+identity of the computer's own OS says so.
 
     python browser/tests/playwright/patches/identity-names-and-addresses.py
 """
@@ -32,6 +35,7 @@ READ = """async () => {
     drive: new URL('file:///c:').href,
     share: new URL('smb://ExAmple/a').host,
     valid: gl && gl.getProgramParameter(program, gl.VALIDATE_STATUS),
+    hdr: matchMedia('(video-dynamic-range: high)').matches,
   };
 }"""
 
@@ -41,6 +45,9 @@ STOCK = {
     "macos": {"backslash": True, "drive": "file:///c:", "share": "ExAmple", "valid": True},
     "linux": {"backslash": True, "drive": "file:///c:", "share": "example", "valid": False},
 }
+HOST = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
+# Firefox then answers as on a computer with an HDR screen.
+HDR_SCREEN = {"gfx.color_management.hdr.force_enabled": True}
 
 
 class Page(BaseHTTPRequestHandler):
@@ -61,11 +68,13 @@ def main() -> int:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     failures = []
     for name, stock in STOCK.items():
-        with Camoufox(**launch_kwargs(os=name, canvas_noise=False, i_know_what_im_doing=True)) as browser:
+        with Camoufox(**launch_kwargs(os=name, canvas_noise=False, i_know_what_im_doing=True,
+                                      firefox_user_prefs=HDR_SCREEN)) as browser:
             page = browser.new_page()
             page.goto(f"http://localhost:{server.server_port}/")
             seen = page.evaluate(READ)
         expected = {key: value for key, value in stock.items() if key != "valid" or seen["valid"] is not None}
+        expected["hdr"] = name == HOST
         got = {key: seen[key] for key in expected}
         print(f"{'ok  ' if got == expected else 'FAIL'} {name}: {seen}")
         if got != expected:

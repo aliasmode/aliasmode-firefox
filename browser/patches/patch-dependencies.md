@@ -44,7 +44,7 @@ be listed there.
 | `navigator-spoofing.patch` | `navigator.*` |
 | `network-patches.patch` | `headers.*`, `navigator.userAgent`, `network:ipv4Only` (`localhost` keeps both its addresses, as on a computer without an IPv6 network) |
 | `no-css-animations.patch` | `instantAnimations` |
-| `screen-spoofing.patch` | `screen.*` |
+| `screen-spoofing.patch` | `screen.*`; `(video-dynamic-range)` is `standard` for an identity of another OS |
 | `system-ui-font-spoofing.patch` | `navigator.platform` |
 | `timezone-spoofing.patch` | `timezone` |
 | `touchscreen-fingerprint-spoofing.patch` | `navigator.maxTouchPoints` |
