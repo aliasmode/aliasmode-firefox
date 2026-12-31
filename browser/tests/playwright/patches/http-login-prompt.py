@@ -122,6 +122,16 @@ FRAME = """url => new Promise(done => {
   document.body.append(frame);
 })"""
 FETCH = "url => fetch(url).then(answer => answer.status)"
+SHARED_WORKER = """url => new Promise(done => {
+  const script = `onconnect = ({ports: [port]}) => {
+    const request = new XMLHttpRequest();
+    request.onloadend = () => port.postMessage(request.status);
+    request.open("GET", "${url}");
+    request.send();
+  }`;
+  const worker = new SharedWorker(URL.createObjectURL(new Blob([script])));
+  worker.port.onmessage = message => done(message.data);
+})"""
 PICTURE = """url => new Promise(done => {
   const picture = new Image();
   picture.onload = () => done("shown");
@@ -173,6 +183,13 @@ def main() -> int:
                 check(f"httpCredentials with the {password} password answer alone",
                       ask([RIGHT], lambda: status(context.new_page(), f"{site}/page/")), (want, 0))
                 context.close()
+
+            context = browser.new_context(http_credentials={"username": "person", "password": "right"})
+            page = context.new_page()
+            page.goto(f"{site}/open/")
+            check("httpCredentials: a shared worker's request asks nobody",
+                  ask([CANCEL], lambda: page.evaluate(SHARED_WORKER, f"{site}/worker/")), (401, 0))
+            context.close()
 
             context = browser.new_context(proxy={"server": f"http://127.0.0.1:{serve(RefusingProxy)}",
                                                  "username": "person", "password": "wrong"})

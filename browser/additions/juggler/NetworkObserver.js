@@ -335,10 +335,16 @@ class NetworkRequest {
     // A site's login with no httpCredentials to answer it is for the person at
     // the browser, in Firefox's own prompt. Headless has nobody to ask.
     if (aPromptReason === Ci.nsIAuthPromptProvider.PROMPT_NORMAL &&
-        !this._pageNetwork?._target.browserContext().httpCredentials &&
+        !this._httpCredentials() &&
         !Cc['@mozilla.org/gfx/info;1'].getService(Ci.nsIGfxInfo).isHeadless)
       return this._browserAuthPrompt(aPromptReason, iid);
     return this;
+  }
+
+  // Read from the channel, since a shared worker's request has no page.
+  _httpCredentials() {
+    const userContextId = this.httpChannel?.loadInfo?.originAttributes.userContextId;
+    return this._networkObserver._targetRegistry.browserContextForUserContextId(userContextId)?.httpCredentials;
   }
 
   // Necko's own lookup (GetAuthPrompt in nsHttpChannelAuthProvider.cpp), in the
