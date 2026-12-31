@@ -421,10 +421,11 @@ def second_monitor(binary, failures, monitors):
                     return opened.value
 
                 try:
-                    for left, top, _, _ in sorted(monitors):
+                    for left, top, width, _ in sorted(monitors):
                         m.js(CHROME_WINDOW + f" w.moveTo({left + 100}, {top + 100}); return true;")
+                        # A monitor smaller than the claimed screen has the menu bar of that screen itself.
                         reads(f"the window at {left + 100},{top + 100}", page, "screen.left, screen.top, screenX, screenY",
-                              [left, top, left + 100 - frame, top + 100 + bar])
+                              [left, top, left + 100 - frame, top + 100 + (bar if width >= config["screen.width"] else 0)])
                         small = popup(left + 300, top + 220)
                         reads("its pop-up", small, "screenX, screenY, innerWidth, innerHeight", [left + 300, top + 220, 420, 310])
                         small.close()
