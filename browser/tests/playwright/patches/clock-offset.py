@@ -11,7 +11,8 @@ in a window, a worker and a frame of another site: Date, Temporal, performance, 
 file and a file of the private file system. The window also reads its last change, a
 cookie that has run out by one of the clocks only, the end of a call certificate, the
 times of a call (one is the NTP time of a sender report), the track ID of a WebM
-recording (on Linux, where the random numbers in it are known) and a file of the disk.
+recording (on Linux, where the random numbers in it are known) and a file of the disk,
+which is then opened as a page of its own.
 Without the key everything has the computer's time.
 
     python browser/tests/playwright/patches/clock-offset.py
@@ -155,6 +156,8 @@ def probe(origin, offset, disk):
             page.wait_for_function("document.getElementById('out').textContent", timeout=120000)
             result = json.loads(page.evaluate("document.getElementById('out').textContent"))
             result["picked"] = int(page.evaluate("document.getElementById('picked').textContent"))
+            page.goto(disk.as_uri())
+            result["opened"] = page.evaluate("Date.parse(document.lastModified)")
             return result
         finally:
             browser.close()
@@ -197,6 +200,8 @@ def main() -> int:
             check(f"{offset}, document.lastModified", changed, now + offset - TOLERANCE - 1000, now + offset + TOLERANCE)
             check(f"{offset}, a file of the disk", result["picked"], disk.stat().st_mtime_ns // 1000000 + offset,
                   disk.stat().st_mtime_ns // 1000000 + offset)
+            check(f"{offset}, a page of the disk", result["opened"], disk.stat().st_mtime_ns // 1000000 + offset - 1000,
+                  disk.stat().st_mtime_ns // 1000000 + offset)
             if offset and bool(result["cookie"]) != (offset < 0):
                 failures.append(f"{offset}, a cookie: it ran out by another clock")
             recording = result["recording"]
@@ -206,7 +211,7 @@ def main() -> int:
                 seconds = recorded_seconds(recording["value"], (recording["after"] + offset) / 1000)
                 check(f"{offset}, a recording", seconds * 1000, recording["before"] + offset - TOLERANCE - 1000,
                       recording["after"] + offset + TOLERANCE)
-            print(f"  {offset} ms: {len(reads) + 4} values read")
+            print(f"  {offset} ms: {len(reads) + 5} values read")
     for failure in failures:
         print("FAIL:", failure)
     print("failed" if failures else "passed")

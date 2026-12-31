@@ -9,7 +9,7 @@ document.lastModified, the certificates of a call), the statistics and the NTP
 times of a call, the validity of certificates, the time in a license request, in
 an NTLM sign-in and in the track IDs of a recorded WebM file. A file from the
 disk has the time of the computer's clock and gets the same difference where a
-page reads it.
+page reads it, and the cache compares its files with the computer's clock.
 Durations, timers and time zones are not touched. Without the key nothing
 changes.
 
@@ -285,3 +285,49 @@ diff --git a/third_party/libwebrtc/rtc_base/time_utils.cc b/third_party/libwebrt
  #endif
  }
  
+diff --git a/dom/base/Document.cpp b/dom/base/Document.cpp
+--- a/dom/base/Document.cpp
++++ b/dom/base/Document.cpp
+@@ -20,6 +20,7 @@
+ 
+ #include "AnchorPositioningUtils.h"
+ #include "Attr.h"
++#include "ClockOffset.h"
+ #include "ErrorList.h"
+ #include "ExpandedPrincipal.h"
+ #include "MainThreadUtils.h"
+@@ -12412,7 +12413,8 @@ void Document::RetrieveRelevantHeaders(nsIChannel* aChannel) {
+         rv = file->GetLastModifiedTime(&msecs);
+ 
+         if (NS_SUCCEEDED(rv)) {
+-          modDate = msecs * int64_t(PR_USEC_PER_MSEC);
++          // AliasMode: the disk has the time of the computer's clock.
++          modDate = (msecs + ClockOffsetMs()) * int64_t(PR_USEC_PER_MSEC);
+         }
+       }
+     } else {
+diff --git a/netwerk/cache2/CacheIndex.cpp b/netwerk/cache2/CacheIndex.cpp
+--- a/netwerk/cache2/CacheIndex.cpp
++++ b/netwerk/cache2/CacheIndex.cpp
+@@ -14,6 +14,7 @@
+ #include "CacheIndexContextIterator.h"
+ #include "CacheIndexIterator.h"
+ #include "CacheLog.h"
++#include "ClockOffset.h"
+ #include "mozilla/AutoRestore.h"
+ #include "mozilla/DebugOnly.h"
+ #include "mozilla/StaticPrefs_browser.h"
+@@ -1801,8 +1802,11 @@ void CacheIndex::WriteIndexToDisk(const StaticMutexAutoLock& aProofOfLock) {
+   NetworkEndian::writeUint32(mRWBuf + mRWBufPos, kIndexVersion);
+   mRWBufPos += sizeof(uint32_t);
+   // timestamp
+-  NetworkEndian::writeUint32(mRWBuf + mRWBufPos,
+-                             static_cast<uint32_t>(PR_Now() / PR_USEC_PER_SEC));
++  // AliasMode: compared with times of files, which have the computer's clock.
++  NetworkEndian::writeUint32(
++      mRWBuf + mRWBufPos,
++      static_cast<uint32_t>((PR_Now() - ClockOffsetMs() * PR_USEC_PER_MSEC) /
++                            PR_USEC_PER_SEC));
+   mRWBufPos += sizeof(uint32_t);
+   // dirty flag
+   NetworkEndian::writeUint32(mRWBuf + mRWBufPos, 1);
