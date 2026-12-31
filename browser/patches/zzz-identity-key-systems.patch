@@ -68,3 +68,24 @@ diff --git a/dom/media/eme/moz.build b/dom/media/eme/moz.build
 +LOCAL_INCLUDES += ["/camoucfg"]
 +
  FINAL_LIBRARY = "xul"
+diff --git a/dom/media/eme/KeySystemNames.h b/dom/media/eme/KeySystemNames.h
+--- a/dom/media/eme/KeySystemNames.h
++++ b/dom/media/eme/KeySystemNames.h
+@@ -29,7 +29,9 @@ inline constexpr char kWidevineExperiment2KeySystemName[] =
+     "com.widevine.alpha.experiment2";
+ // API name used for searching GMP Wideivine L1 plugin.
+ inline constexpr char kWidevineExperimentAPIName[] = "windows-mf-cdm";
++#endif
+ 
++// Known in every build: a Windows profile answers for them on any computer.
+ // https://learn.microsoft.com/en-us/playready/overview/key-system-strings
+ inline constexpr char kPlayReadyKeySystemName[] =
+     "com.microsoft.playready.recommendation";
+@@ -40,7 +42,6 @@ inline constexpr char kPlayReadyKeySystemHardware[] =
+ // support hardware decryption with codecs that support clear lead.
+ inline constexpr char kPlayReadyHardwareClearLeadKeySystemName[] =
+     "com.microsoft.playready.recommendation.3000.clearlead";
+-#endif
+ }  // namespace mozilla
+ 
+ #endif  // DOM_MEDIA_EME_KEY_SYSTEM_NAMES_H_
