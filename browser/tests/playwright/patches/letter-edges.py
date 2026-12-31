@@ -78,7 +78,9 @@ def main() -> int:
     for os, stock in EDGES.items():
         if os == HOST:
             continue
-        with Camoufox(**launch_kwargs(os=os, canvas_noise=False, i_know_what_im_doing=True)) as browser:
+        # The random screen of a profile can have a ratio of 1.25 or 1.5, at which the edges fall between pixels.
+        options = {"canvas_noise": False, "config": {"window.devicePixelRatio": 1}}
+        with Camoufox(**launch_kwargs(os=os, i_know_what_im_doing=True, **options)) as browser:
             page = browser.new_page()
             page.goto(f"http://127.0.0.1:{server.server_port}/")
             seen = json.loads(page.locator("#log:not(:empty)").text_content())
