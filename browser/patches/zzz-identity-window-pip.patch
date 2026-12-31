@@ -77,3 +77,13 @@ diff --git a/toolkit/components/pictureinpicture/PictureInPicture.sys.mjs b/tool
  
      width = videoWidth * screenCssToDesktopScale;
      height = videoHeight * screenCssToDesktopScale;
+diff --git a/dom/documentpip/moz.build b/dom/documentpip/moz.build
+--- a/dom/documentpip/moz.build
++++ b/dom/documentpip/moz.build
+@@ -16,4 +16,6 @@ CRASHTEST_MANIFESTS += ["crashtests/crashtests.list"]
+ 
+ include("/ipc/chromium/chromium-config.mozbuild")
+ 
++LOCAL_INCLUDES += ["/dom/base"]
++
+ FINAL_LIBRARY = "xul"
