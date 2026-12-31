@@ -53,6 +53,10 @@ a page must see:
             right one, and smaller than the claimed screen. A pop-up there was the
             smallest window the system allows for a macOS identity, and one asked
             for beyond the screen stopped at the edge of the real one
+  unclaimed without a claimed screen a pop-up is where and as large as in stock
+            Firefox, on a monitor lower than the first one and at a scale of
+            175 %: the monitor's place counted twice, so one of 600x741 was
+            600x456, and the area was rounded, 612 px high instead of 617
   framed    under a window manager that draws its frame a moment after a window
             opens, a pop-up of another system's identity has its size and place
             from the first moment on, and with the frame of its own system it
@@ -82,7 +86,7 @@ a page must see:
             brought back the maximized size, and no window went to the corner
 
 The headless screen is the real one: MOZ_HEADLESS_WIDTH x MOZ_HEADLESS_HEIGHT,
-1366x768 unless set. The elsewhere, second, framed and later cases run on a private Xvfb
+1366x768 unless set. The elsewhere, second, unclaimed, framed and later cases run on a private Xvfb
 display whose window manager the guard plays.
 
     python tests/patches/window-geometry.py
@@ -442,6 +446,30 @@ def second_monitor(binary, failures, monitors):
                     m.close()
 
 
+def unclaimed(binary, failures):
+    """Pop-ups without a claimed screen. The numbers are those of stock Firefox 163.0b7."""
+    read = "[w.screenX, w.screenY, w.outerWidth, w.outerHeight]"
+    for monitors, scale, asked in (
+            ([(0, 312, 1366, 768), (1366, 0, 1920, 1080)], "1.0",
+             {"width=600,height=700": [0, 312, 600, 741], "left=100,top=350,width=600,height=700": [100, 339, 600, 741]}),
+            ([(0, 0, 1920, 1080)], "1.75",
+             {"width=9999,height=9999": [0, 0, 1097, 617], "left=100,top=350,width=600,height=700": [100, 0, 600, 617]})):
+        width = max(left + width for left, _, width, _ in monitors)
+        prefs = {"CAMOU_PREFS_1": json.dumps({"marionette.port": 0, "layout.css.devPixelsPerPx": scale})}
+        with hidden_display(screen=f"{width}x1080"):
+            split_display(frame_extents().X11(), monitors)
+            with launch(binary, tempfile.mkdtemp(prefix="window-geometry-unclaimed-"), prefs,
+                        config={"allowMainWorld": True}, headless=False) as context:
+                page = context.pages[0] if context.pages else context.new_page()
+                page.goto(PAGE)
+                for features, expected in asked.items():
+                    got = page.evaluate(f"mw:(() => {{ const w = open('', '', '{features}'); const read = {read}; w.close(); return read; }})()")
+                    said = f"unclaimed: on {monitors[0]} at {scale}, a pop-up with {features} reads {got}"
+                    print(said)
+                    if got != expected:
+                        failures.append(f"{said}, not {expected}")
+
+
 def framed(binary, failures):
     """The pop-ups of an identity of another system, under a window manager whose
     frame, that of openbox, comes after a window is mapped."""
@@ -708,6 +736,7 @@ def main() -> int:
     elsewhere(binary, failures)
     second_monitor(binary, failures, [(0, 0, 1400, 900), (1400, 60, 1400, 840)])
     second_monitor(binary, failures, [(1400, 60, 1000, 700), (0, 0, 1400, 900)])
+    unclaimed(binary, failures)
     framed(binary, failures)
     restored_later(binary, failures)
     macos(binary, failures)

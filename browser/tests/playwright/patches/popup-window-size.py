@@ -48,6 +48,9 @@ stands 22 px beside it in Firefox on Windows and macOS. On Linux the window
 manager put it anywhere on the real screen, beyond the claimed one too, also for
 an identity of Linux itself.
 
+Where it would cross the bottom of the available area, it stands at the top of it,
+as in Firefox on Windows and macOS.
+
 A popup without a place that is asked to be as large as possible fills the
 claimed available area from the first moment on: read right after window.open()
 it was as large as the real screen. A page can make its popup twice as large as
@@ -219,6 +222,7 @@ async def probe(binary, os_name):
         await page.goto(PAGE)
         huge = await unplaced(page, "9999, 9999, false")
         sized = await unplaced(page, "600, 700, true")
+        high = await unplaced(page, "600, 930, false")
         await page.bring_to_front()
         small = {}
         for name, action, *values in (("first", "open"), ("smaller", "resizeTo", 360, 340), ("again", "open"),
@@ -228,20 +232,20 @@ async def probe(binary, os_name):
             small[name] = await page.evaluate(SMALL, [action, values])
         await page.mouse.click(200, 200)
         small["video"] = await page.evaluate(HIGH_VIDEO)
-        return main_size, main_pos, frame_size, readings, positions, around, corner, beside, huge, sized, small
+        return main_size, main_pos, frame_size, readings, positions, around, corner, beside, huge, sized, high, small
 
 
 def main() -> int:
     failures = []
     for os_name in ("windows", "macos", "linux"):
-        main_size, main_pos, frame_size, readings, positions, around, corner, free, huge, sized, small = asyncio.run(
+        main_size, main_pos, frame_size, readings, positions, around, corner, free, huge, sized, high, small = asyncio.run(
             probe(resolve_binary(), os_name))
         menu_bar = 25 if os_name == "macos" and sys.platform != "darwin" else 0
         border = 8 if os_name == "windows" and sys.platform != "win32" else 0
         claimed, placed = [CLAIMED[0] - border, CLAIMED[1] + menu_bar], PLACED
         print(f"{os_name}: main window inner and outer {main_size} at {main_pos}, iframe inner {frame_size}, "
               f"popup inner {readings} at {positions}; {around}, corner {corner}, free {free}, "
-              f"huge {huge}, sized {sized}, small {small}")
+              f"huge {huge}, sized {sized}, high {high}, small {small}")
         if main_size[:2] != [CONFIG["window.innerWidth"], CONFIG["window.innerHeight"]]:
             failures.append(f"{os_name}: the main window's content area {main_size[:2]} is not the identity's")
         if main_size[2] == REQUESTED[0]:
@@ -265,15 +269,21 @@ def main() -> int:
         if os_name != OWN_OS and free[:2] != main_size[2:]:
             failures.append(f"{os_name}: a popup without a size reads {free[:2]}, not its opener's {main_size[2:]}")
         beside = [main_pos[0] + 22, main_pos[1] + 22]
-        if sys.platform == "linux" and free[4:] != beside:
+        # Firefox itself places those of the own system on Windows and macOS.
+        placed_here = sys.platform == "linux" or os_name != OWN_OS
+        if placed_here and free[4:] != beside:
             failures.append(f"{os_name}: a popup without a place reads {free[4:]}, not {beside}, 22 px beside its opener")
         full = [1920, height, 1920 - frame[0], height - frame[1], 0, top]
         for when in ("now", "later"):
             if huge[when] != full:
                 failures.append(f"{os_name}: the largest popup reads {huge[when]} ({when}), not {full}, the claimed available area")
-            if sys.platform == "linux" and sized[when] != [600 + frame[0], 700 + frame[1], 600, 700, *beside]:
+            if placed_here and sized[when] != [600 + frame[0], 700 + frame[1], 600, 700, *beside]:
                 failures.append(f"{os_name}: a 600x700 popup without a place reads {sized[when]} ({when}), "
                                 f"not that size with its frame at {beside}")
+            crosses = beside[1] + 930 + frame[1] > top + height
+            if placed_here and high[when][4:] != [beside[0], top if crosses else beside[1]]:
+                failures.append(f"{os_name}: a 600x930 popup without a place reads {high[when]} ({when}), not "
+                                f"{'at the top of the available area' if crosses else 'beside its opener'}")
         twice = [2 * 1920, 2 * height]
         if sized["resizes"] != [twice]:
             failures.append(f"{os_name}: a popup made as large as possible has the sizes {sized['resizes']} at its resize "
