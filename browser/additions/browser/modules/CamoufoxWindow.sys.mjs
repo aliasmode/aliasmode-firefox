@@ -197,6 +197,40 @@ function hiddenFrame(win) {
   };
 }
 
+// How much larger than the claimed available area the window may be. A page reads
+// a pop-up with the title bar of the claimed system, and that fits there as well.
+function overhang(win) {
+  if (win.toolbar.visible) {
+    return hiddenFrame(win);
+  }
+  const [width, height] = ChromeUtils.camouMissingFrame(win).map(side => side / win.devicePixelRatio);
+  return { width: -width, height: -height };
+}
+
+// Whether the content has the size that its page last asked for
+// (BrowserParent::RecvSetDimensions).
+function hasPageSize(win) {
+  const asked = win.gBrowser.selectedBrowser.getAttribute("pagesize")?.split("x");
+  const client = win.document.documentElement.getBoundingClientRect();
+  return !!asked && Math.abs(asked[0] - client.width) <= 2 && Math.abs(asked[1] - client.height) <= 2;
+}
+
+// Moves a new pop-up inside the claimed available area, as the window manager
+// does on a screen of that size once the window has its frame.
+function moveInsideClaimedScreen(win) {
+  const avail = claimedAvailSize();
+  if (!avail || claimedSystem() !== Services.appinfo.OS || Services.appinfo.isWayland ||
+      win.windowState !== win.STATE_NORMAL || onClaimedScreen(win)) {
+    return;
+  }
+  const real = realScreenRect(win, true);
+  const x = Math.max(real.x, Math.min(win.screenX, real.x + avail.width - win.outerWidth));
+  const y = Math.max(real.y, Math.min(win.screenY, real.y + avail.height - win.outerHeight));
+  if (x !== win.screenX || y !== win.screenY) {
+    win.moveTo(x, y);
+  }
+}
+
 // The real screen the window is on, or its available area, in the window's CSS
 // pixels. window.screen reports the claimed screen, also to chrome code.
 function realScreenRect(win, availableOnly) {
@@ -311,8 +345,12 @@ function keepInsideClaimedScreen(win, holding = () => false) {
     if (holding()) {
       return;
     }
-    // A resize past the claimed screen is undone.
-    const hidden = hiddenFrame(win);
+    // A resize past the claimed screen is undone, but not one by the page: its
+    // window can be twice as large as the available area, as in stock.
+    if (hasPageSize(win)) {
+      return;
+    }
+    const hidden = overhang(win);
     const width = Math.min(win.outerWidth, avail.width + hidden.width);
     const height = Math.min(win.outerHeight, avail.height + hidden.height);
     if (width === win.outerWidth && height === win.outerHeight) {
@@ -378,7 +416,10 @@ function applyWindowSize(win) {
   if (appWindow.initialOpenWindowInfo || !win.toolbar.visible) {
     // Where GTK draws the frame, the window reads as larger by it until its
     // first paint, and a high popup would be made smaller for nothing.
-    win.addEventListener("MozAfterPaint", () => keepInsideClaimedScreen(win), { once: true });
+    win.addEventListener("MozAfterPaint", () => {
+      moveInsideClaimedScreen(win);
+      keepInsideClaimedScreen(win);
+    }, { once: true });
     return;
   }
   applyWindowPosition(win);

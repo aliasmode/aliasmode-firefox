@@ -53,6 +53,17 @@ a page must see:
             right one, and smaller than the claimed screen. A pop-up there was the
             smallest window the system allows for a macOS identity, and one asked
             for beyond the screen stopped at the edge of the real one
+  unclaimed without a claimed screen a pop-up is where and as large as in stock
+            Firefox, on a monitor lower than the first one and at a scale of
+            175 %: the monitor's place counted twice, so one of 600x741 was
+            600x456, and the area was rounded, 612 px high instead of 617
+  framed    under a window manager that draws its frame a moment after a window
+            opens, a pop-up of another system's identity has its size and place
+            from the first moment on, and with the frame of its own system it
+            fits into the available area: it read -1,-20 beside that place at
+            first, and 1202x706 where the area is 1200x692. One that its page
+            makes larger than the area stays so, one that the person makes
+            larger does not
   zoomed    a page that is zoomed before it first reads its window: at 200 % a
             window of 1000x700 on a claimed screen of 1920x1080 read the frame
             of a maximized one
@@ -75,7 +86,7 @@ a page must see:
             brought back the maximized size, and no window went to the corner
 
 The headless screen is the real one: MOZ_HEADLESS_WIDTH x MOZ_HEADLESS_HEIGHT,
-1366x768 unless set. The elsewhere, second and later cases run on a private Xvfb
+1366x768 unless set. The elsewhere, second, unclaimed, framed and later cases run on a private Xvfb
 display whose window manager the guard plays.
 
     python tests/patches/window-geometry.py
@@ -435,6 +446,102 @@ def second_monitor(binary, failures, monitors):
                     m.close()
 
 
+def unclaimed(binary, failures):
+    """Pop-ups without a claimed screen. The numbers are those of stock Firefox 163.0b7."""
+    read = "[w.screenX, w.screenY, w.outerWidth, w.outerHeight]"
+    for monitors, scale, asked in (
+            ([(0, 312, 1366, 768), (1366, 0, 1920, 1080)], "1.0",
+             {"width=600,height=700": [0, 312, 600, 741], "left=100,top=350,width=600,height=700": [100, 339, 600, 741]}),
+            ([(0, 0, 1920, 1080)], "1.75",
+             {"width=9999,height=9999": [0, 0, 1097, 617], "left=100,top=350,width=600,height=700": [100, 0, 600, 617]})):
+        width = max(left + width for left, _, width, _ in monitors)
+        prefs = {"CAMOU_PREFS_1": json.dumps({"marionette.port": 0, "layout.css.devPixelsPerPx": scale})}
+        with hidden_display(screen=f"{width}x1080"):
+            split_display(frame_extents().X11(), monitors)
+            with launch(binary, tempfile.mkdtemp(prefix="window-geometry-unclaimed-"), prefs,
+                        config={"allowMainWorld": True}, headless=False) as context:
+                page = context.pages[0] if context.pages else context.new_page()
+                page.goto(PAGE)
+                for features, expected in asked.items():
+                    got = page.evaluate(f"mw:(() => {{ const w = open('', '', '{features}'); const read = {read}; w.close(); return read; }})()")
+                    said = f"unclaimed: on {monitors[0]} at {scale}, a pop-up with {features} reads {got}"
+                    print(said)
+                    if got != expected:
+                        failures.append(f"{said}, not {expected}")
+
+
+def framed(binary, failures):
+    """The pop-ups of an identity of another system, under a window manager whose
+    frame, that of openbox, comes after a window is mapped."""
+    x = frame_extents()
+    left, right, top, bottom = 1, 1, 20, 5
+    read = "[w.screenX, w.screenY, w.outerWidth, w.outerHeight, w.mozInnerScreenX, w.mozInnerScreenY]"
+    # What a page reads of a pop-up: its size around the content, and where the content of the window starts in it.
+    for config, (around, above), (inset, title), bar in ((CONFIG, (16, 80), (8, 72), 0), (SMALL_MACOS, (0, 69), (0, 69), 25)):
+        config = {**config, "window.outerWidth": 900, "window.outerHeight": 600, "window.screenX": 120, "window.screenY": 40}
+        width, height = config["screen.availWidth"], config["screen.availHeight"]
+        name = config["navigator.platform"]
+        profile = tempfile.mkdtemp(prefix="window-geometry-framed-")
+        with hidden_display(screen="1400x900"):
+            wm = x.X11()
+            wm.advertise_frame_extents()
+            with launch(binary, profile, config=config, headless=False) as context:
+                hold_ends = time.time() + 5.5
+                page = context.pages[0] if context.pages else context.new_page()
+                page.goto(PAGE)
+                m = marionette(profile)
+
+                def draw_frame(window):
+                    """Moves the content inside the frame, and waits until the browser counts that."""
+                    wm.set32(window, "_NET_FRAME_EXTENTS", x.XA_CARDINAL, [left, right, top, bottom])
+                    until(lambda: m.js(CHROME_WINDOW + " return w.outerWidth - w.document.documentElement.clientWidth;"), left + right)
+
+                def until(value, expected):
+                    deadline = time.time() + 10
+                    while (got := value()) != expected and time.time() < deadline:
+                        time.sleep(0.05)
+                    return got
+
+                try:
+                    known = [wm.browser_window()]
+                    draw_frame(known[0])
+                    time.sleep(max(0.0, hold_ends - time.time()))
+                    for what, features, at, size in (
+                            ("the largest pop-up", "width=9999,height=9999", (0, bar), (width, height)),
+                            ("a pop-up beyond the corner", "width=300,height=200,left=9999,top=9999",
+                             (width - 300 - around, bar + height - 200 - above), (300 + around, 200 + above)),
+                            ("a pop-up at 100,90", "width=300,height=200,left=100,top=90", (100, 90), (300 + around, 200 + above))):
+                        expected = [*at, *size, at[0] + inset, at[1] + title]
+                        now = page.evaluate(f"mw:(() => {{ const w = window.popup = open('', '', '{features}'); return {read}; }})()")
+                        window = wm.browser_window(known)
+                        known.append(window)
+                        geometry = m.js(CHROME_WINDOW + " return [w.screenX, w.screenY];")
+                        wm.lib.XMoveWindow(wm.dpy, x.ctypes.c_ulong(window), geometry[0] + left, geometry[1] + top)
+                        draw_frame(window)
+                        later = until(lambda: page.evaluate(f"mw:(w => {read})(popup)"), expected)
+                        print(f"framed: {name}, {what} reads {now}, with its frame {later}")
+                        for when, got in (("at once", now), ("with its frame", later)):
+                            if got != expected:
+                                failures.append(f"framed: {name}, {what} reads {got} {when}, not {expected}")
+                        if what != "a pop-up at 100,90":
+                            page.evaluate("mw:popup.close()")
+                    size = "mw:[popup.outerWidth, popup.outerHeight]"
+                    page.evaluate("mw:popup.resizeTo(1390, 880)")
+                    until(lambda: page.evaluate(size), [1390, 880])
+                    time.sleep(1)  # Long enough for an answer to it.
+                    by_page = page.evaluate(size)
+                    m.js(CHROME_WINDOW + " w.resizeTo(1395, 885); return true;")
+                    by_person = until(lambda: page.evaluate(size), [width, height])
+                finally:
+                    m.close()
+        print(f"framed: {name}, a pop-up made 1390x880 by its page reads {by_page}, then made larger by the person {by_person}")
+        if by_page != [1390, 880]:
+            failures.append(f"framed: {name}, a pop-up that its page makes 1390x880 reads {by_page}")
+        if by_person != [width, height]:
+            failures.append(f"framed: {name}, a pop-up that the person makes larger than the screen reads {by_person}, "
+                            f"not the available area {width}x{height}")
+
+
 def macos(binary, failures):
     """A macOS identity's window at the top of a real screen with no menu bar,
     and above it, where a maximized window's resize border is on Windows."""
@@ -629,6 +736,8 @@ def main() -> int:
     elsewhere(binary, failures)
     second_monitor(binary, failures, [(0, 0, 1400, 900), (1400, 60, 1400, 840)])
     second_monitor(binary, failures, [(1400, 60, 1000, 700), (0, 0, 1400, 900)])
+    unclaimed(binary, failures)
+    framed(binary, failures)
     restored_later(binary, failures)
     macos(binary, failures)
     placed_window(binary, failures)

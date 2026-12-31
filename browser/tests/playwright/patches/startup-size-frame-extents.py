@@ -85,7 +85,8 @@ class X11:
         self.set32(self.root, "_NET_SUPPORTING_WM_CHECK", XA_WINDOW, [self.root])
         self.set32(self.root, "_NET_SUPPORTED", XA_ATOM, [self.atom("_NET_FRAME_EXTENTS")])
 
-    def browser_window(self) -> int:
+    def browser_window(self, known=()) -> int:
+        """A window of the browser that is none of the known ones."""
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             root_ret, parent_ret = ctypes.c_ulong(), ctypes.c_ulong()
@@ -96,6 +97,8 @@ class X11:
             if children:
                 self.lib.XFree(children)
             for window in windows:
+                if window in known:
+                    continue
                 hint = XClassHint()
                 found = (self.lib.XGetClassHint(self.dpy, ctypes.c_ulong(window), ctypes.byref(hint))
                          and hint.res_name == b"Navigator")
