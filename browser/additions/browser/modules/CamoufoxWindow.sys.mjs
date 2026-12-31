@@ -376,7 +376,9 @@ function applyWindowSize(win) {
     .QueryInterface(Ci.nsIInterfaceRequestor)
     .getInterface(Ci.nsIAppWindow);
   if (appWindow.initialOpenWindowInfo || !win.toolbar.visible) {
-    keepInsideClaimedScreen(win);
+    // Where GTK draws the frame, the window reads as larger by it until its
+    // first paint, and a high popup would be made smaller for nothing.
+    win.addEventListener("MozAfterPaint", () => keepInsideClaimedScreen(win), { once: true });
     return;
   }
   applyWindowPosition(win);

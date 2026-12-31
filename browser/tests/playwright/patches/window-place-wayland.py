@@ -9,16 +9,17 @@ pop-up stood at -8,-31, beyond the edge of the screen
 higher below it than at its sides, and a page read that too
 (zzz-identity-window-frame.patch).
 
-On a private Wayland desktop (sway without a screen), for each of the two
-identities:
+On a private Wayland desktop (labwc without a screen, where GTK draws every
+frame, as on GNOME), for each of the two identities:
 
   first     the window has the frame of the claimed OS on every side and stands
             on its screen
-  moved     moved by 200,100, it reads that much further, and a click agrees
+  moved     moved by 200,50, it reads that much further, and a click agrees
   full      full screen is at 0,0, on a screen smaller than the claimed one too,
             and the place from before is back after it
   pop-up    reads the place that window.open and moveTo gave it; without one it
-            stands on the screen
+            stands on the screen. One nearly as high as the screen has the size
+            that was asked for (CamoufoxWindow.sys.mjs)
 
 A Linux identity reads 0,0, as stock Firefox does.
 
@@ -44,40 +45,37 @@ geometry = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(geometry)
 
 PLACE = (120, 60)
-SCREEN = {"screen.width": 1600, "screen.height": 900, "screen.availLeft": 0, "screen.availWidth": 1600,
+SCREEN = {"screen.width": 1366, "screen.height": 768, "screen.availLeft": 0, "screen.availWidth": 1366,
           "window.outerWidth": 900, "window.outerHeight": 600,
           "window.screenX": PLACE[0], "window.screenY": PLACE[1], "allowMainWorld": True}
 # The platform, the available area's top and height, the border at the left, the
 # right and the bottom, and the title bar of a pop-up.
 IDENTITIES = {
-    "windows": ("Win32", 0, 852, 8, 31),
-    "macos": ("MacIntel", 25, 824, 0, 28),
-    "linux": ("Linux x86_64", 0, 900, None, None),
+    "windows": ("Win32", 0, 720, 8, 31),
+    "macos": ("MacIntel", 25, 692, 0, 28),
+    "linux": ("Linux x86_64", 0, 768, None, None),
 }
-SWAY = """output HEADLESS-1 resolution 1280x720 position 0 0
-for_window [app_id=".*"] floating enable
-xwayland disable
-"""
+LABWC = "<labwc_config><core><decoration>client</decoration></core></labwc_config>"
 OPEN = "mw:(window.p = open('about:blank', 'p', '{}'), true)"
 POPUP = """mw:({ screen: [p.screenX, p.screenY], outer: [p.outerWidth, p.outerHeight],
                 inner: [p.innerWidth, p.innerHeight] })"""
+PAINTED = "mw:new Promise(done => p.requestAnimationFrame(() => p.requestAnimationFrame(() => done(true))))"
 
 
 @contextlib.contextmanager
 def wayland_desktop():
-    """A sway of its own; yields the environment that a browser finds it by."""
+    """A labwc of its own; yields the environment that a browser finds it by."""
     runtime = tempfile.mkdtemp(prefix="window-place-wayland-")
-    config = Path(runtime) / "config"
-    config.write_text(SWAY)
+    (Path(runtime) / "rc.xml").write_text(LABWC)
     env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "SWAYSOCK")}
     env.update(XDG_RUNTIME_DIR=runtime, WLR_BACKENDS="headless", WLR_LIBINPUT_NO_DEVICES="1", WLR_RENDERER="pixman")
     with open(Path(runtime) / "log", "w") as log:
-        proc = subprocess.Popen(["sway", "-c", str(config)], env=env, stdout=log, stderr=log)
+        proc = subprocess.Popen(["labwc", "-C", runtime], env=env, stdout=log, stderr=log)
     try:
         deadline = time.time() + 15
         while not (sockets := [p for p in Path(runtime).glob("wayland-*") if p.suffix != ".lock"]):
             if time.time() > deadline or proc.poll() is not None:
-                raise SystemExit("FAIL: sway did not start\n" + (Path(runtime) / "log").read_text()[-2000:])
+                raise SystemExit("FAIL: labwc did not start\n" + (Path(runtime) / "log").read_text()[-2000:])
             time.sleep(0.1)
         yield {"XDG_RUNTIME_DIR": runtime, "WAYLAND_DISPLAY": sockets[0].name, "XDG_SESSION_TYPE": "wayland",
                "GDK_BACKEND": "wayland", "MOZ_ENABLE_WAYLAND": "1"}
@@ -106,9 +104,9 @@ def check(binary, name, env, failures):
         try:
             time.sleep(2)  # The place is held until a second after the first paint.
             first = page.evaluate(geometry.GEOMETRY)
-            m.js(geometry.CHROME_WINDOW + f" w.moveTo({PLACE[0] + 200}, {PLACE[1] + 100}); return true;")
+            m.js(geometry.CHROME_WINDOW + f" w.moveTo({PLACE[0] + 200}, {PLACE[1] + 50}); return true;")
             x, y = first["screen"]
-            moved_to = [x + 200, y + 100] if border is not None else [0, 0]
+            moved_to = [x + 200, y + 50] if border is not None else [0, 0]
             moved = until(lambda: page.evaluate(geometry.GEOMETRY)["screen"], moved_to)
             page.evaluate(geometry.LISTEN)
             page.mouse.click(100, 100)
@@ -121,7 +119,7 @@ def check(binary, name, env, failures):
             m.close()
         print(f"{name}: first {first}, moved {moved}, click {click}, full screen {full}")
         if moved != moved_to:
-            failures.append(f"{name}: a window at {first['screen']} moved by 200,100 reads {moved}, not {moved_to}")
+            failures.append(f"{name}: a window at {first['screen']} moved by 200,50 reads {moved}, not {moved_to}")
         for on, (got, wanted) in full.items():
             if got != wanted:
                 failures.append(f"{name}: with full screen {on} the window reads {got}, not {wanted}")
@@ -133,7 +131,7 @@ def check(binary, name, env, failures):
         frame = [first["mozInner"][0] - x, oh - ih - (first["mozInner"][1] - y), ow - iw]
         if frame != [border, border, 2 * border]:
             failures.append(f"{name}: the frame is {frame} at the left, the bottom and both sides, not {border} each")
-        if x < 0 or y < top or x + ow > 1600 or y + oh > top + height:
+        if x < 0 or y < top or x + ow > 1366 or y + oh > top + height:
             failures.append(f"{name}: the window {ow}x{oh} at {x},{y} is not on the claimed screen")
         if not click or [click["screen"][i] - click["client"][i] for i in (0, 1)] != click["mozInner"]:
             failures.append(f"{name}: the click {click} is not where the page reads the window")
@@ -147,18 +145,27 @@ def check(binary, name, env, failures):
         page.evaluate(OPEN.format("width=410,height=310"))
         until(lambda: page.evaluate(POPUP)["inner"], [410, 310])
         free = page.evaluate(POPUP)
-        print(f"{name}: a pop-up for 300,200 at {opened}, moved to 500,260 at {placed}, {popup}, without a place {free}")
+        # The module read the size too early in some pop-ups only, so open several.
+        high = {}
+        for height in range(520, 570, 10):
+            page.evaluate("mw:(p.close(), true)")
+            page.evaluate(OPEN.format(f"left=300,top=80,width=400,height={height}"))
+            page.evaluate(PAINTED)
+            high[height] = page.evaluate(POPUP)["inner"]
+        print(f"{name}: a pop-up for 300,200 at {opened}, moved to 500,260 at {placed}, {popup}, without a place {free}, high {high}")
         if opened != [300, 200] or placed != [500, 260]:
             failures.append(f"{name}: a pop-up opened for 300,200 reads {opened}, and moved to 500,260 {placed}")
         if popup["outer"][0] - popup["inner"][0] != 2 * border or popup["outer"][1] - popup["inner"][1] < title + border:
             failures.append(f"{name}: a pop-up reads {popup}, without the frame of its OS")
         if free["screen"][0] < 0 or free["screen"][1] < top:
             failures.append(f"{name}: a pop-up without a place reads {free['screen']}, not on the screen")
+        if any(size != [400, height] for height, size in high.items()):
+            failures.append(f"{name}: pop-ups 400 wide on a screen that is high enough for them read {high}")
 
 
 def main() -> int:
-    if not shutil.which("sway"):
-        print("SKIP: needs sway, a Wayland desktop that runs without a screen")
+    if not shutil.which("labwc"):
+        print("SKIP: needs labwc, a Wayland desktop that runs without a screen")
         return 0
     binary = resolve_binary()
     failures = []
