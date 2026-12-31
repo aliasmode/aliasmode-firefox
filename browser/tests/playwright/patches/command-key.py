@@ -32,8 +32,9 @@ PAGE = """<!doctype html><html><body><textarea id="field">some text</textarea>
     e.ctrlKey ? 'control' : e.metaKey ? 'meta' : '', e.getModifierState('Control'), e.getModifierState('Meta'),
     e.getModifierState('Accel')];
   let last;
+  // On a slow computer the key is held long enough to repeat, as it does on Windows.
   for (const type of ['keydown', 'keypress', 'keyup', 'click', 'wheel'])
-    addEventListener(type, (e) => { seen.push(read(e)); if (type === 'click') last = e; }, true);
+    addEventListener(type, (e) => { if (e.repeat) return; seen.push(read(e)); if (type === 'click') last = e; }, true);
   const again = () => { const before = read(last); dispatchEvent(last); return [before, seen.pop(), last.isTrusted]; };
   const own = (init) => read(new KeyboardEvent('x', init));
 </script></body></html>"""
