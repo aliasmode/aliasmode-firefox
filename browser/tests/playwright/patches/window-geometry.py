@@ -50,7 +50,12 @@ a page must see:
   second    on a desktop with two monitors the claimed screen starts where the
             window's monitor does, as in stock: screen.left read 0 beside a
             screenX of 1492. In the second arrangement the first monitor is the
-            right one, and smaller than the claimed screen
+            right one, and smaller than the claimed screen. A pop-up there was the
+            smallest window the system allows for a macOS identity, and one asked
+            for beyond the screen stopped at the edge of the real one
+  zoomed    a page that is zoomed before it first reads its window: at 200 % a
+            window of 1000x700 on a claimed screen of 1920x1080 read the frame
+            of a maximized one
   macos     a macOS identity, whose available area starts below the 25 px menu
             bar, with its window at the top of a real screen that has no
             menu bar, or above it as a maximized window on Windows is: the
@@ -110,6 +115,8 @@ WORKAREA = (70, 32, 1330, 868)
 MACOS = {**CONFIG, "navigator.platform": "MacIntel", "screen.width": 1440, "screen.height": 900,
          "screen.availTop": 25, "screen.availWidth": 1440, "screen.availHeight": 824,
          "window.outerWidth": 1000, "window.outerHeight": 700}
+# Smaller than the monitors of second_monitor().
+SMALL_MACOS = {**MACOS, "screen.width": 1280, "screen.height": 800, "screen.availWidth": 1280, "screen.availHeight": 724}
 MACOS_SCREEN = {"MOZ_HEADLESS_WIDTH": "1600", "MOZ_HEADLESS_HEIGHT": "1000"}
 SMALL_SCREEN = {"MOZ_HEADLESS_WIDTH": "1100", "MOZ_HEADLESS_HEIGHT": "650"}
 # An identity of the system this test runs on (elsewhere() needs X11).
@@ -387,28 +394,44 @@ def split_display(wm, monitors):
 
 
 def second_monitor(binary, failures, monitors):
-    """The claimed screen's corner on each of these monitors."""
-    config = {**CONFIG, "window.outerWidth": 900, "window.outerHeight": 600}
-    with hidden_display(screen="2800x900"):
-        wm = frame_extents().X11()
-        split_display(wm, monitors)
+    """On each of these monitors the claimed screen starts at the monitor's corner,
+    with a Mac's menu bar there, and a pop-up has the size and the place it was asked for."""
+    for config, frame, bar in ((CONFIG, FRAME, 0), (SMALL_MACOS, 0, 25)):
+        config = {**config, "window.outerWidth": 900, "window.outerHeight": 600}
         profile = tempfile.mkdtemp(prefix="window-geometry-second-")
-        with launch(binary, profile, config=config, headless=False) as context:
-            page = context.pages[0] if context.pages else context.new_page()
-            page.goto(PAGE)
-            m = marionette(profile)
-            try:
-                for left, top, _, _ in sorted(monitors):
-                    m.js(CHROME_WINDOW + f" w.moveTo({left + 100}, {top + 100}); return true;")
-                    expected = [left, top, left + 100 - FRAME, top + 100]
+        with hidden_display(screen="2800x900"):
+            split_display(frame_extents().X11(), monitors)
+            with launch(binary, profile, config=config, headless=False) as context:
+                page = context.pages[0] if context.pages else context.new_page()
+                page.goto(PAGE)
+                m = marionette(profile)
+
+                def reads(what, page, values, expected):
                     deadline = time.time() + 10
-                    while (got := page.evaluate("mw:[screen.left, screen.top, screenX, screenY]")) != expected and time.time() < deadline:
+                    while (got := page.evaluate(f"mw:[{values}]")) != expected and time.time() < deadline:
                         time.sleep(0.1)
-                    print(f"second: with the window at {left + 100},{top + 100} screen.left/top and screenX/Y read {got}")
+                    said = f"second: {config['navigator.platform']}, {what} reads {got}"
+                    print(said)
                     if got != expected:
-                        failures.append(f"second: with the window at {left + 100},{top + 100} screen.left/top and screenX/Y read {got}, not {expected}")
-            finally:
-                m.close()
+                        failures.append(f"{said}, not {expected}")
+
+                def popup(left, top):
+                    with context.expect_page() as opened:
+                        page.evaluate(f"mw:void window.open('', '', 'width=420,height=310,left={left},top={top}')")
+                    return opened.value
+
+                try:
+                    for left, top, _, _ in sorted(monitors):
+                        m.js(CHROME_WINDOW + f" w.moveTo({left + 100}, {top + 100}); return true;")
+                        reads(f"the window at {left + 100},{top + 100}", page, "screen.left, screen.top, screenX, screenY",
+                              [left, top, left + 100 - frame, top + 100 + bar])
+                        small = popup(left + 300, top + 220)
+                        reads("its pop-up", small, "screenX, screenY, innerWidth, innerHeight", [left + 300, top + 220, 420, 310])
+                        small.close()
+                    reads("a pop-up beyond the last monitor", popup(9999, 9999), "screenX + outerWidth, screenY + outerHeight",
+                          [left + config["screen.availWidth"], top + bar + config["screen.availHeight"]])
+                finally:
+                    m.close()
 
 
 def macos(binary, failures):
@@ -425,6 +448,30 @@ def macos(binary, failures):
                     return
         finally:
             m.close()
+
+
+def zoomed(binary, failures):
+    """A page that is zoomed before it first reads its window: a normal and a maximized one."""
+    normal = {**CONFIG, "screen.width": 1920, "screen.height": 1080, "screen.availWidth": 1920, "screen.availHeight": 1032,
+              "window.outerWidth": 1000, "window.outerHeight": 700, "window.screenX": 120, "window.screenY": 40}
+    # On a screen as small as the one of CONFIG the first window opens maximized. At 110 % Firefox
+    # divides the window by 1.1 and the screen by 60/55.
+    for config, zoom, window in ((normal, 2, (120 - FRAME, 40, 1000 + 2 * FRAME, 700 + FRAME)),
+                                 (CONFIG, 1.1, (-FRAME, -FRAME, 1200 + 2 * FRAME, 692 + 2 * FRAME))):
+        expected = [round(value / zoom) for value in window]
+        profile = tempfile.mkdtemp(prefix="window-geometry-zoomed-")
+        with launch(binary, profile, config=config) as context:
+            m = marionette(profile)
+            try:
+                m.js(CHROME_WINDOW + f" w.gBrowser.selectedBrowser.fullZoom = {zoom}; return true;")
+            finally:
+                m.close()
+            deadline = time.time() + 10
+            while (read := context.pages[0].evaluate("mw:[screenX, screenY, outerWidth, outerHeight]")) != expected and time.time() < deadline:
+                time.sleep(0.1)
+        print(f"zoomed: at {zoom:.0%} the window reads {read}")
+        if read != expected:
+            failures.append(f"zoomed: a page at {zoom:.0%} reads its window as {read}, not {expected}")
 
 
 def placed_window(binary, failures):
@@ -584,6 +631,7 @@ def main() -> int:
     restored_later(binary, failures)
     macos(binary, failures)
     placed_window(binary, failures)
+    zoomed(binary, failures)
 
     print(f"label:  window title {chrome_title!r}, page title {first['title']!r}")
     if not chrome_title.startswith("Profile 7 — "):

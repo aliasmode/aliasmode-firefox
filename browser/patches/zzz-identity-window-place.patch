@@ -25,8 +25,8 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
    const double scale = treeOwnerAsWin->UnscaledDevicePixelsPerCSSPixel().scale;
 @@ -3704,6 +3706,8 @@ LayoutDeviceIntMargin nsGlobalWindowOuter::ClaimedFrame() {
        window.Contains(avail) ||
-       (window.width >= NSToIntRound((screen->AvailWidth() - 2) * scale) &&
-        window.height >= NSToIntRound((screen->AvailHeight() - 2) * scale));
+       (window.width >= NSToIntRound((claimed.width - 2) * scale) &&
+        window.height >= NSToIntRound((claimed.height - 2) * scale));
 +  place.mMaximized = maximized;
 +  place.mReal = real;
    place.mFrame.emplace(
@@ -376,7 +376,7 @@ diff --git a/widget/nsIWidget.h b/widget/nsIWidget.h
 diff --git a/toolkit/components/windowwatcher/nsWindowWatcher.cpp b/toolkit/components/windowwatcher/nsWindowWatcher.cpp
 --- a/toolkit/components/windowwatcher/nsWindowWatcher.cpp
 +++ b/toolkit/components/windowwatcher/nsWindowWatcher.cpp
-@@ -2409,10 +2409,14 @@ static void SizeOpenedWindow(nsIDocShellTreeOwner* aTreeOwner,
+@@ -2416,10 +2416,16 @@ static void SizeOpenedWindow(nsIDocShellTreeOwner* aTreeOwner,
        DesktopIntRect screenDesktopRect = screen->GetAvailRectDisplayPix();
        // AliasMode: at an edge of the claimed screen, not of the real one, whose
        // size a page could read there.
@@ -388,10 +388,12 @@ diff --git a/toolkit/components/windowwatcher/nsWindowWatcher.cpp b/toolkit/comp
 +        if (opener->GetAskedPlace()) {
 +          askedArea = area;
 +        }
++        // The claimed screen starts where the monitor does.
++        area.MoveBy(screen->GetRectDisplayPix().TopLeft());
          area = area.Intersect(screenDesktopRect);
          if (!area.IsEmpty()) {
            screenDesktopRect = area;
-@@ -2468,6 +2472,11 @@ static void SizeOpenedWindow(nsIDocShellTreeOwner* aTreeOwner,
+@@ -2475,6 +2481,11 @@ static void SizeOpenedWindow(nsIDocShellTreeOwner* aTreeOwner,
          }
        }
  
