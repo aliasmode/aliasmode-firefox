@@ -102,20 +102,30 @@ def resolve(target: str, base: str) -> tuple:
 
 
 def packages(root: Path) -> dict:
-    """{jar|kind|name: [jar-relative prefix, ...]} for every contentaccessible package."""
-    found = {}
+    """{jar|kind|name: [jar-relative prefix, ...]} for every contentaccessible package.
+
+    The flag stands on the content line and opens the skin and locale folders of
+    the package too: an XML document of a page may name chrome://branding/locale/.
+    """
+    lines = []
     for jar in JARS:
         path = root / jar
         if not path.exists():
             continue
         for member in [m for m in zip_entries(path) if m.endswith("chrome.manifest")]:
             base = member.rsplit("/", 1)[0] + "/" if "/" in member else ""
-            for line in zip_read(path, member).splitlines():
-                if "contentaccessible=yes" not in line:
-                    continue
-                kind, name, target = line.split()[:3]
-                other_jar, prefix = resolve(target, base)
-                found.setdefault(f"{other_jar or jar}|{kind}|{name}", set()).add(prefix)
+            lines += [(jar, base, line.split()) for line in zip_read(path, member).splitlines()]
+    flagged = {words[1] for _, _, words in lines if "contentaccessible=yes" in words and words[0] == "content"}
+    found = {}
+    for jar, base, words in lines:
+        if "contentaccessible=yes" in words:
+            target = words[2]
+        elif len(words) > 3 and words[0] in ("skin", "locale") and words[1] in flagged:
+            target = words[3]
+        else:
+            continue
+        other_jar, prefix = resolve(target, base)
+        found.setdefault(f"{other_jar or jar}|{words[0]}|{words[1]}", set()).add(prefix)
     return {k: sorted(v) for k, v in found.items()}
 
 

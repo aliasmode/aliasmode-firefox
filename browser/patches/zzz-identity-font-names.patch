@@ -1015,7 +1015,7 @@ diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFont
 diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList.cpp
 --- a/gfx/thebes/gfxPlatformFontList.cpp
 +++ b/gfx/thebes/gfxPlatformFontList.cpp
-@@ -1121,6 +1121,11 @@ gfxFontEntry* gfxPlatformFontList::LookupInFaceNameLists(
+@@ -1129,6 +1129,11 @@ gfxFontEntry* gfxPlatformFontList::LookupInFaceNameLists(
    return lookup;
  }
  
@@ -1027,7 +1027,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
  already_AddRefed<gfxFontEntry> gfxPlatformFontList::LookupInSharedFaceNameList(
      FontVisibilityProvider* aFontVisibilityProvider,
      const nsACString& aFaceName, WeightRange aWeightForEntry,
-@@ -1157,6 +1162,8 @@ already_AddRefed<gfxFontEntry> gfxPlatformFontList::LookupInSharedFaceNameList(
+@@ -1165,6 +1170,8 @@ already_AddRefed<gfxFontEntry> gfxPlatformFontList::LookupInSharedFaceNameList(
    RefPtr<gfxFontEntry> fe = CreateFontEntry(face, family);
    if (fe) {
      fe->mIsLocalUserFont = true;
@@ -1036,7 +1036,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
      fe->mWeightRange = aWeightForEntry;
      fe->mWidthRange = aWidthForEntry;
      fe->mStyleRange = aStyleForEntry;
-@@ -1824,6 +1831,60 @@ bool gfxPlatformFontList::FindAndAddFamilies(
+@@ -1832,6 +1839,60 @@ bool gfxPlatformFontList::FindAndAddFamilies(
    return didFind;
  }
  
@@ -1097,7 +1097,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
  bool gfxPlatformFontList::FindAndAddFamiliesLocked(
      FontVisibilityProvider* aFontVisibilityProvider,
      StyleGenericFontFamily aGeneric, const nsACString& aFamily,
-@@ -1832,8 +1893,45 @@ bool gfxPlatformFontList::FindAndAddFamiliesLocked(
+@@ -1840,8 +1901,45 @@ bool gfxPlatformFontList::FindAndAddFamiliesLocked(
    nsAutoCString key;
    GenerateFontListKey(aFamily, key);
  
@@ -1144,7 +1144,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
      uint32_t ctx = mozilla::dom::FontListManager::GetCurrentContext();
      if (ctx != 0 && mozilla::dom::FontListManager::HasFontList(ctx)) {
        if (!mozilla::dom::FontListManager::IsFontAllowed(ctx, key)) {
-@@ -1842,13 +1940,14 @@ bool gfxPlatformFontList::FindAndAddFamiliesLocked(
+@@ -1850,13 +1948,14 @@ bool gfxPlatformFontList::FindAndAddFamiliesLocked(
      }
    }
  
@@ -1161,7 +1161,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
         MaskedFontListBlocks(aFontVisibilityProvider, key)) ||
        HidesDotFamilyName(aFontVisibilityProvider, key)) {
      return false;
-@@ -2103,7 +2202,9 @@ bool gfxPlatformFontList::InitializeFamily(fontlist::Family* aFamily,
+@@ -2111,7 +2210,9 @@ bool gfxPlatformFontList::InitializeFamily(fontlist::Family* aFamily,
      AutoTArray<fontlist::Face::InitData, 16> faceList;
      GetFacesInitDataForFamily(aFamily, faceList, aLoadCmaps);
      aFamily->AddFaces(list, faceList);
@@ -1172,7 +1172,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
      // The family's face list was already initialized, but if aLoadCmaps is
      // true we also want to eagerly load character maps. This is used when a
      // child process is doing SearchAllFontsForChar, to have the parent load
-@@ -2346,9 +2447,9 @@ void gfxPlatformFontList::MaybeRemoveCmap(gfxCharacterMap* aCharMap,
+@@ -2354,9 +2455,9 @@ void gfxPlatformFontList::MaybeRemoveCmap(gfxCharacterMap* aCharMap,
  // document's context presents, or None to resolve it as the host does. Chrome
  // documents are not reachable by the page and keep the host's: pointing the
  // browser's own UI at a family from another OS leaves it falling back to the
@@ -1185,14 +1185,13 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
  static MaskConfig::SpoofedOS SystemUISpoofedOS(
      FontVisibilityProvider* aFontVisibilityProvider) {
    using MaskConfig::SpoofedOS;
-@@ -2383,6 +2484,104 @@ bool gfxPlatformFontList::IsLinuxIdentity(
+@@ -2391,6 +2492,103 @@ bool gfxPlatformFontList::IsLinuxIdentity(
  #endif
  }
  
 +static MaskConfig::SpoofedOS ForeignIdentityOS(
 +    FontVisibilityProvider* aFontVisibilityProvider) {
-+  // No provider: a lookup of the browser itself.
-+  const auto os = aFontVisibilityProvider
++  const auto os = gfxPlatformFontList::IsPageLookup(aFontVisibilityProvider)
 +                      ? SystemUISpoofedOS(aFontVisibilityProvider)
 +                      : MaskConfig::SpoofedOS::None;
 +#if defined(MOZ_WIDGET_GTK)
@@ -1290,7 +1289,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
  #ifdef MOZ_WIDGET_GTK
  // AliasMode: the keywords named "Ubuntu" on every host, a family most hosts do
  // not have (Ubuntu 24.04's own is "Ubuntu Sans") and no font list named: a page
-@@ -2419,9 +2618,16 @@ static void GetSystemUIFontFamilies(
+@@ -2427,9 +2625,16 @@ static void GetSystemUIFontFamilies(
      FontVisibilityProvider* aFontVisibilityProvider,
      [[maybe_unused]] nsAtom* aLangGroup, nsTArray<nsCString>& aFamilies) {
    switch (SystemUISpoofedOS(aFontVisibilityProvider)) {
@@ -1309,7 +1308,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
      case MaskConfig::SpoofedOS::Windows:
        *aFamilies.AppendElement() = "Segoe UI"_ns;
        return;
-@@ -2881,8 +3087,22 @@ FontFamily gfxPlatformFontList::GetDefaultFont(
+@@ -2889,8 +3094,22 @@ FontFamily gfxPlatformFontList::GetDefaultFont(
  FontFamily gfxPlatformFontList::GetDefaultFontLocked(
      FontVisibilityProvider* aFontVisibilityProvider,
      const gfxFontStyle* aStyle) {

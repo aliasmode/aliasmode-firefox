@@ -1611,8 +1611,6 @@ export interface LaunchOptions {
 	headless?: boolean;
 	/** Whether to enable running scripts in the main world ("mw:" prefix). */
 	main_world_eval?: boolean;
-	/** Whether to allow addons to open new tabs. Defaults to false. */
-	allow_addon_new_tab?: boolean;
 	/** Custom Camoufox browser executable path. */
 	executable_path?: string;
 	/** Select a specific installed browser version ("official/beta.20",
@@ -1679,7 +1677,6 @@ export async function launchOptions({
 	ff_version,
 	headless,
 	main_world_eval,
-	allow_addon_new_tab,
 	executable_path,
 	browser,
 	firefox_user_prefs,
@@ -2224,11 +2221,6 @@ export async function launchOptions({
 	// Enable the main world context creation
 	if (main_world_eval) {
 		setInto(config, "allowMainWorld", true);
-	}
-
-	// Allow addon open new tabs
-	if (allow_addon_new_tab) {
-		setInto(config, "allowAddonNewtab", true);
 	}
 
 	// Fresh profiles get a toggle's pref only when on. A persistent profile

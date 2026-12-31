@@ -1,0 +1,70 @@
+AliasMode: a page asks for the key systems of the system it is told.
+
+PlayReady is a part of Windows. A page that asked for it learned from the text of
+the refusal whether the browser knows the name: a macOS or Linux profile on a
+Windows computer knew it, and a Windows profile elsewhere did not.
+
+diff --git a/dom/media/eme/EMEUtils.cpp b/dom/media/eme/EMEUtils.cpp
+--- a/dom/media/eme/EMEUtils.cpp
++++ b/dom/media/eme/EMEUtils.cpp
+@@ -5,6 +5,7 @@
+ #include "mozilla/EMEUtils.h"
+ 
+ #include "KeySystemConfig.h"
++#include "MaskConfig.hpp"
+ #include "MediaData.h"
+ #include "jsfriendapi.h"
+ #include "mozilla/NullPrincipal.h"
+@@ -53,6 +54,11 @@ bool IsWidevineKeySystem(const nsAString& aKeySystem) {
+ 
+ #ifdef MOZ_WMF_CDM
+ bool IsMediaFoundationCDMPlaybackEnabled() {
++  // Only Windows has Media Foundation: a profile of another system knows none
++  // of its key systems.
++  if (MaskConfig::ClaimedOS() != MaskConfig::SpoofedOS::None) {
++    return false;
++  }
+   // 1=enabled encrypted and clear, 2=enabled encrypted.
+   return StaticPrefs::media_wmf_media_engine_enabled() == 1 ||
+          StaticPrefs::media_wmf_media_engine_enabled() == 2;
+diff --git a/dom/media/eme/MediaKeySystemAccessManager.cpp b/dom/media/eme/MediaKeySystemAccessManager.cpp
+--- a/dom/media/eme/MediaKeySystemAccessManager.cpp
++++ b/dom/media/eme/MediaKeySystemAccessManager.cpp
+@@ -5,6 +5,7 @@
+ #include "MediaKeySystemAccessManager.h"
+ 
+ #include "DecoderDoctorDiagnostics.h"
++#include "MaskConfig.hpp"
+ #include "MediaKeySystemAccessPermissionRequest.h"
+ #include "VideoUtils.h"
+ #include "mozilla/DetailedPromise.h"
+@@ -415,8 +416,17 @@ void MediaKeySystemAccessManager::RequestMediaKeySystemAccess(
+       !IsClearkeyKeySystem(aRequest->mKeySystem)) {
+     // Not to inform user, because nothing to do if the keySystem is not
+     // supported.
++    // Firefox on Windows knows PlayReady, and refuses it to every page that is
++    // not on Mozilla's list.
++    const nsAString& name = aRequest->mKeySystem;
++    const bool knownOnWindows =
++        MaskConfig::ClaimedOS() == MaskConfig::SpoofedOS::Windows &&
++        (name.EqualsLiteral(kPlayReadyKeySystemName) ||
++         name.EqualsLiteral(kPlayReadyKeySystemHardware) ||
++         name.EqualsLiteral(kPlayReadyHardwareClearLeadKeySystemName));
+     aRequest->RejectPromiseWithNotSupportedError(
+-        "Key system is unsupported"_ns);
++        knownOnWindows ? "Key system configuration is not supported"_ns
++                       : "Key system is unsupported"_ns);
+     aRequest->mDiagnostics.StoreMediaKeySystemAccess(
+         mWindow->GetExtantDoc(), aRequest->mKeySystem, false, __func__);
+     return;
+diff --git a/dom/media/eme/moz.build b/dom/media/eme/moz.build
+--- a/dom/media/eme/moz.build
++++ b/dom/media/eme/moz.build
+@@ -54,4 +54,7 @@ DIRS += ["clearkey"]
+ 
+ include("/ipc/chromium/chromium-config.mozbuild")
+ 
++# For MaskConfig.hpp
++LOCAL_INCLUDES += ["/camoucfg"]
++
+ FINAL_LIBRARY = "xul"

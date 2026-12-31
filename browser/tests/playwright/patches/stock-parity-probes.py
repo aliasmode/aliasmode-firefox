@@ -29,6 +29,10 @@ an invariant stock Firefox 152 holds:
                       a browser without autofill does not
   gzip-os             CompressionStream('gzip') names the identity's OS in its
                       header, not the build's
+  key-systems         PlayReady is refused in the words of the identity's OS:
+                      Firefox knows it on Windows only
+  json-viewer         a page cannot read a JSON file that it opened in a tab:
+                      Firefox shows it in a viewer of its own
 
     python browser/tests/playwright/patches/stock-parity-probes.py
 """
@@ -64,9 +68,10 @@ addEventListener('wheel', e => {
 def serve():
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
-            body = FRAME if self.path.startswith("/frame") else PAGE
+            as_json = self.path == "/data.json"
+            body = b'{"a": 1}' if as_json else FRAME if self.path.startswith("/frame") else PAGE
             self.send_response(200)
-            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Type", "application/json" if as_json else "text/html")
             self.end_headers()
             self.wfile.write(body)
 
@@ -191,6 +196,9 @@ PROBES = """async (port) => {
 
 
 PAGE = PAGE.replace(b"%PROBES%", PROBES.encode())
+PLAYREADY = """() => navigator.requestMediaKeySystemAccess('com.microsoft.playready.recommendation',
+  [{initDataTypes: ['cenc'], videoCapabilities: [{contentType: 'video/mp4; codecs="avc1.42E01E"'}]}])
+  .then(() => 'granted', (e) => e.message)"""
 
 
 def run_probes(binary, port):
@@ -209,6 +217,12 @@ def run_probes(binary, port):
         page.mouse.wheel(0, 300)
         page.wait_for_timeout(800)
         out["wheel"] = json.loads(page.evaluate("() => document.body.dataset.wheel || '[]'"))
+        out["playready"] = page.evaluate(PLAYREADY)
+        with page.expect_popup() as opened:
+            page.evaluate("() => { window.opened = window.open('/data.json'); }")
+        opened.value.wait_for_url("**/data.json")
+        out["openedJson"] = page.evaluate(
+            "() => { try { return window.opened.document.body.innerText; } catch (e) { return e.name; } }")
         return out
 
 
@@ -228,8 +242,8 @@ def probe_wheel(binary, port, prefs=None):
         return json.loads(page.evaluate("() => document.body.dataset.wheel || '[]'"))
 
 
-def gzip_as_windows(binary, port):
-    """The OS byte of a gzip header under a Windows identity."""
+def as_windows(binary, port):
+    """The OS byte of a gzip header and the answer for PlayReady under a Windows identity."""
     from camoufox.sync_api import Camoufox
 
     with Camoufox(headless=True, executable_path=str(binary), os="windows", i_know_what_im_doing=True) as b:
@@ -241,7 +255,7 @@ def gzip_as_windows(binary, port):
           document.body.dataset.gzip = new Uint8Array(await new Response(gzip).arrayBuffer())[9];
         })()""")
         page.wait_for_function("() => document.body.dataset.gzip")
-        return int(page.evaluate("() => document.body.dataset.gzip"))
+        return int(page.evaluate("() => document.body.dataset.gzip")), page.evaluate(PLAYREADY)
 
 
 def relaunch_timezones(binary, port):
@@ -273,7 +287,7 @@ def main() -> int:
     try:
         out = run_probes(binary, port)
         out["wheelScaled"] = probe_wheel(binary, port, prefs={"layout.css.devPixelsPerPx": "2"})
-        out["gzipOsWindows"] = gzip_as_windows(binary, port)
+        out["gzipOsWindows"], out["playreadyWindows"] = as_windows(binary, port)
         relaunch = relaunch_timezones(binary, port)
     finally:
         server.shutdown()
@@ -333,6 +347,11 @@ def main() -> int:
     # zlib's OS_CODE: 3 on Linux, 10 on Windows (19 on macOS).
     if (out["gzipOs"], out["gzipOsWindows"]) != (3, 10):
         failures.append(f"gzip-os: {out['gzipOs']} as Linux and {out['gzipOsWindows']} as Windows, not 3 and 10")
+    if (out["playready"], out["playreadyWindows"]) != ("Key system is unsupported",
+                                                       "Key system configuration is not supported"):
+        failures.append(f"key-systems: PlayReady as Linux: {out['playready']!r}, as Windows: {out['playreadyWindows']!r}")
+    if out["openedJson"] != "SecurityError":
+        failures.append(f"json-viewer: a page reads the JSON file it opened: {out['openedJson']!r}")
     if not out["secureContext"]:
         failures.append("web-serial: the probe page is not a secure context -- check is vacuous")
     elif not out["serial"]:

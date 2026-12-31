@@ -212,7 +212,7 @@ new file mode 100644
 +
 +Array<double, 4> VertexPlacement() {
 +  Array<double, 4> amounts{};
-+  if (!Seed()) {
++  if (!Seed() || MaskConfig::GetBool("aliasmode:exactGeometry")) {
 +    return amounts;
 +  }
 +  uint64_t draw = Mix(Seed() ^ 0x7765626c67656full);
@@ -232,7 +232,7 @@ diff --git a/gfx/2d/ProfileRaster.h b/gfx/2d/ProfileRaster.h
 new file mode 100644
 --- /dev/null
 +++ b/gfx/2d/ProfileRaster.h
-@@ -0,0 +1,56 @@
+@@ -0,0 +1,57 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -283,7 +283,8 @@ new file mode 100644
 +
 +// How far the vertices of WebGL and WebGPU land from where a shader puts them,
 +// in pixels: a move on each axis, then two amounts for what the place of the
-+// vertex adds to it. WebGLShader.cpp has the rule. All zero without a seed.
++// vertex adds to it. WebGLShader.cpp has the rule. All zero without a seed, and
++// with aliasmode:exactGeometry.
 +Array<double, 4> VertexPlacement();
 +
 +}  // namespace mozilla::gfx::profile_raster

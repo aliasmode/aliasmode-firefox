@@ -238,7 +238,7 @@ index a572b56942..a25de4ba3c 100644
  #include "SharedFontList-impl.h"
  #include "base/eintr_wrapper.h"
  #include "gfxScriptItemizer.h"
-@@ -906,6 +907,29 @@ void gfxPlatformFontList::GenerateFontListKey(nsACString& aKeyName) {
+@@ -906,6 +907,37 @@ void gfxPlatformFontList::GenerateFontListKey(nsACString& aKeyName) {
    ToLowerCase(aKeyName);
  }
  
@@ -250,10 +250,18 @@ index a572b56942..a25de4ba3c 100644
 +  }
 +  // Chrome documents are not inspectable by the page and they need the host's
 +  // real UI fonts -- on Windows the titlebar buttons are Segoe Fluent Icons
-+  // glyphs and the toolbar is Segoe UI -- so they are exempt. A null provider
-+  // is an internal lookup with no document behind it, which upstream likewise
-+  // treats as fully privileged.
-+  return aFontVisibilityProvider && !aFontVisibilityProvider->IsChrome();
++  // glyphs and the toolbar is Segoe UI -- so they are exempt.
++  return IsPageLookup(aFontVisibilityProvider);
++}
++
++/* static */
++bool gfxPlatformFontList::IsPageLookup(
++    FontVisibilityProvider* aFontVisibilityProvider) {
++  // The browser's own lookups in the parent process have no provider. Nor have
++  // the canvases and font sets of a page in a document that is not laid out,
++  // as in a frame with display: none.
++  return aFontVisibilityProvider ? !aFontVisibilityProvider->IsChrome()
++                                 : XRE_IsContentProcess();
 +}
 +
 +/* static */
@@ -268,7 +276,7 @@ index a572b56942..a25de4ba3c 100644
  // Used if a stylo thread wants to trigger InitOtherFamilyNames in the main
  // process: we can't do IPC from the stylo thread so we post this to the main
  // thread instead.
-@@ -1434,6 +1458,17 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
+@@ -1434,6 +1466,17 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
      uint32_t aNextCh, Script aRunScript, FontPresentation aPresentation,
      const gfxFontStyle* aMatchStyle, uint32_t& aCmapCount,
      FontFamily& aMatchedFamily) {
@@ -286,7 +294,7 @@ index a572b56942..a25de4ba3c 100644
    bool useCmaps = IsFontFamilyWhitelistActive() ||
                    gfxPlatform::GetPlatform()->UseCmapsDuringSystemFallback();
    FontVisibility level = aFontVisibilityProvider
-@@ -1443,7 +1478,22 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
+@@ -1443,7 +1486,22 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
      // Allow platform-specific fallback code to try and find a usable font
      gfxFontEntry* fe = PlatformGlobalFontFallback(
          aFontVisibilityProvider, aCh, aRunScript, aMatchStyle, aMatchedFamily);
@@ -310,7 +318,7 @@ index a572b56942..a25de4ba3c 100644
        if (aMatchedFamily.mShared) {
          if (IsVisibleToCSS(*aMatchedFamily.mShared, level)) {
            RefPtr<gfxFont> font = fe->FindOrMakeFont(aMatchStyle);
-@@ -1484,6 +1534,11 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
+@@ -1484,6 +1542,11 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
          if (!IsVisibleToCSS(family, level)) {
            continue;
          }
@@ -322,7 +330,7 @@ index a572b56942..a25de4ba3c 100644
          if (!family.IsFullyInitialized() &&
              StaticPrefs::gfx_font_rendering_fallback_async() &&
              !XRE_IsParentProcess()) {
-@@ -1510,6 +1565,13 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
+@@ -1510,6 +1573,13 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
        if (!IsVisibleToCSS(*family, level)) {
          continue;
        }
@@ -336,7 +344,7 @@ index a572b56942..a25de4ba3c 100644
        // evaluate all fonts in this family for a match
        family->FindFontForChar(&data);
        if (data.mMatchDistance == 0.0) {
-@@ -1738,6 +1800,11 @@ bool gfxPlatformFontList::FindAndAddFamiliesLocked(
+@@ -1738,6 +1808,11 @@ bool gfxPlatformFontList::FindAndAddFamiliesLocked(
        aFontVisibilityProvider ? aFontVisibilityProvider->GetFontVisibility()
                                : FontVisibility::User;
  
@@ -352,7 +360,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.h b/gfx/thebes/gfxPlatformFontList.h
 index 04df738989..c7b9f6f182 100644
 --- a/gfx/thebes/gfxPlatformFontList.h
 +++ b/gfx/thebes/gfxPlatformFontList.h
-@@ -653,6 +653,19 @@ class gfxPlatformFontList : public gfxFontInfoLoader {
+@@ -653,6 +653,21 @@ class gfxPlatformFontList : public gfxFontInfoLoader {
      return mFontFamilyWhitelistActive;
    };
  
@@ -363,8 +371,10 @@ index 04df738989..c7b9f6f182 100644
 +  //
 +  // MaskedFontListAppliesTo: is aFontVisibilityProvider subject to the mask?
 +  // MaskedFontListBlocks: ...and is aLowercaseFamily absent from it?
++  // IsPageLookup: does a page ask, not the browser itself?
 +  static bool MaskedFontListAppliesTo(
 +      FontVisibilityProvider* aFontVisibilityProvider);
++  static bool IsPageLookup(FontVisibilityProvider* aFontVisibilityProvider);
 +  static bool MaskedFontListBlocks(
 +      FontVisibilityProvider* aFontVisibilityProvider,
 +      const nsACString& aLowercaseFamily);

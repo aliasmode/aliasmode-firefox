@@ -57,19 +57,10 @@ MANIFEST = _generator.OUT
 
 # A page reads a file's bytes only through what the file does when loaded: an
 # image's pixels, a stylesheet's rules, a script's side effects. Markup loads as
-# none of those, so only its presence has to match stock.
-PRESENCE_ONLY = (".html", ".xhtml")
-
-# Differences no page can reach, with the reason. The guard fails when one
-# matches stock again, so the list cannot outlive the difference.
-UNREACHABLE_DIFFERENCES = {
-    "chrome/browser/content/browser/parent/ext-browser.js":
-        "disable-extension-newtab.patch; loaded from a page it throws on ChromeUtils "
-        "at line 11, before the patched arrow function",
-    "chrome/browser/content/browser/parent/ext-tabs.js":
-        "disable-extension-newtab.patch; loaded from a page it throws on ChromeUtils "
-        "at line 7, before the patched class",
-}
+# none of those, nor do the texts of the window, so only its presence has to
+# match stock. Not so a script that needs the browser's own objects: a page can
+# put its own in their place first, and then read the source of each function.
+PRESENCE_ONLY = (".html", ".xhtml", ".properties")
 
 # Loaded from a page and asserted against stock Firefox 163.0b7, which keeps the
 # files of chrome://global from pages, unlike 159. Each entry is
@@ -163,11 +154,8 @@ def static_check(binary: Path, manifest: dict, failures: list) -> None:
         problems = [f"MISSING vs stock -- {n}" for n in sorted(stock.keys() - built.keys())]
         problems += [f"EXTRA vs stock -- {n}" for n in sorted(built.keys() - stock.keys())]
         for name in sorted(stock.keys() & built.keys()):
-            differs = built[name] != stock[name] and not name.endswith(PRESENCE_ONLY)
-            if differs and name not in UNREACHABLE_DIFFERENCES:
+            if built[name] != stock[name] and not name.endswith(PRESENCE_ONLY):
                 problems.append(f"CHANGED vs stock -- {name}")
-            elif not differs and name in UNREACHABLE_DIFFERENCES:
-                problems.append(f"matches stock again, drop it from UNREACHABLE_DIFFERENCES -- {name}")
         failures += [f"{key}: {p}" for p in problems]
         if not problems:
             print(f"  ok  {key.split('|', 2)[2]:32} {len(built):>5} files")

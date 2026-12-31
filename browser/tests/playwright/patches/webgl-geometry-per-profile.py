@@ -25,6 +25,9 @@ read into a pixel buffer. With a seed:
   - a picture of a few pixels, where one pixel is many levels of colour, stays
     within the rounding of two machines.
 
+With aliasmode:exactGeometry every picture is the one of the profile without a
+seed, whatever its seed.
+
     python tests/patches/webgl-geometry-per-profile.py
 """
 
@@ -158,13 +161,14 @@ PROBE = """() => {
 }"""
 
 
-def with_seed(options: dict, seed: int | None) -> dict:
+def with_seed(options: dict, seed: int | None, **more) -> dict:
     """The same identity with another canvas seed, or none."""
     options = copy.deepcopy(options)
     env = options["env"]
     keys = sorted((k for k in env if k.startswith("CAMOU_CONFIG_")), key=lambda k: int(k.rsplit("_", 1)[1]))
     config = json.loads("".join(env.pop(k) for k in keys))
     config.pop("aliasmode:canvasSeed")
+    config.update(more)
     if seed is not None:
         config["aliasmode:canvasSeed"] = seed
     env["CAMOU_CONFIG_1"] = json.dumps(config)
@@ -191,6 +195,7 @@ def main() -> int:
                                              main_world_eval=True))
     first, second = probe(options), probe(options)
     other, none = probe(with_seed(options, 7654321)), probe(with_seed(options, None))
+    exact = probe(with_seed(options, 1234567, **{"aliasmode:exactGeometry": True}))
     print(f"  seed 1234567: {json.dumps(first)}")
     print(f"  seed 7654321: {json.dumps(other['scenes'])}")
     print(f"  no seed     : {json.dumps(none)}")
@@ -222,6 +227,9 @@ def main() -> int:
             failures.append(f"a small picture is further from the one without a seed than a rounding: {far} levels")
         if run["again"] != run["scenes"]:
             failures.append(f"a scene drawn again reads back differently: {run['scenes']}, {run['again']}")
+    changed = [name for name in none if exact[name] != none[name]]
+    if changed:
+        failures.append(f"with aliasmode:exactGeometry these are not as without a seed: {changed}")
     if first["scenes"] != second["scenes"]:
         failures.append(f"the same seed draws other scenes on its second launch: {second['scenes']}")
     for name in first["scenes"]:

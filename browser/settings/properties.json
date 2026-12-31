@@ -47,6 +47,7 @@
   { "property": "aliasmode:windowBadge", "type": "str" },
   { "property": "aliasmode:fontsDir", "type": "str" },
   { "property": "aliasmode:canvasSeed", "type": "uint" },
+  { "property": "aliasmode:exactGeometry", "type": "bool" },
   { "property": "aliasmode:textSeed", "type": "uint" },
   { "property": "aliasmode:webrtcFakeIce", "type": "bool" },
   { "property": "aliasmode:closedLoopbackPorts", "type": "str" },
@@ -85,7 +86,7 @@
   { "property": "input:windowsKeyboard", "type": "bool" },
   { "property": "allowMainWorld", "type": "bool" },
   { "property": "disableWorldIsolation", "type": "bool" },
-  { "property": "allowAddonNewtab", "type": "bool" },
+  { "property": "allowAddonNewtab", "type": "bool", "removed": "163.0-beta.43" },
   { "property": "forceScopeAccess", "type": "bool" },
 
   { "property": "instantAnimations", "type": "bool" },

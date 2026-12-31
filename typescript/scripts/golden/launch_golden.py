@@ -334,7 +334,7 @@ scenario('block_all', fingerprint=FP['windows'], os='windows', block_images=True
 scenario('block_all_ikwid', fingerprint=FP['windows'], os='windows', block_images=True, block_webrtc=True,
          block_webgl=True, disable_coop=True, i_know_what_im_doing=True)
 scenario('allow_webgl_false', fingerprint=FP['linux'], os='linux', allow_webgl=False)
-scenario('flags', fingerprint=FP['macos'], os='macos', main_world_eval=True, allow_addon_new_tab=True,
+scenario('flags', fingerprint=FP['macos'], os='macos', main_world_eval=True,
          enable_cache=True, args=['--foo', '--bar=1'], firefox_user_prefs={'my.pref': 'x', 'ui.useOverlayScrollbars': 0,
                                                                           'intl.locale.requested': 'de-DE'})
 scenario('ff_version', fingerprint=FP['windows'], os='windows', ff_version=140)

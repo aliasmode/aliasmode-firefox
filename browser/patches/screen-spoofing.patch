@@ -441,7 +441,7 @@ index 1587fcffd8..4b1952bc5d 100644
    if (aDocument.ShouldResistFingerprinting(RFPTarget::CSSDeviceSize)) {
      return GetSize(aDocument);
    }
-@@ -171,6 +195,27 @@ int32_t Gecko_MediaFeatures_GetColorDepth(const Document* aDocument) {
+@@ -171,6 +195,31 @@ int32_t Gecko_MediaFeatures_GetColorDepth(const Document* aDocument) {
      return 0;
    }
  
@@ -454,22 +454,26 @@ index 1587fcffd8..4b1952bc5d 100644
 +  // matched the real panel, a pair no real Firefox produces. Per-context
 +  // override wins over the global config, then colorDepth, then pixelDepth --
 +  // the order nsScreen::PixelDepth uses. Runs before the RFP early-return
-+  // below, since Camoufox runs with ResistFingerprinting enabled.
-+  if (uint32_t d = 0; ScreenDimensionManager::GetColorDepth(
-+          RoverfoxStorageManager::UserContextId(aDocument), d)) {
-+    return static_cast<int32_t>(d) / 3;
-+  }
-+  if (auto value = MaskConfig::GetUint32("screen.colorDepth")) {
-+    return static_cast<int32_t>(value.value()) / 3;
-+  }
-+  if (auto value = MaskConfig::GetUint32("screen.pixelDepth")) {
-+    return static_cast<int32_t>(value.value()) / 3;
++  // below, since Camoufox runs with ResistFingerprinting enabled. A document
++  // that is not rendered, as in a frame with display: none, has 24 on any
++  // screen.
++  if (GetDeviceContextFor(aDocument)) {
++    if (uint32_t d = 0; ScreenDimensionManager::GetColorDepth(
++            RoverfoxStorageManager::UserContextId(aDocument), d)) {
++      return static_cast<int32_t>(d) / 3;
++    }
++    if (auto value = MaskConfig::GetUint32("screen.colorDepth")) {
++      return static_cast<int32_t>(value.value()) / 3;
++    }
++    if (auto value = MaskConfig::GetUint32("screen.pixelDepth")) {
++      return static_cast<int32_t>(value.value()) / 3;
++    }
 +  }
 +
    // Use depth of 24 when resisting fingerprinting, or when we're not being
    // rendered.
    int32_t depth = 24;
-@@ -390,6 +435,14 @@ StyleDynamicRange Gecko_MediaFeatures_VideoDynamicRange(
+@@ -390,6 +439,14 @@ StyleDynamicRange Gecko_MediaFeatures_VideoDynamicRange(
    if (aDocument->ShouldResistFingerprinting(RFPTarget::CSSVideoDynamicRange)) {
      return StyleDynamicRange::Standard;
    }

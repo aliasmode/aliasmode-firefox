@@ -15,6 +15,9 @@ rule of WebGL (webgl-geometry-per-profile.py), with the same amounts. With a see
     second launch and differently for another seed (no cross-profile link);
   - a picture of a few pixels stays within the rounding of two computers.
 
+With aliasmode:exactGeometry every picture is the one of the profile without a
+seed.
+
 Needs an adapter: on Linux a Vulkan driver, for example Mesa's lavapipe or the
 SwiftShader of a Chromium (VK_DRIVER_FILES names its .json file).
 
@@ -189,13 +192,13 @@ class Page(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def probe(url, seed):
+def probe(url, seed, **more):
     from playwright.sync_api import sync_playwright
 
     # Firefox reads these prefs once, before Playwright's own arrive.
     prefs = {"dom.webgpu.enabled": True, "gfx.webgpu.ignore-blocklist": True}
     env = {**os.environ, "CAMOU_PREFS_1": json.dumps(prefs),
-           "CAMOU_CONFIG_1": json.dumps({"aliasmode:canvasSeed": seed} if seed else {})}
+           "CAMOU_CONFIG_1": json.dumps({"aliasmode:canvasSeed": seed, **more} if seed else {})}
     with sync_playwright() as p:
         browser = p.firefox.launch(executable_path=str(resolve_binary()), headless=True, env=env)
         try:
@@ -216,6 +219,7 @@ def main() -> int:
         print("SKIP: no WebGPU adapter on this computer")
         return 0
     first, second, other = probe(url, 2), probe(url, 2), probe(url, 13)
+    exact = probe(url, 2, **{"aliasmode:exactGeometry": True})
     failures = []
     for name, run in (("no seed", none), ("seed 2", first), ("seed 13", other)):
         print(f"  {name}: {json.dumps(run)}")
@@ -232,6 +236,8 @@ def main() -> int:
         if max(far.values()) > 1:
             failures.append(f"{name}: a small picture is further from the one without a seed than a rounding: {far} levels")
     if not failures:
+        if exact != none:
+            failures.append(f"with aliasmode:exactGeometry the pictures are not those without a seed: {exact}")
         if first["scenes"] != second["scenes"]:
             failures.append(f"the same seed draws other scenes on its second launch: {second['scenes']}")
         for scene in none["scenes"]:

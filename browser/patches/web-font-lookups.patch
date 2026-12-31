@@ -1,10 +1,11 @@
 diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList.cpp
 --- a/gfx/thebes/gfxPlatformFontList.cpp
 +++ b/gfx/thebes/gfxPlatformFontList.cpp
-@@ -928,6 +928,20 @@
+@@ -942,6 +942,20 @@ bool gfxPlatformFontList::MaskedFontListBlocks(
+              aLowercaseFamily.BeginReading(), aLowercaseFamily.Length()));
  }
  
- /* static */
++/* static */
 +bool gfxPlatformFontList::HidesDotFamilyName(
 +    FontVisibilityProvider* aFontVisibilityProvider,
 +    const nsACString& aLowercaseFamily) {
@@ -13,16 +14,15 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
 +  // its own path.
 +  return false;
 +#else
-+  return aFontVisibilityProvider && !aFontVisibilityProvider->IsChrome() &&
++  return IsPageLookup(aFontVisibilityProvider) &&
 +         StringBeginsWith(aLowercaseFamily, "."_ns);
 +#endif
 +}
 +
-+/* static */
+ /* static */
  already_AddRefed<nsIFile> gfxPlatformFontList::FontPackDir() {
    // The engine package carries no fonts of other OSes; the app keeps them in
-   // its own data folder, which survives app updates, and passes the folder of
-@@ -1827,7 +1841,8 @@
+@@ -1842,7 +1856,8 @@ bool gfxPlatformFontList::FindAndAddFamiliesLocked(
                                : FontVisibility::User;
  
    // Camoufox: content only ever resolves families from the spoofed font list.
