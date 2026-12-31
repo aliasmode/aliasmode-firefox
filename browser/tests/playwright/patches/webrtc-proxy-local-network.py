@@ -6,7 +6,9 @@ through a proxy: no host candidate, and no connection even between two peers on
 this machine, where stock Firefox connects. webrtc-proxy-local-network.patch
 keeps the UDP host sockets; webrtc-proxy-no-udp.patch lets nothing they send
 leave this host, so nothing goes around the proxy, and a page's two peer
-connections still connect over this host's own address.
+connections still connect over this host's own address. They reach no other
+browser on this host (zzz-webrtc-port-sequence.patch): a site with an account in
+each of two profiles could connect them, and so know that they share a computer.
 
 The page is served by a one-file HTTP proxy, so the browser loads it through a
 proxy. No packet reaches the STUN server.
@@ -14,6 +16,8 @@ proxy. No packet reaches the STUN server.
 What PASS means, in AliasMode (ci/tribal-rules.yml: no-made-up-srflx; the page
 sees the network of the proxy's exit):
     * the page sees mDNS host candidates, and its two peer connections connect;
+    * two tabs of one browser connect when they know this host's address and each
+      other's ports, but not with a tab of another browser, behind a proxy or not;
     * against one of Google's public STUN servers, gathering ends with one srflx,
       the identity's address as that server maps it, in the page and in the
       about:blank, srcdoc and blob: frames it creates;
@@ -26,11 +30,12 @@ sees the network of the proxy's exit):
 """
 
 import asyncio
+import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from helpers import PUBLIC_STUN, resolve_binary  # noqa: E402
+from helpers import PUBLIC_STUN, own_address, resolve_binary  # noqa: E402
 
 SPOOFED_IP = "203.0.113.9"
 NO_STUN = "stun:192.0.2.1:3478"
@@ -60,6 +65,27 @@ LOOPBACK = """async () => {
   const message = await received;
   a.close(); b.close();
   return {message, hosts};
+}"""
+
+# One end of a connection between two pages: makes its description, or takes the
+# other end's and, on the side that asked, says whether a message came through.
+PEER = """async (description) => {
+  const asks = !description, peer = window.peer ??= new RTCPeerConnection();
+  if (asks) {
+    window.message = new Promise(resolve => {
+      peer.createDataChannel('probe').onmessage = m => resolve(m.data);
+      peer.oniceconnectionstatechange = () => peer.iceConnectionState === 'failed' && resolve('failed');
+      setTimeout(() => resolve('timeout'), 30000);
+    });
+  } else {
+    peer.ondatachannel = e => { e.channel.onopen = () => e.channel.send('ping'); };
+    await peer.setRemoteDescription(description);
+    if (description.type === 'answer') return window.message;
+  }
+  const gathered = new Promise(resolve => { peer.onicecandidate = e => e.candidate || resolve(); });
+  await peer.setLocalDescription();
+  await gathered;
+  return peer.localDescription.toJSON();
 }"""
 
 # `where` is "top", or the kind of same-origin frame whose RTCPeerConnection
@@ -123,18 +149,36 @@ async def serve_proxy(reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     writer.close()
 
 
+async def connect(asking, answering) -> str:
+    """What the asking page hears from the other, when each knows this host's address and the other's port."""
+    def found(description: dict) -> dict:
+        return {**description, "sdp": re.sub(r"[0-9a-f-]{36}\.local", own_address(), description["sdp"])}
+
+    offer = await asking.evaluate(PEER, None)
+    answer = await answering.evaluate(PEER, found(offer))
+    return await asking.evaluate(PEER, found(answer))
+
+
 async def main() -> int:
     from camoufox.async_api import AsyncCamoufox
 
     proxy = await asyncio.start_server(serve_proxy, "127.0.0.1", 0)
     port = proxy.sockets[0].getsockname()[1]
 
-    async with AsyncCamoufox(headless=True, os="linux", config={"webrtc:ipv4": SPOOFED_IP},
-                             proxy={"server": f"http://127.0.0.1:{port}"}, geoip=False,
-                             i_know_what_im_doing=True,
-                             executable_path=str(resolve_binary())) as browser:
+    launch = dict(headless=True, os="linux", geoip=False, i_know_what_im_doing=True, executable_path=str(resolve_binary()))
+    proxied = dict(config={"webrtc:ipv4": SPOOFED_IP}, proxy={"server": f"http://127.0.0.1:{port}"}, **launch)
+
+    async def page_of(browser):
         page = await browser.new_page()
         await page.goto("http://parity.test/")
+        return page
+
+    async with AsyncCamoufox(**proxied) as browser, AsyncCamoufox(**proxied) as other, AsyncCamoufox(**launch) as direct:
+        page = await page_of(browser)
+        same_browser = await connect(page, await page_of(browser))
+        other_browser = await connect(await page_of(browser), await page_of(other))
+        direct_browser = await connect(await page_of(browser), await direct.new_page())
+        from_direct = await connect(await direct.new_page(), await page_of(browser))
         loopback = await page.evaluate(LOOPBACK)
         no_server = await page.evaluate(NO_SERVER)
         gathers = {where: await page.evaluate(GATHER, [PUBLIC_STUN, where]) for where in FRAMES}
@@ -143,6 +187,10 @@ async def main() -> int:
 
     checks = [
         ("peers on this machine connect", loopback["message"] == "ping", loopback["message"]),
+        ("two tabs of one browser connect", same_browser == "ping", same_browser),
+        ("a tab of another browser behind a proxy does not", other_browser == "failed", other_browser),
+        ("nor one of a browser without a proxy", direct_browser == "failed", direct_browser),
+        ("nor when that one asks", from_direct == "failed", from_direct),
         ("mDNS host candidates surface",
          bool(loopback["hosts"]) and all(".local " in c for c in loopback["hosts"]), loopback["hosts"]),
     ]

@@ -5,6 +5,9 @@ page that two profiles share it. So behind a proxy, where these sockets send
 only to this host, each has a port of the identity's own as its name, and the
 main process puts the real one in its place. Nothing binds a port of our choice
 there: the Windows firewall asks the user about that.
+On every host the main process lets such a socket send to, and hear from, the
+others of this browser only. A page that knows this host's address and a port
+could connect two profiles behind two proxies otherwise.
 Needs MaskConfig::NextEphemeralPort (additions/camoucfg/MaskConfig.hpp).
 
 diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp
@@ -32,6 +35,15 @@ diff --git a/dom/media/webrtc/jsapi/PeerConnectionImpl.cpp b/dom/media/webrtc/js
 diff --git a/dom/media/webrtc/transport/nr_socket_prsock.cpp b/dom/media/webrtc/transport/nr_socket_prsock.cpp
 --- a/dom/media/webrtc/transport/nr_socket_prsock.cpp
 +++ b/dom/media/webrtc/transport/nr_socket_prsock.cpp
+@@ -1465,7 +1465,7 @@ void NrUdpSocketIpc::create_i(const nsACString& host, const uint16_t port) {
+   // XXX bug 1126232 - don't use null Principal!
+   if (NS_FAILED(socket_child_->Bind(proxy, nullptr, host, port,
+                                     /* addressReuse = */ false,
+-                                    /* loopback = */ false,
++                                    /* loopback = */ host_only_,
+                                     /* recv buffer size */ minBuffSize,
+                                     /* send buffer size */ minBuffSize))) {
+     err_ = true;
 @@ -1597,6 +1597,7 @@ int NrSocketBase::CreateSocket(
    int r, _status;
    uint16_t port = 0;
@@ -77,16 +89,17 @@ diff --git a/dom/media/webrtc/transport/nr_socket_prsock.cpp b/dom/media/webrtc/
 diff --git a/dom/network/UDPSocketParent.cpp b/dom/network/UDPSocketParent.cpp
 --- a/dom/network/UDPSocketParent.cpp
 +++ b/dom/network/UDPSocketParent.cpp
-@@ -4,6 +4,8 @@
+@@ -4,6 +4,9 @@
  
  #include "UDPSocketParent.h"
  
++#include <algorithm>
 +#include <map>
 +
  #include "UDPSocket.h"
  #include "mozilla/dom/ContentParent.h"
  #include "mozilla/ipc/InputStreamUtils.h"
-@@ -18,6 +20,7 @@
+@@ -18,6 +21,7 @@
  #include "nsNetCID.h"
  #include "nsProxyRelease.h"
  #include "nsThreadUtils.h"
@@ -94,21 +107,22 @@ diff --git a/dom/network/UDPSocketParent.cpp b/dom/network/UDPSocketParent.cpp
  #include "transport/runnable_utils.h"
  
  namespace mozilla {
-@@ -26,6 +29,27 @@ using namespace net;
+@@ -26,6 +30,28 @@ using namespace net;
  
  namespace dom {
  
 +// AliasMode: whether the port a page's process asks for is only a name for its
 +// socket. On Windows a bind to a port of our choice makes the firewall ask the
-+// user, so the kernel picks the real one. The sockets that ask for a port send
-+// only to this host (NrSocketBase::CreateSocket) and know each other by name.
++// user, so the kernel picks the real one.
 +#if defined(XP_WIN)
 +static constexpr bool kPortsAreNames = true;
 +#else
 +static constexpr bool kPortsAreNames = false;
 +#endif
 +
-+// AliasMode: the real port of each name. For the background thread only.
++// AliasMode: the sockets of calls behind a proxy: the real port of each, by the
++// port that pages know. They reach each other and nothing else, or a page could
++// connect two profiles of one computer. For the background thread only.
 +static std::map<uint16_t, uint16_t>& RealPorts() {
 +  static std::map<uint16_t, uint16_t> sPorts;
 +  return sPorts;
@@ -122,14 +136,16 @@ diff --git a/dom/network/UDPSocketParent.cpp b/dom/network/UDPSocketParent.cpp
  NS_IMPL_ISUPPORTS(UDPSocketParent, nsIUDPSocketListener)
  
  UDPSocketParent::UDPSocketParent(PBackgroundParent* aManager)
-@@ -80,9 +104,11 @@ mozilla::ipc::IPCResult UDPSocketParent::RecvBind(
+@@ -80,9 +106,13 @@ mozilla::ipc::IPCResult UDPSocketParent::RecvBind(
    UDPSOCKET_LOG(("%s: %s:%u", __FUNCTION__, aAddressInfo.addr().get(),
                   aAddressInfo.port()));
  
 -  if (NS_FAILED(BindInternal(aAddressInfo.addr(), aAddressInfo.port(),
 -                             aAddressReuse, aLoopback, recvBufferSize,
 -                             sendBufferSize))) {
-+  const uint16_t name = kPortsAreNames && mFilter ? aAddressInfo.port() : 0;
++  // AliasMode: a call behind a proxy asks for loopback (NrUdpSocketIpc).
++  const bool proxied = mFilter && aLoopback;
++  const uint16_t name = kPortsAreNames && proxied ? aAddressInfo.port() : 0;
 +  if ((name && RealPorts().count(name)) ||
 +      NS_FAILED(BindInternal(aAddressInfo.addr(),
 +                             name ? 0 : aAddressInfo.port(), aAddressReuse,
@@ -137,34 +153,37 @@ diff --git a/dom/network/UDPSocketParent.cpp b/dom/network/UDPSocketParent.cpp
      FireInternalError(__LINE__);
      return IPC_OK();
    }
-@@ -101,6 +127,10 @@ mozilla::ipc::IPCResult UDPSocketParent::RecvBind(
+@@ -101,6 +131,11 @@ mozilla::ipc::IPCResult UDPSocketParent::RecvBind(
      FireInternalError(__LINE__);
      return IPC_OK();
    }
-+  if (name) {
-+    RealPorts()[name] = port;
-+    mPortName = port = name;
++  if (proxied) {
++    mPortName = name ? name : port;
++    RealPorts()[mPortName] = port;
++    port = mPortName;
 +  }
  
    UDPSOCKET_LOG(
        ("%s: SendCallbackOpened: %s:%u", __FUNCTION__, addr.get(), port));
-@@ -371,7 +401,14 @@ void UDPSocketParent::Send(const nsTArray<uint8_t>& aData,
+@@ -371,7 +406,16 @@ void UDPSocketParent::Send(const nsTArray<uint8_t>& aData,
        break;
      }
      case UDPSocketAddr::TNetAddr: {
 -      const NetAddr& addr(aAddr.get_NetAddr());
 +      NetAddr addr(aAddr.get_NetAddr());
-+      uint16_t port;
-+      if (mPortName && NS_SUCCEEDED(addr.GetPort(&port))) {
-+        if (const auto real = RealPorts().find(port);
-+            real != RealPorts().end()) {
-+          SetPort(addr, real->second);
++      if (mPortName) {
++        uint16_t port = 0;
++        (void)addr.GetPort(&port);
++        const auto real = RealPorts().find(port);
++        if (real == RealPorts().end()) {
++          return;
 +        }
++        SetPort(addr, real->second);
 +      }
        rv = mSocket->SendWithAddress(&addr, aData.Elements(), aData.Length(),
                                      &count);
        break;
-@@ -475,6 +512,9 @@ void UDPSocketParent::ActorDestroy(ActorDestroyReason why) {
+@@ -475,6 +519,9 @@ void UDPSocketParent::ActorDestroy(ActorDestroyReason why) {
      mSocket->Close();
    }
    mSocket = nullptr;
@@ -174,22 +193,23 @@ diff --git a/dom/network/UDPSocketParent.cpp b/dom/network/UDPSocketParent.cpp
  }
  
  // nsIUDPSocketListener
-@@ -494,6 +534,14 @@ UDPSocketParent::OnPacketReceived(nsIUDPSocket* aSocket,
+@@ -494,6 +541,15 @@ UDPSocketParent::OnPacketReceived(nsIUDPSocket* aSocket,
    aMessage->GetFromAddr(getter_AddRefs(fromAddr));
    fromAddr->GetPort(&port);
    fromAddr->GetAddress(ip);
 +  if (mPortName) {
-+    for (const auto& [name, real] : RealPorts()) {
-+      if (real == port) {
-+        port = name;
-+        break;
-+      }
++    const auto sender = std::find_if(
++        RealPorts().begin(), RealPorts().end(),
++        [port](const auto& entry) { return entry.second == port; });
++    if (sender == RealPorts().end()) {
++      return NS_OK;
 +    }
++    port = sender->first;
 +  }
  
    nsCString data;
    aMessage->GetData(data);
-@@ -506,6 +554,7 @@ UDPSocketParent::OnPacketReceived(nsIUDPSocket* aSocket,
+@@ -506,6 +562,7 @@ UDPSocketParent::OnPacketReceived(nsIUDPSocket* aSocket,
      bool allowed;
      mozilla::net::NetAddr addr;
      fromAddr->GetNetAddr(&addr);
@@ -204,8 +224,8 @@ diff --git a/dom/network/UDPSocketParent.h b/dom/network/UDPSocketParent.h
    nsCOMPtr<nsISocketFilter> mFilter;
    nsCOMPtr<nsIPrincipal> mPrincipal;
    UDPAddressInfo mAddress;
-+  // AliasMode: the port the page's process knows this socket by, when that is
-+  // not its real one, else 0.
++  // AliasMode: the port pages know this socket by, when it belongs to a call
++  // behind a proxy, else 0.
 +  uint16_t mPortName = 0;
  };
  

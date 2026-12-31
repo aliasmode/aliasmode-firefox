@@ -91,7 +91,7 @@ upstream patches because their context is the fully patched tree.
 | `linux-own-avcodec.patch` | (no key; on Linux without the system's FFmpeg, AAC, H.264 and HEVC and the H.264 encoder come from `libaliasmode-avcodec.so` beside libxul, which `scripts/build-avcodec.sh` builds for the package) |
 | `zz-native-line-endings.patch` | `navigator.platform` (the line break a page reads as native is its context's OS's, CRLF for Windows and LF for macOS and Linux, where stock writes the build's `NS_LINEBREAK`: Blob and File with endings `native`, in windows and workers, `Selection.toString()`, `XMLSerializer` and `XMLHttpRequest.send(document)`, and a dragged selection's or node's text. A copy to the clipboard keeps the host's, because a paste reaches a page with LF on every OS (Windows converts it back on read); needs `navigator-spoofing.patch`'s `NavigatorManager::GetSpoofedOS`) |
 | `zz-window-menu-bar.patch` | `navigator.platform` (a macOS identity off a Mac reads its windows below the menu bar; needs `zz-stock-cost-parity.patch`'s `nsScreen::CamouSpoofed`) |
-| `zzz-webrtc-port-sequence.patch` | `navigator.platform` (a Windows identity binds WebRTC ports in sequence; on a Windows host behind a proxy the port is a name that `UDPSocketParent` puts the real one behind; needs `MaskConfig::NextEphemeralPort`) |
+| `zzz-webrtc-port-sequence.patch` | `navigator.platform` (a Windows identity binds WebRTC ports in sequence; on a Windows host behind a proxy the port is a name that `UDPSocketParent` puts the real one behind; on every host it lets a socket behind a proxy reach only the others of this browser; needs `MaskConfig::NextEphemeralPort`) |
 | `zzzz-webrtc-exit-network.patch` | `webrtc:ipv4`, `webrtc:ipv6`, `aliasmode:webrtcFakeIce` (what WebRTC's sockets show of the exit's network behind a proxy; needs `webrtc-proxy-no-udp.patch`) |
 | `zzz-identity-font-names.patch` | `navigator.platform`, `aliasmode:fontsDir` (names, faces, weights and default font of the claimed OS; needs `font-pack-dir.patch`) |
 | `zzz-identity-font-numbers.patch` | `navigator.platform` (font metrics, simulated bold, glyph boxes and the character table of a font by the rules of the claimed OS; needs `zzz-identity-font-names.patch`) |
@@ -181,8 +181,9 @@ one before:
   one never gathers around its proxy.
 - `webrtc-proxy-local-network.patch` keeps UDP host sockets behind a proxy and
   limits them to the local network (`NrSocketBase::RefusesDestination`).
-- `webrtc-proxy-no-udp.patch` limits them to this host, keeps mDNS names in the
-  browser, and leaves a srflx or relay address gathered through the proxy as it
+- `webrtc-proxy-no-udp.patch` limits them to this host
+  (`zzz-webrtc-port-sequence.patch`: to the sockets of this browser), keeps mDNS
+  names in the browser, and leaves a srflx or relay address gathered through the proxy as it
   is, because a page's own server already saw it. A TURN connection over TCP
   resolves its proxy with the tab's load info, so Juggler's per-context proxy
   filter picks that context's proxy.
