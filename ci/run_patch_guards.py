@@ -44,6 +44,7 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
         "canvas-encode-key-per-launch",
         "canvas-readback-round-trips",
         "claimed-processor-nan",
+        "clock-offset",
         "context-app-version",
         "context-font-local-routes",
         "context-http-user-agent",

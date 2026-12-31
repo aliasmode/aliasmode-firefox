@@ -1,0 +1,287 @@
+AliasMode: the clock of a profile is ahead of the computer's by its own amount.
+
+A site that compares its own time with the page's learns the error of the
+computer's clock, to a few milliseconds. All profiles on a computer had the same
+one. With "clock:offset" (milliseconds, may be negative) the browser lives as on
+a computer whose clock is set that much ahead: Date and Temporal, everything
+that takes the time from PR_Now() (performance.timeOrigin, cookies, new files,
+document.lastModified, the certificates of a call), the statistics and the NTP
+times of a call, the validity of certificates, the time in a license request, in
+an NTLM sign-in and in the track IDs of a recorded WebM file. A file from the
+disk has the time of the computer's clock and gets the same difference where a
+page reads it.
+Durations, timers and time zones are not touched. Without the key nothing
+changes.
+
+diff --git a/dom/file/FileBlobImpl.cpp b/dom/file/FileBlobImpl.cpp
+--- a/dom/file/FileBlobImpl.cpp
++++ b/dom/file/FileBlobImpl.cpp
+@@ -5,6 +5,7 @@
+ #include "FileBlobImpl.h"
+ 
+ #include "BaseBlobImpl.h"
++#include "ClockOffset.h"
+ #include "mozilla/SlicedInputStream.h"
+ #include "mozilla/dom/WorkerPrivate.h"
+ #include "mozilla/dom/WorkerRunnable.h"
+@@ -260,7 +261,8 @@ int64_t FileBlobImpl::GetLastModified(Er
+       return 0;
+     }
+ 
+-    mLastModified.emplace(int64_t(msecs));
++    // AliasMode: the disk has the time of the computer's clock.
++    mLastModified.emplace(int64_t(msecs) + ClockOffsetMs());
+   }
+ 
+   return mLastModified.value();
+diff --git a/dom/media/gmp/ChromiumCDMChild.cpp b/dom/media/gmp/ChromiumCDMChild.cpp
+--- a/dom/media/gmp/ChromiumCDMChild.cpp
++++ b/dom/media/gmp/ChromiumCDMChild.cpp
+@@ -19,6 +19,7 @@
+ #include "mozilla/ScopeExit.h"
+ #include "nsPrintfCString.h"
+ #include "nsReadableUtils.h"
++#include "prtime.h"
+ 
+ namespace mozilla::gmp {
+ 
+@@ -194,7 +195,8 @@ void ChromiumCDMChild::SetTimer(int64_t
+ }
+ 
+ cdm::Time ChromiumCDMChild::GetCurrentWallTime() {
+-  return base::Time::Now().ToDoubleT();
++  // AliasMode: a license request carries it, so it is the profile's time.
++  return double(PR_Now()) / PR_USEC_PER_SEC;
+ }
+ 
+ template <typename MethodType, typename... ParamType>
+diff --git a/js/src/vm/Time.cpp b/js/src/vm/Time.cpp
+--- a/js/src/vm/Time.cpp
++++ b/js/src/vm/Time.cpp
+@@ -12,6 +12,7 @@
+ #include <string.h>
+ #include <time.h>
+ 
++#include "ClockOffset.h"
+ #include "jstypes.h"
+ 
+ #ifdef XP_WIN
+@@ -31,7 +32,8 @@ int64_t js::PRMJ_Now() {
+   MOZ_ALWAYS_TRUE(clock_gettime(CLOCK_REALTIME, &ts) == 0);
+ 
+   return int64_t(ts.tv_sec) * PRMJ_USEC_PER_SEC +
+-         int64_t(ts.tv_nsec / PRMJ_NSEC_PER_USEC);
++         int64_t(ts.tv_nsec / PRMJ_NSEC_PER_USEC) +
++         ClockOffsetMs() * PRMJ_USEC_PER_MSEC;  // AliasMode: as in PR_Now()
+ }
+ 
+ #elif defined(XP_WIN)
+@@ -53,7 +55,8 @@ static int64_t FileTimeToUnixMicrosecond
+ int64_t js::PRMJ_Now() {
+   FILETIME ft;
+   GetSystemTimePreciseAsFileTime(&ft);
+-  return FileTimeToUnixMicroseconds(ft);
++  // AliasMode: with the offset of the profile's clock, as in PR_Now().
++  return FileTimeToUnixMicroseconds(ft) + ClockOffsetMs() * PRMJ_USEC_PER_MSEC;
+ }
+ #endif
+ 
+diff --git a/media/libmkv/WebMElement.c b/media/libmkv/WebMElement.c
+--- a/media/libmkv/WebMElement.c
++++ b/media/libmkv/WebMElement.c
+@@ -11,7 +11,8 @@
+ #include <stdio.h>
+ #include <stdint.h>
+ #include <stdlib.h>
+-#include <time.h>
++
++#include "prtime.h"
+ 
+ #define kVorbisPrivateMaxSize  4000
+ #define UInt64 uint64_t
+@@ -47,7 +48,8 @@ void writeSimpleBlock(EbmlGlobal *glob,
+ }
+ 
+ static UInt64 generateTrackID(unsigned int trackNumber) {
+-  UInt64 t = time(NULL) * trackNumber;
++  // AliasMode: a page can read this time out of the ID.
++  UInt64 t = PR_Now() / PR_USEC_PER_SEC * trackNumber;
+   UInt64 r = rand();
+   r = r << 32;
+   r +=  rand();
+diff --git a/netwerk/cache2/CacheFileContextEvictor.cpp b/netwerk/cache2/CacheFileContextEvictor.cpp
+--- a/netwerk/cache2/CacheFileContextEvictor.cpp
++++ b/netwerk/cache2/CacheFileContextEvictor.cpp
+@@ -11,6 +11,7 @@
+ #include "CacheIndexIterator.h"
+ #include "CacheLog.h"
+ #include "CacheObserver.h"
++#include "ClockOffset.h"
+ #include "LoadContextInfo.h"
+ #include "mozilla/Base64.h"
+ #include "mozilla/Components.h"
+@@ -135,7 +136,8 @@ nsresult CacheFileContextEvictor::AddCon
+     mEntries.AppendElement(WrapUnique(entry));
+   }
+ 
+-  entry->mTimeStamp = PR_Now() / PR_USEC_PER_MSEC;
++  // AliasMode: compared with times of files, which have the computer's clock.
++  entry->mTimeStamp = PR_Now() / PR_USEC_PER_MSEC - ClockOffsetMs();
+ 
+   PersistEvictionInfoToDisk(aLoadContextInfo, aPinned, aOrigin, aBaseDomain);
+ 
+diff --git a/nsprpub/pr/src/md/unix/unix.c b/nsprpub/pr/src/md/unix/unix.c
+--- a/nsprpub/pr/src/md/unix/unix.c
++++ b/nsprpub/pr/src/md/unix/unix.c
+@@ -3,6 +3,7 @@
+  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+ 
+ #include "primpl.h"
++#include "ClockOffset.h"
+ 
+ #include <string.h>
+ #include <signal.h>
+@@ -2926,7 +2927,8 @@ PR_Now(void)
+     LL_I2L(us, tv.tv_usec);
+     LL_MUL(s, s, s2us);
+     LL_ADD(s, s, us);
+-    return s;
++    /* AliasMode: the clock of the profile. */
++    return s + ClockOffsetMs() * PR_USEC_PER_MSEC;
+ }
+ 
+ #if defined(_MD_INTERVAL_USE_GTOD)
+diff --git a/nsprpub/pr/src/md/windows/ntmisc.c b/nsprpub/pr/src/md/windows/ntmisc.c
+--- a/nsprpub/pr/src/md/windows/ntmisc.c
++++ b/nsprpub/pr/src/md/windows/ntmisc.c
+@@ -8,6 +8,7 @@
+  */
+ 
+ #include "primpl.h"
++#include "ClockOffset.h"
+ #include <math.h> /* for fabs() */
+ #include <windows.h>
+ 
+@@ -324,7 +325,8 @@ PR_Now(void)
+     GetSystemTime(&st);
+     SystemTimeToFileTime(&st, &ft);
+     _PR_FileTimeToPRTime(&ft, &prt);
+-    return prt;
++    /* AliasMode: the clock of the profile. */
++    return prt + ClockOffsetMs() * PR_USEC_PER_MSEC;
+ }
+ 
+ #endif
+diff --git a/security/manager/ssl/nsNTLMAuthModule.cpp b/security/manager/ssl/nsNTLMAuthModule.cpp
+--- a/security/manager/ssl/nsNTLMAuthModule.cpp
++++ b/security/manager/ssl/nsNTLMAuthModule.cpp
+@@ -27,6 +27,7 @@
+ #include "nsUnicharUtils.h"
+ #include "pk11pub.h"
+ #include "prsystem.h"
++#include "prtime.h"
+ 
+ static mozilla::LazyLogModule sNTLMLog("NTLM");
+ 
+@@ -677,8 +678,7 @@ static nsresult GenerateType3Msg(const n
+ 
+     memset(ntlmv2_blob1, 0, NTLMv2_BLOB1_LEN);
+ 
+-    time_t unix_time;
+-    uint64_t nt_time = time(&unix_time);
++    uint64_t nt_time = PR_Now() / PR_USEC_PER_SEC;
+     nt_time += 11644473600LL;     // Number of seconds betwen 1601 and 1970
+     nt_time *= 1000 * 1000 * 10;  // Convert seconds to 100 ns units
+ 
+diff --git a/security/nss/lib/mozpkix/lib/pkixtime.cpp b/security/nss/lib/mozpkix/lib/pkixtime.cpp
+--- a/security/nss/lib/mozpkix/lib/pkixtime.cpp
++++ b/security/nss/lib/mozpkix/lib/pkixtime.cpp
+@@ -25,46 +25,15 @@
+ #include "mozpkix/Time.h"
+ #include "mozpkix/pkixutil.h"
+ 
+-#ifdef _WINDOWS
+-#ifdef _MSC_VER
+-#pragma warning(push, 3)
+-#endif
+-#include "windows.h"
+-#ifdef _MSC_VER
+-#pragma warning(pop)
+-#endif
+-#else
+-#include "sys/time.h"
+-#endif
++#include "prtime.h"
+ 
+ namespace mozilla { namespace pkix {
+ 
+ Time
+ Now()
+ {
+-  uint64_t seconds;
+-
+-#ifdef _WINDOWS
+-  // "Contains a 64-bit value representing the number of 100-nanosecond
+-  // intervals since January 1, 1601 (UTC)."
+-  //   - http://msdn.microsoft.com/en-us/library/windows/desktop/ms724284(v=vs.85).aspx
+-  FILETIME ft;
+-  GetSystemTimeAsFileTime(&ft);
+-  uint64_t ft64 = (static_cast<uint64_t>(ft.dwHighDateTime) << 32) |
+-                  ft.dwLowDateTime;
+-  seconds = (DaysBeforeYear(1601) * Time::ONE_DAY_IN_SECONDS) +
+-            ft64 / (1000u * 1000u * 1000u / 100u);
+-#else
+-  // "The gettimeofday() function shall obtain the current time, expressed as
+-  // seconds and microseconds since the Epoch."
+-  //   - http://pubs.opengroup.org/onlinepubs/009695399/functions/gettimeofday.html
+-  timeval tv;
+-  (void) gettimeofday(&tv, nullptr);
+-  seconds = (DaysBeforeYear(1970) * Time::ONE_DAY_IN_SECONDS) +
+-            static_cast<uint64_t>(tv.tv_sec);
+-#endif
+-
+-  return TimeFromElapsedSecondsAD(seconds);
++  // AliasMode: the clock that pages and NSS have, with the profile's offset.
++  return TimeFromEpochInSeconds(PR_Now() / PR_USEC_PER_SEC);
+ }
+ 
+ Time
+diff --git a/third_party/libwebrtc/rtc_base/time_utils.cc b/third_party/libwebrtc/rtc_base/time_utils.cc
+--- a/third_party/libwebrtc/rtc_base/time_utils.cc
++++ b/third_party/libwebrtc/rtc_base/time_utils.cc
+@@ -11,6 +11,7 @@
+ #include <cstdint>
+ #include <ctime>
+ 
++#include "ClockOffset.h"
+ #include "rtc_base/checks.h"
+ #include "rtc_base/system_time.h"
+ #include "rtc_base/time_utils.h"
+@@ -228,6 +229,7 @@ int64_t TmToSeconds(const tm& tm) {
+          sec;
+ }
+ 
++// AliasMode: with the offset of the profile's clock, as in PR_Now().
+ int64_t TimeUTCMicros() {
+   if (g_clock) {
+     return g_clock->TimeNanos() / kNumNanosecsPerMicrosec;
+@@ -237,7 +239,8 @@ int64_t TimeUTCMicros() {
+   gettimeofday(&time, nullptr);
+   // Convert from second (1.0) and microsecond (1e-6).
+   return (static_cast<int64_t>(time.tv_sec) * kNumMicrosecsPerSec +
+-          time.tv_usec);
++          time.tv_usec) +
++         ClockOffsetMs() * kNumMicrosecsPerMillisec;
+ #elif defined(WEBRTC_WIN)
+   FILETIME ft;
+   // This will give us system file in UTC format in multiples of 100ns.
+@@ -246,7 +249,8 @@ int64_t TimeUTCMicros() {
+   li.HighPart = ft.dwHighDateTime;
+   li.LowPart = ft.dwLowDateTime;
+   return (li.QuadPart - kFileTimeToUnixTimeEpochOffset) /
+-         kFileTimeToMicroSeconds;
++             kFileTimeToMicroSeconds +
++         ClockOffsetMs() * kNumMicrosecsPerMillisec;
+ #endif
+ }
+ 
