@@ -47,6 +47,10 @@ a page must see:
             than the screen. They used to be moved by the offset between the two areas
             (window-screen-position.patch, removed), so a window at the
             desktop's corner read -70,-32.
+  second    on a desktop with two monitors the claimed screen starts where the
+            window's monitor does, as in stock: screen.left read 0 beside a
+            screenX of 1492. In the second arrangement the first monitor is the
+            right one, and smaller than the claimed screen
   macos     a macOS identity, whose available area starts below the 25 px menu
             bar, with its window at the top of a real screen that has no
             menu bar, or above it as a maximized window on Windows is: the
@@ -66,14 +70,15 @@ a page must see:
             brought back the maximized size, and no window went to the corner
 
 The headless screen is the real one: MOZ_HEADLESS_WIDTH x MOZ_HEADLESS_HEIGHT,
-1366x768 unless set. The elsewhere and later cases run on a private Xvfb display
-whose window manager the guard plays.
+1366x768 unless set. The elsewhere, second and later cases run on a private Xvfb
+display whose window manager the guard plays.
 
     python tests/patches/window-geometry.py
 """
 
 import contextlib
 import ctypes
+import ctypes.util
 import importlib.util
 import json
 import sys
@@ -358,6 +363,54 @@ def elsewhere(binary, failures):
                         f"!= mozInnerScreen {click['mozInner']}")
 
 
+class MonitorInfo(ctypes.Structure):
+    """RandR's XRRMonitorInfo."""
+    _fields_ = [("name", ctypes.c_ulong), ("primary", ctypes.c_int), ("automatic", ctypes.c_int),
+                ("noutput", ctypes.c_int), ("x", ctypes.c_int), ("y", ctypes.c_int),
+                ("width", ctypes.c_int), ("height", ctypes.c_int), ("mwidth", ctypes.c_int),
+                ("mheight", ctypes.c_int), ("outputs", ctypes.POINTER(ctypes.c_ulong))]
+
+
+def split_display(wm, monitors):
+    """Gives a display these monitors, each (left, top, width, height)."""
+    randr = ctypes.CDLL(ctypes.util.find_library("Xrandr") or "libXrandr.so.2")
+    randr.XRRGetMonitors.restype = ctypes.POINTER(MonitorInfo)
+    root, count = ctypes.c_ulong(wm.root), ctypes.c_int()
+    outputs = randr.XRRGetMonitors(wm.dpy, root, True, ctypes.byref(count))[0].outputs
+    for i, (left, top, width, height) in enumerate(monitors):
+        # Xvfb has one output. GDK shows a monitor only if its first output is connected, and finds that of the
+        # next monitor behind an empty list: the last one has it.
+        monitor = MonitorInfo(name=wm.atom(f"guard-{i}"), noutput=int(i == len(monitors) - 1), x=left, y=top, width=width,
+                              height=height, mwidth=width // 4, mheight=height // 4, outputs=outputs)
+        randr.XRRSetMonitor(wm.dpy, root, ctypes.byref(monitor))
+    wm.lib.XSync(wm.dpy, False)
+
+
+def second_monitor(binary, failures, monitors):
+    """The claimed screen's corner on each of these monitors."""
+    config = {**CONFIG, "window.outerWidth": 900, "window.outerHeight": 600}
+    with hidden_display(screen="2800x900"):
+        wm = frame_extents().X11()
+        split_display(wm, monitors)
+        profile = tempfile.mkdtemp(prefix="window-geometry-second-")
+        with launch(binary, profile, config=config, headless=False) as context:
+            page = context.pages[0] if context.pages else context.new_page()
+            page.goto(PAGE)
+            m = marionette(profile)
+            try:
+                for left, top, _, _ in sorted(monitors):
+                    m.js(CHROME_WINDOW + f" w.moveTo({left + 100}, {top + 100}); return true;")
+                    expected = [left, top, left + 100 - FRAME, top + 100]
+                    deadline = time.time() + 10
+                    while (got := page.evaluate("mw:[screen.left, screen.top, screenX, screenY]")) != expected and time.time() < deadline:
+                        time.sleep(0.1)
+                    print(f"second: with the window at {left + 100},{top + 100} screen.left/top and screenX/Y read {got}")
+                    if got != expected:
+                        failures.append(f"second: with the window at {left + 100},{top + 100} screen.left/top and screenX/Y read {got}, not {expected}")
+            finally:
+                m.close()
+
+
 def macos(binary, failures):
     """A macOS identity's window at the top of a real screen with no menu bar,
     and above it, where a maximized window's resize border is on Windows."""
@@ -526,6 +579,8 @@ def main() -> int:
 
     own_system(binary, failures)
     elsewhere(binary, failures)
+    second_monitor(binary, failures, [(0, 0, 1400, 900), (1400, 60, 1400, 840)])
+    second_monitor(binary, failures, [(1400, 60, 1000, 700), (0, 0, 1400, 900)])
     restored_later(binary, failures)
     macos(binary, failures)
     placed_window(binary, failures)

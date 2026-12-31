@@ -283,7 +283,7 @@ index 4394129..46fd14e 100644
  }
  
  nsPIDOMWindowOuter* nsScreen::GetOuter() const {
-@@ -82,47 +100,93 @@ nsDeviceContext* nsScreen::GetDeviceContext() const {
+@@ -82,47 +100,94 @@ nsDeviceContext* nsScreen::GetDeviceContext() const {
    return nsLayoutUtils::GetDeviceContextForScreenInfo(GetOuter());
  }
  
@@ -393,11 +393,12 @@ index 4394129..46fd14e 100644
 +    return stock;
    }
 -  return CSSIntRect::FromAppUnitsRounded(context->GetRect());
-+  // Camoufox: per-context size wins over the global config.
++  // Camoufox: per-context size wins over the global config. The screen starts
++  // where the window's monitor does, as screenX counts from there.
 +  if (const auto& spoofed = CamouSpoofed().mRect) {
 +    // Without a context an override sizes the screen, which has no zoom.
 +    return context ? CSSIntRect::FromAppUnitsRounded(nsRect(
-+                         nsPoint(),
++                         real.TopLeft(),
 +                         context->ClaimedSize(spoofed->Size(), real.Size())))
 +                   : *spoofed;
 +  }
@@ -405,7 +406,7 @@ index 4394129..46fd14e 100644
  }
  
  CSSIntRect nsScreen::GetAvailRect() {
-@@ -131,81 +195,105 @@ CSSIntRect nsScreen::GetAvailRect() {
+@@ -131,81 +196,105 @@ CSSIntRect nsScreen::GetAvailRect() {
    // must not bypass it.
    const bool availFromResolution =
        ShouldResistFingerprinting(RFPTarget::ScreenAvailToResolution);

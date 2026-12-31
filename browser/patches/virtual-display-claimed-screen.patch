@@ -14,7 +14,7 @@ index 7139efb9..6d55ea71 100644
  #include "mozilla/StaticPrefs_widget.h"
  #include "mozilla/StaticPtr.h"
  #include "mozilla/ToString.h"
-@@ -149,6 +151,40 @@ static already_AddRefed<Screen> MakeScreenGtk(unsigned int aMonitor,
+@@ -149,6 +151,42 @@ static already_AddRefed<Screen> MakeScreenGtk(unsigned int aMonitor,
      rect = availRect;
    }
  
@@ -36,15 +36,17 @@ index 7139efb9..6d55ea71 100644
 +      const int32_t w = NSToIntRound(*width * scale);
 +      const int32_t h = NSToIntRound(*height * scale);
 +      if (rect.width < w || rect.height < h) {
-+        rect = LayoutDeviceIntRect(0, 0, w, h);
++        // On a desktop with two monitors it need not stand at 0,0.
++        rect.SizeTo(w, h);
 +        auto avail = MaskConfig::GetRect("screen.availLeft", "screen.availTop",
 +                                         "screen.availWidth",
 +                                         "screen.availHeight");
 +        availRect =
-+            avail ? LayoutDeviceIntRect(NSToIntRound((*avail)[0] * scale),
-+                                        NSToIntRound((*avail)[1] * scale),
-+                                        NSToIntRound((*avail)[2] * scale),
-+                                        NSToIntRound((*avail)[3] * scale))
++            avail ? (LayoutDeviceIntRect(NSToIntRound((*avail)[0] * scale),
++                                         NSToIntRound((*avail)[1] * scale),
++                                         NSToIntRound((*avail)[2] * scale),
++                                         NSToIntRound((*avail)[3] * scale)) +
++                     rect.TopLeft())
 +                        .Intersect(rect)
 +                  : rect;
 +        LOG_SCREEN("  X screen smaller than the claimed one: [%d x %d]", w, h);
