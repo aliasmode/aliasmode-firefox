@@ -77,7 +77,9 @@ Revision 3 changed the Windows and the macOS pack; the Linux pack stays at 2:
 
 An identity of another OS also gets that OS's names for fonts, numbers of a font
 and fallback order from the engine (`zzz-identity-*.patch`), so the pack is read
-the way Windows or macOS reads it.
+the way Windows or macOS reads it. Its letters are filled as FreeType,
+DirectWrite or Core Graphics does it, on every host
+([`HOST-PARITY.md`](HOST-PARITY.md)).
 
 ## Getting the bundle
 
