@@ -30,8 +30,8 @@ Every OS's identity is checked: the launcher used to draw one at random. The
 identity's position places the real window, and a page reads that window as its
 OS has it: a macOS identity off a Mac below the 25 px menu bar
 (zz-window-menu-bar.patch), a Windows identity off Windows with the 8 px border
-A page gives a popup's position
-as it reads it, so that one is the requested one on every OS.
+at its left. A page gives a popup's position as it reads it, so that one is the
+requested one on every OS.
 
 A popup has the address bar and the title bar of the system above its page, and
 on Windows the border around it: outerWidth and outerHeight are larger than the
@@ -42,6 +42,10 @@ on has the real frame, which is none on the headless screen.
 The real screen is larger than the claimed one here. A popup asked for beyond
 its edge stops at the edge of the claimed screen's available area: it used to
 stop at the real one's, so a page could read how large the real screen is.
+
+A popup that is given neither size nor place is as large as its opener, and
+stands 22 px beside it in Firefox on Windows and macOS. On Linux the window
+manager put that of a claimed OS anywhere, beyond the claimed screen too.
 
     python browser/tests/playwright/patches/popup-window-size.py
 """
@@ -118,19 +122,24 @@ async def probe(binary, os_name):
         await other.wait_for_load_state()
         await asyncio.sleep(1)
         corner = await other.evaluate(READ)
-        return main_size, main_pos, frame_size, readings, positions, around, corner
+        async with page.context.expect_page() as free_info:
+            await page.evaluate("() => { window.open('about:blank', '', 'popup'); }")
+        free = await free_info.value
+        await free.wait_for_load_state()
+        await asyncio.sleep(1)
+        return main_size, main_pos, frame_size, readings, positions, around, corner, await free.evaluate(READ)
 
 
 def main() -> int:
     failures = []
     for os_name in ("windows", "macos", "linux"):
-        main_size, main_pos, frame_size, readings, positions, around, corner = asyncio.run(
+        main_size, main_pos, frame_size, readings, positions, around, corner, free = asyncio.run(
             probe(resolve_binary(), os_name))
         menu_bar = 25 if os_name == "macos" and sys.platform != "darwin" else 0
         border = 8 if os_name == "windows" and sys.platform != "win32" else 0
         claimed, placed = [CLAIMED[0] - border, CLAIMED[1] + menu_bar], PLACED
         print(f"{os_name}: main window inner and outer {main_size} at {main_pos}, iframe inner {frame_size}, "
-              f"popup inner {readings} at {positions}; {around}, corner {corner}")
+              f"popup inner {readings} at {positions}; {around}, corner {corner}, free {free}")
         if main_size[:2] != [CONFIG["window.innerWidth"], CONFIG["window.innerHeight"]]:
             failures.append(f"{os_name}: the main window's content area {main_size[:2]} is not the identity's")
         if main_size[2] == REQUESTED[0]:
@@ -150,6 +159,12 @@ def main() -> int:
         if [corner[4] + corner[0], corner[5] + corner[1]] != [1920, top + height] or corner[2:4] != [300, 200]:
             failures.append(f"{os_name}: a 300x200 popup beyond the claimed screen's corner reads {corner}, "
                             f"not at the corner of its available area, 1920x{top + height}")
+        # The own system's come from Firefox itself.
+        if os_name != OWN_OS and free[:2] != main_size[2:]:
+            failures.append(f"{os_name}: a popup without a size reads {free[:2]}, not its opener's {main_size[2:]}")
+        beside = [main_pos[0] + 22, main_pos[1] + 22]
+        if sys.platform == "linux" and os_name != OWN_OS and free[4:] != beside:
+            failures.append(f"{os_name}: a popup without a place reads {free[4:]}, not {beside}, 22 px beside its opener")
     for failure in failures:
         print(f"FAIL: {failure}")
     if failures:

@@ -17,9 +17,11 @@ frame, as on GNOME), for each of the two identities:
   moved     moved by 200,50, it reads that much further, and a click agrees
   full      full screen is at 0,0, on a screen smaller than the claimed one too,
             and the place from before is back after it
-  pop-up    reads the place that window.open and moveTo gave it; without one it
-            stands on the screen. One nearly as high as the screen has the size
-            that was asked for (CamoufoxWindow.sys.mjs)
+  pop-up    reads the place that window.open and moveTo gave it, in the corner
+            of the screen too; without one it stands 22 px beside its opener, and
+            without a size it is as large (zzz-identity-window-frame.patch). One
+            nearly as high as the screen has the size that was asked for
+            (CamoufoxWindow.sys.mjs)
 
 A Linux identity reads 0,0, as stock Firefox does.
 
@@ -142,9 +144,15 @@ def check(binary, name, env, failures):
         placed = until(lambda: page.evaluate(POPUP)["screen"], [500, 260])
         popup = page.evaluate(POPUP)
         page.evaluate("mw:(p.close(), true)")
-        page.evaluate(OPEN.format("width=410,height=310"))
-        until(lambda: page.evaluate(POPUP)["inner"], [410, 310])
-        free = page.evaluate(POPUP)
+        beside = [moved_to[0] + 22, moved_to[1] + 22]
+        free = {}
+        for features, key, size in (("width=410,height=310", "inner", [410, 310]), ("popup", "outer", first["outer"])):
+            page.evaluate(OPEN.format(features))
+            wanted = [beside, size]
+            free[features] = until(lambda: [(p := page.evaluate(POPUP))["screen"], p[key]], wanted), wanted
+            page.evaluate("mw:(p.close(), true)")
+        page.evaluate(OPEN.format("left=0,top=0,width=400,height=300"))
+        corner = until(lambda: page.evaluate(POPUP)["screen"], [0, top])
         # The module read the size too early in some pop-ups only, so open several.
         high = {}
         for height in range(520, 570, 10):
@@ -152,13 +160,16 @@ def check(binary, name, env, failures):
             page.evaluate(OPEN.format(f"left=300,top=80,width=400,height={height}"))
             page.evaluate(PAINTED)
             high[height] = page.evaluate(POPUP)["inner"]
-        print(f"{name}: a pop-up for 300,200 at {opened}, moved to 500,260 at {placed}, {popup}, without a place {free}, high {high}")
+        print(f"{name}: a pop-up for 300,200 at {opened}, moved to 500,260 at {placed}, {popup}, for 0,0 at {corner}, without a place {free}, high {high}")
         if opened != [300, 200] or placed != [500, 260]:
             failures.append(f"{name}: a pop-up opened for 300,200 reads {opened}, and moved to 500,260 {placed}")
+        if corner != [0, top]:
+            failures.append(f"{name}: a pop-up opened for 0,0 reads {corner}, not 0,{top}")
         if popup["outer"][0] - popup["inner"][0] != 2 * border or popup["outer"][1] - popup["inner"][1] < title + border:
             failures.append(f"{name}: a pop-up reads {popup}, without the frame of its OS")
-        if free["screen"][0] < 0 or free["screen"][1] < top:
-            failures.append(f"{name}: a pop-up without a place reads {free['screen']}, not on the screen")
+        for features, (got, wanted) in free.items():
+            if got != wanted:
+                failures.append(f"{name}: a pop-up opened with only {features!r} reads {got}, not {wanted}")
         if any(size != [400, height] for height, size in high.items()):
             failures.append(f"{name}: pop-ups 400 wide on a screen that is high enough for them read {high}")
 

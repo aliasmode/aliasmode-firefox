@@ -23,15 +23,16 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
      return {};
    }
    const double scale = treeOwnerAsWin->UnscaledDevicePixelsPerCSSPixel().scale;
-@@ -3704,6 +3706,7 @@ LayoutDeviceIntMargin nsGlobalWindowOuter::ClaimedFrame() {
+@@ -3704,6 +3706,8 @@ LayoutDeviceIntMargin nsGlobalWindowOuter::ClaimedFrame() {
        window.Contains(avail) ||
        (window.width >= NSToIntRound((screen->AvailWidth() - 2) * scale) &&
         window.height >= NSToIntRound((screen->AvailHeight() - 2) * scale));
 +  place.mMaximized = maximized;
++  place.mReal = real;
    place.mFrame.emplace(
        MissingFrame(os, place.mIsPopup, maximized, scale, real));
    return *place.mFrame;
-@@ -3718,7 +3721,12 @@ DesktopIntMargin nsGlobalWindowOuter::ClaimedPopupFrame(nsIBaseWindow* aPopup) {
+@@ -3718,7 +3722,12 @@ DesktopIntMargin nsGlobalWindowOuter::ClaimedPopupFrame(nsIBaseWindow* aPopup) {
    }
  #ifdef MOZ_WIDGET_GTK
    // The window manager draws the title bar later. It is the one of this window.
@@ -45,7 +46,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
      widget = mine;
    }
  #endif
-@@ -3729,7 +3737,8 @@ DesktopIntMargin nsGlobalWindowOuter::ClaimedPopupFrame(nsIBaseWindow* aPopup) {
+@@ -3729,7 +3738,8 @@ DesktopIntMargin nsGlobalWindowOuter::ClaimedPopupFrame(nsIBaseWindow* aPopup) {
  #ifdef MOZ_WIDGET_GTK
    // This window has its tabs there. The desktop's title bar is about as high as
    // the claimed one.
@@ -55,7 +56,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
      frame.top = 0;
    }
  #endif
-@@ -3805,7 +3814,11 @@ CSSIntPoint nsGlobalWindowOuter::GetScreenXY(CallerType aCallerType,
+@@ -3817,7 +3827,11 @@ CSSIntPoint nsGlobalWindowOuter::GetScreenXY(CallerType aCallerType,
  
  int32_t nsGlobalWindowOuter::GetScreenXOuter(CallerType aCallerType,
                                               ErrorResult& aError) {
@@ -68,7 +69,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
  }
  
  nsRect nsGlobalWindowOuter::GetInnerScreenRect() {
-@@ -3877,7 +3890,11 @@ float nsGlobalWindowOuter::GetMozInnerScreenXOuter(CallerType aCallerType) {
+@@ -3889,7 +3903,11 @@ float nsGlobalWindowOuter::GetMozInnerScreenXOuter(CallerType aCallerType) {
    }
  
    nsRect r = GetInnerScreenRect();
@@ -81,7 +82,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
  }
  
  float nsGlobalWindowOuter::GetMozInnerScreenYOuter(CallerType aCallerType) {
-@@ -3890,7 +3907,7 @@ float nsGlobalWindowOuter::GetMozInnerScreenYOuter(CallerType aCallerType) {
+@@ -3902,7 +3920,7 @@ float nsGlobalWindowOuter::GetMozInnerScreenYOuter(CallerType aCallerType) {
    nsRect r = GetInnerScreenRect();
    float y = nsPresContext::AppUnitsToFloatCSSPixels(r.y);
    if (aCallerType != CallerType::System) {
@@ -90,7 +91,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
    }
    return y;
  }
-@@ -3899,7 +3916,7 @@ int32_t nsGlobalWindowOuter::GetScreenYOuter(CallerType aCallerType,
+@@ -3911,7 +3929,7 @@ int32_t nsGlobalWindowOuter::GetScreenYOuter(CallerType aCallerType,
                                               ErrorResult& aError) {
    int32_t y = GetScreenXY(aCallerType, aError).y;
    if (aCallerType != CallerType::System) {
@@ -99,7 +100,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
    }
    return y;
  }
-@@ -3925,6 +3942,11 @@ int32_t nsGlobalWindowOuter::MenuBarOffset() {
+@@ -3937,6 +3955,11 @@ int32_t nsGlobalWindowOuter::MenuBarOffset() {
    if (!windows && !mac) {
      return 0;
    }
@@ -111,7 +112,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
    nsDeviceContext* context = nsLayoutUtils::GetDeviceContextForScreenInfo(this);
    if (!context) {
      return 0;
-@@ -3945,6 +3967,48 @@ int32_t nsGlobalWindowOuter::MenuBarOffset() {
+@@ -3957,6 +3980,47 @@ int32_t nsGlobalWindowOuter::MenuBarOffset() {
    return offset;
  }
  
@@ -128,22 +129,21 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
 +CSSIntPoint nsGlobalWindowOuter::PlaceOffset() {
 +  const CSSIntPoint menuBar(0, MenuBarOffset());
 +  const LayoutDeviceIntMargin missing = ClaimedFrame();
-+  if (!GetClaimedPlace().mAsked) {
++  if (!mClaimedPlace.mAsked) {
 +    const Maybe<LayoutDeviceIntPoint> asked = GetAskedPlace();
-+    BrowserChild* child = BrowserChild::GetFrom(GetDocShell());
 +    nsCOMPtr<nsIBaseWindow> treeOwnerAsWin = GetTreeOwnerWindow();
 +    CSSPoint offset;
-+    if (asked && child && treeOwnerAsWin && GetClaimedPlace().mFrame) {
++    if (asked && treeOwnerAsWin && mClaimedPlace.mFrame) {
 +      const auto scale = treeOwnerAsWin->UnscaledDevicePixelsPerCSSPixel();
 +      const auto area = RoundedToInt(ClaimedAvailRect() * scale);
 +      LayoutDeviceIntRect window = treeOwnerAsWin->GetPositionAndSize();
-+      window.Deflate(child->GetWindowFrame());
++      window.Deflate(mClaimedPlace.mReal);
 +      const LayoutDeviceIntPoint real = window.TopLeft();
 +      if (mClaimedPlace.mMaximized) {
 +        // Its invisible border is outside of the screen.
 +        window.MoveTo(area.TopLeft());
 +      } else {
-+        const LayoutDeviceIntMargin frame = child->GetWindowFrame() + missing;
++        const LayoutDeviceIntMargin frame = mClaimedPlace.mReal + missing;
 +        window.MoveTo(*asked);
 +        window.Inflate(frame);
 +        window = window.MoveInsideAndClamp(area);
@@ -151,7 +151,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
 +      }
 +      offset = (window.TopLeft() - real) / scale;
 +    }
-+    GetClaimedPlace().mAsked = Some(offset);
++    mClaimedPlace.mAsked = Some(offset);
 +  }
 +  const float zoom = mBrowsingContext ? mBrowsingContext->FullZoom() : 1.0f;
 +  return menuBar + RoundedToInt(*mClaimedPlace.mAsked / zoom);
@@ -160,7 +160,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
  // NOTE: Arguments to this function should have values scaled to
  // CSS pixels, not device pixels.
  void nsGlobalWindowOuter::CheckSecurityWidthAndHeight(int32_t* aWidth,
-@@ -5618,8 +5682,8 @@ void nsGlobalWindowOuter::MoveByOuter(int32_t aXDif, int32_t aYDif,
+@@ -5630,8 +5694,8 @@ void nsGlobalWindowOuter::MoveByOuter(int32_t aXDif, int32_t aYDif,
    cssPos.y += aYDif;
    if (aCallerType != CallerType::System) {
      // AliasMode: CheckSecurityLeftAndTop takes a position on the screen a
@@ -185,14 +185,16 @@ diff --git a/dom/base/nsGlobalWindowOuter.h b/dom/base/nsGlobalWindowOuter.h
    // AliasMode: how much larger a page reads the window than it is, in device
    // pixels: the frame of the claimed OS less the real one.
    mozilla::LayoutDeviceIntMargin ClaimedFrame();
-@@ -598,6 +602,10 @@ class nsGlobalWindowOuter final : public mozilla::dom::EventTarget,
+@@ -601,6 +605,12 @@ class nsGlobalWindowOuter final : public mozilla::dom::EventTarget,
      bool mIsPopup = false;
      mozilla::Maybe<mozilla::LayoutDeviceIntMargin> mFrame;
      mozilla::Maybe<int32_t> mMenuBar;
 +    // PlaceOffset() at 100 % zoom, without mMenuBar.
 +    mozilla::Maybe<mozilla::CSSPoint> mAsked;
-+    // Whether the window fills the available area; known with mFrame.
++    // Whether the window fills the available area, and the real frame; known
++    // with mFrame.
 +    bool mMaximized = false;
++    mozilla::LayoutDeviceIntMargin mReal;
    };
    ClaimedPlace& GetClaimedPlace();
    ClaimedPlace mClaimedPlace;
@@ -371,3 +373,33 @@ diff --git a/widget/nsIWidget.h b/widget/nsIWidget.h
    /**
     * Returns the slop from the screen edges in device pixels.
     * @see Window.screenEdgeSlop{X,Y}
+diff --git a/toolkit/components/windowwatcher/nsWindowWatcher.cpp b/toolkit/components/windowwatcher/nsWindowWatcher.cpp
+--- a/toolkit/components/windowwatcher/nsWindowWatcher.cpp
++++ b/toolkit/components/windowwatcher/nsWindowWatcher.cpp
+@@ -2409,10 +2409,14 @@ static void SizeOpenedWindow(nsIDocShellTreeOwner* aTreeOwner,
+       DesktopIntRect screenDesktopRect = screen->GetAvailRectDisplayPix();
+       // AliasMode: at an edge of the claimed screen, not of the real one, whose
+       // size a page could read there.
++      DesktopIntRect askedArea;
+       if (opener && positionSpecified) {
+         DesktopIntRect area = RoundedToInt(opener->ClaimedAvailRect() *
+                                            screenCssToDesktopScale);
+         area.Deflate(frame);
++        if (opener->GetAskedPlace()) {
++          askedArea = area;
++        }
+         area = area.Intersect(screenDesktopRect);
+         if (!area.IsEmpty()) {
+           screenDesktopRect = area;
+@@ -2468,6 +2472,11 @@ static void SizeOpenedWindow(nsIDocShellTreeOwner* aTreeOwner,
+         }
+       }
+ 
++      // AliasMode: a place that only a page reads (nsIWidget::GetAskedPlace) is
++      // not bound to the real screen, which a shadow need not fit in.
++      if (!askedArea.IsEmpty()) {
++        screenDesktopRect = askedArea;
++      }
+       const DesktopIntCoord desktopWinWidth =
+           (CSSCoord(winWidth) * screenCssToDesktopScale).Rounded();
+       const DesktopIntCoord desktopWinHeight =
