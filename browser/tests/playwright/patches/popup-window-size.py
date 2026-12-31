@@ -45,7 +45,15 @@ stop at the real one's, so a page could read how large the real screen is.
 
 A popup that is given neither size nor place is as large as its opener, and
 stands 22 px beside it in Firefox on Windows and macOS. On Linux the window
-manager put that of a claimed OS anywhere, beyond the claimed screen too.
+manager put it anywhere on the real screen, beyond the claimed one too, also for
+an identity of Linux itself.
+
+A popup without a place that is asked to be as large as possible fills the
+claimed available area from the first moment on: read right after window.open()
+it was as large as the real screen. A page can make its popup twice as large as
+the available area, as stock allows, with one resize event: there were two, the
+first with twice the size of the real screen. Stock Firefox 163.0b7 on a real
+1920x1080 screen reads 1920x1080 at 0,0 and then 3840x2160 there.
 
 After a click a page can open small windows too. Its own
 (documentPictureInPicture) stands 100 and 180 px from the corner of the screen,
@@ -57,6 +65,7 @@ took the real screen, which every profile of a computer shares.
 """
 
 import asyncio
+import json
 import os
 import sys
 from pathlib import Path
@@ -90,6 +99,33 @@ LARGEST = [1536, 864]
 PAGE = "https://camoufox.test/"
 OWN_OS = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
 READ = "() => [outerWidth, outerHeight, innerWidth, innerHeight, screenX, screenY]"
+# A popup without a place: read at once and later, then made as large as possible,
+# with the size at each resize event.
+UNPLACED = """async (width, height, grow) => {
+  const popup = open('', '', `width=${width},height=${height}`);
+  const read = () => [popup.outerWidth, popup.outerHeight, popup.innerWidth, popup.innerHeight, popup.screenX, popup.screenY];
+  const settled = async () => {
+    let last, same = 0;
+    while (same < 5) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      const now = String(read());
+      same = now === last ? same + 1 : 0;
+      last = now;
+    }
+    return read();
+  };
+  const result = {now: read(), later: await settled()};
+  if (grow) {
+    result.resizes = [];
+    popup.addEventListener('resize', () => result.resizes.push([popup.outerWidth, popup.outerHeight]));
+    const resized = new Promise(resolve => popup.addEventListener('resize', resolve, {once: true}));
+    popup.resizeTo(9999, 9999);
+    await resized;
+    result.grown = await settled();
+  }
+  popup.close();
+  return result;
+}"""
 # A page's own small window: it opens, or it takes another size, and is read once
 # it has settled.
 SMALL = """async ([action, values]) => {
@@ -124,6 +160,19 @@ FRAME_SIZE = f"""() => new Promise(resolve => {{
   frame.onload = () => resolve([frame.contentWindow.innerWidth, frame.contentWindow.innerHeight]);
   document.body.appendChild(frame);
 }})"""
+
+
+async def unplaced(page, options):
+    """Runs UNPLACED as the page itself: automation's own world cannot read a new popup."""
+    await page.mouse.click(200, 200)  # A page opens a popup only after one.
+    await page.add_script_tag(content=f"({UNPLACED})({options}).then(r => {{ document.body.dataset.read = JSON.stringify(r); }})")
+    return json.loads(await page.evaluate("""async () => {
+      const {dataset} = document.body;
+      while (!dataset.read) await new Promise(resolve => setTimeout(resolve, 50));
+      const {read} = dataset;
+      delete dataset.read;
+      return read;
+    }"""))
 
 
 async def probe(binary, os_name):
@@ -168,6 +217,8 @@ async def probe(binary, os_name):
 
         await page.route(PAGE, lambda route: route.fulfill(content_type="text/html", body="<p>small windows</p>"))
         await page.goto(PAGE)
+        huge = await unplaced(page, "9999, 9999, false")
+        sized = await unplaced(page, "600, 700, true")
         await page.bring_to_front()
         small = {}
         for name, action, *values in (("first", "open"), ("smaller", "resizeTo", 360, 340), ("again", "open"),
@@ -177,19 +228,20 @@ async def probe(binary, os_name):
             small[name] = await page.evaluate(SMALL, [action, values])
         await page.mouse.click(200, 200)
         small["video"] = await page.evaluate(HIGH_VIDEO)
-        return main_size, main_pos, frame_size, readings, positions, around, corner, beside, small
+        return main_size, main_pos, frame_size, readings, positions, around, corner, beside, huge, sized, small
 
 
 def main() -> int:
     failures = []
     for os_name in ("windows", "macos", "linux"):
-        main_size, main_pos, frame_size, readings, positions, around, corner, free, small = asyncio.run(
+        main_size, main_pos, frame_size, readings, positions, around, corner, free, huge, sized, small = asyncio.run(
             probe(resolve_binary(), os_name))
         menu_bar = 25 if os_name == "macos" and sys.platform != "darwin" else 0
         border = 8 if os_name == "windows" and sys.platform != "win32" else 0
         claimed, placed = [CLAIMED[0] - border, CLAIMED[1] + menu_bar], PLACED
         print(f"{os_name}: main window inner and outer {main_size} at {main_pos}, iframe inner {frame_size}, "
-              f"popup inner {readings} at {positions}; {around}, corner {corner}, free {free}, small {small}")
+              f"popup inner {readings} at {positions}; {around}, corner {corner}, free {free}, "
+              f"huge {huge}, sized {sized}, small {small}")
         if main_size[:2] != [CONFIG["window.innerWidth"], CONFIG["window.innerHeight"]]:
             failures.append(f"{os_name}: the main window's content area {main_size[:2]} is not the identity's")
         if main_size[2] == REQUESTED[0]:
@@ -213,8 +265,21 @@ def main() -> int:
         if os_name != OWN_OS and free[:2] != main_size[2:]:
             failures.append(f"{os_name}: a popup without a size reads {free[:2]}, not its opener's {main_size[2:]}")
         beside = [main_pos[0] + 22, main_pos[1] + 22]
-        if sys.platform == "linux" and os_name != OWN_OS and free[4:] != beside:
+        if sys.platform == "linux" and free[4:] != beside:
             failures.append(f"{os_name}: a popup without a place reads {free[4:]}, not {beside}, 22 px beside its opener")
+        full = [1920, height, 1920 - frame[0], height - frame[1], 0, top]
+        for when in ("now", "later"):
+            if huge[when] != full:
+                failures.append(f"{os_name}: the largest popup reads {huge[when]} ({when}), not {full}, the claimed available area")
+            if sys.platform == "linux" and sized[when] != [600 + frame[0], 700 + frame[1], 600, 700, *beside]:
+                failures.append(f"{os_name}: a 600x700 popup without a place reads {sized[when]} ({when}), "
+                                f"not that size with its frame at {beside}")
+        twice = [2 * 1920, 2 * height]
+        if sized["resizes"] != [twice]:
+            failures.append(f"{os_name}: a popup made as large as possible has the sizes {sized['resizes']} at its resize "
+                            f"events, not once twice the available area, {twice}")
+        if sized["grown"][:2] != twice or sized["grown"][4:] != sized["later"][4:]:
+            failures.append(f"{os_name}: a popup made as large as possible reads {sized['grown']}, not {twice} at the place it had")
         place = [1920 - 400 - 100, 1080 - 300 - 180]
         inner = [360 - frame[0], 340 - frame[1]]
         for name, expected in {
