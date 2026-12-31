@@ -7,6 +7,10 @@ across a pixel and makes black text lighter and white text stronger
 (zzz-identity-text-outlines.patch). The numbers of Windows are those of stock Firefox 163.0b7
 on Windows with a gamma of 1.8 and a contrast of 50, the preferences of the browser elsewhere.
 
+Only identities of another OS than the computer's are checked, because the own ones are drawn as
+in stock, on Windows with the ClearType settings of the computer. So Linux, where CI runs, checks
+the Windows identity; the Linux identity needs a run on a Mac and on Windows.
+
     python browser/tests/playwright/patches/letter-edges.py
 """
 
@@ -19,6 +23,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from helpers import launch_kwargs  # noqa: E402
 
+HOST = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
 FONT = Path(__file__).resolve().parent / "assets" / "letters" / "edges.ttf"
 # The covers of the boxes from 0/16 to 15/16, in black and in white text.
 EDGES = {
@@ -71,12 +76,14 @@ def main() -> int:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     failures = []
     for os, stock in EDGES.items():
+        if os == HOST:
+            continue
         with Camoufox(**launch_kwargs(os=os, canvas_noise=False, i_know_what_im_doing=True)) as browser:
             page = browser.new_page()
             page.goto(f"http://127.0.0.1:{server.server_port}/")
             seen = json.loads(page.locator("#log:not(:empty)").text_content())
         print(os, json.dumps(seen))
-        # On Linux the light hints of FreeType move the tops of letters.
+        # The light hints of FreeType on a real Linux move the tops of letters.
         for side in ("right", "top") if os == "windows" else ("right",):
             failures += [f"{os}, {color} text: the {side} edges cover {got}, not {want}"
                          for color, got, want in zip(("black", "white"), seen[side], stock) if got != want]
@@ -85,7 +92,7 @@ def main() -> int:
     for failure in failures:
         print(f"FAIL {failure}")
     if not failures:
-        print("PASS the edges of letters are those of the claimed OS")
+        print("PASS the edges of letters are those of every claimed OS but the computer's own")
     return 1 if failures else 0
 
 
