@@ -332,7 +332,27 @@ class NetworkRequest {
 
   // nsIAuthPromptProvider
   getAuthPrompt(aPromptReason, iid) {
+    // A site's login with no httpCredentials to answer it is for the person at
+    // the browser, in Firefox's own prompt. Headless has nobody to ask.
+    if (aPromptReason === Ci.nsIAuthPromptProvider.PROMPT_NORMAL &&
+        !this._pageNetwork?._target.browserContext().httpCredentials &&
+        !Cc['@mozilla.org/gfx/info;1'].getService(Ci.nsIGfxInfo).isHeadless)
+      return this._browserAuthPrompt(aPromptReason, iid);
     return this;
+  }
+
+  // Necko's own lookup (GetAuthPrompt in nsHttpChannelAuthProvider.cpp), in the
+  // callbacks this request replaced. If it throws, necko asks the load group.
+  _browserAuthPrompt(aPromptReason, iid) {
+    if (!this._previousCallbacks)
+      throw Cr.NS_ERROR_NO_INTERFACE;
+    let provider;
+    try {
+      provider = this._previousCallbacks.getInterface(Ci.nsIAuthPromptProvider);
+    } catch (e) {
+      return this._previousCallbacks.getInterface(iid);
+    }
+    return provider.getAuthPrompt(aPromptReason, iid);
   }
 
   // nsIAuthPrompt2

@@ -71,5 +71,15 @@ controller, which a page in stock Firefox has only after a forced reload. A load
 that a route sends to another address has no worker, nor has a page whose worker
 failed.
 
-Tests: `driven-cross-site-frames.py`, `driven-bfcache.py` and
-`driven-service-worker.py` in `browser/tests/playwright/patches/`.
+## Logins of a site
+
+Juggler answers a proxy's login request, and a site's when the context has
+`httpCredentials`. In a headed browser a site's login goes to Firefox's own
+login window otherwise, as in stock Firefox, and the request waits for the
+person. That includes a virtual display: a script there that may meet such a
+site sets `httpCredentials`. A headless browser has nobody to ask and gets the
+site's 401.
+
+Tests: `driven-cross-site-frames.py`, `driven-bfcache.py`,
+`driven-service-worker.py` and `http-login-prompt.py` in
+`browser/tests/playwright/patches/`.
