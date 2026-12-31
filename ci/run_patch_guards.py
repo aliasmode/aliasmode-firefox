@@ -55,6 +55,7 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
         "fallback-fonts",
         "fingerprint-setter-seal",
         "geolocation-permission",
+        "identity-files-and-clipboard",
         "identity-function-names",
         "identity-names-and-addresses",
         "identity-astc",

@@ -1,0 +1,182 @@
+AliasMode: a chosen file's type and a pasted HTML read as on the OS a page is told.
+
+diff --git a/dom/events/DataTransferItem.cpp b/dom/events/DataTransferItem.cpp
+--- a/dom/events/DataTransferItem.cpp
++++ b/dom/events/DataTransferItem.cpp
+@@ -6,6 +6,7 @@
+ 
+ #include <cinttypes>
+ 
++#include "ClaimedClipboardHtml.h"
+ #include "DataTransferItemList.h"
+ #include "imgIContainer.h"
+ #include "imgITools.h"
+@@ -234,6 +235,12 @@ void DataTransferItem::FillInExternalData() {
+     if (supportsstr) {
+       nsAutoString str;
+       supportsstr->GetData(str);
++      // AliasMode: a paste reads HTML framed as on the claimed system.
++      if (mType.EqualsLiteral(kHTMLMime) &&
++          (mDataTransfer->GetEventMessage() == ePaste ||
++           mDataTransfer->GetEventMessage() == ePasteNoFormatting)) {
++        ClaimedClipboardHtml::Frame(str);
++      }
+       variant->SetAsAString(str);
+     } else {
+       nsCOMPtr<nsISupportsCString> supportscstr = do_QueryInterface(data);
+diff --git a/dom/events/ClipboardItem.cpp b/dom/events/ClipboardItem.cpp
+--- a/dom/events/ClipboardItem.cpp
++++ b/dom/events/ClipboardItem.cpp
+@@ -4,6 +4,8 @@
+ 
+ #include "mozilla/dom/ClipboardItem.h"
+ 
++#include "ClaimedClipboardHtml.h"
++
+ #include "mozilla/StaticPrefs_dom.h"
+ #include "mozilla/dom/Clipboard.h"
+ #include "mozilla/dom/MimeType.h"
+@@ -104,6 +106,10 @@ NS_IMETHODIMP ClipboardItem::ItemEntry::OnComplete(nsresult aResult) {
+   if (nsCOMPtr<nsISupportsString> supportsstr = do_QueryInterface(data)) {
+     nsAutoString str;
+     supportsstr->GetData(str);
++    // AliasMode: a read gives HTML framed as on the claimed system.
++    if (mType.EqualsLiteral(kHTMLMime)) {
++      ClaimedClipboardHtml::Frame(str);
++    }
+ 
+     blob = Blob::CreateStringBlob(mGlobal, NS_ConvertUTF16toUTF8(str), mType);
+   } else if (nsCOMPtr<nsIInputStream> istream = do_QueryInterface(data)) {
+diff --git a/uriloader/exthandler/moz.build b/uriloader/exthandler/moz.build
+--- a/uriloader/exthandler/moz.build
++++ b/uriloader/exthandler/moz.build
+@@ -126,6 +126,9 @@ include("/ipc/chromium/chromium-config.mozbuild")
+ 
+ FINAL_LIBRARY = "xul"
+ 
++# AliasMode: the file types of a claimed system.
++LOCAL_INCLUDES += ["/camoucfg"]
++
+ LOCAL_INCLUDES += [
+     "/docshell/base",
+     "/dom/base",
+diff --git a/uriloader/exthandler/nsExternalHelperAppService.cpp b/uriloader/exthandler/nsExternalHelperAppService.cpp
+--- a/uriloader/exthandler/nsExternalHelperAppService.cpp
++++ b/uriloader/exthandler/nsExternalHelperAppService.cpp
+@@ -26,6 +26,8 @@
+ 
+ #include "ExternalHelperAppParent.h"
+ #include "nsExternalHelperAppService.h"
++#include "ClaimedFileTypes.h"
++#include "MaskConfig.hpp"
+ #include "nsCExternalHandlerService.h"
+ #include "nsIURI.h"
+ #include "nsIURL.h"
+@@ -664,6 +666,52 @@ static const char* descriptionOverwriteExtensions[] = {
+     "avif", "jxl", "pdf", "svg", "webp", "xml",
+ };
+ 
++// The type of the first entry of aEntries that lists this file name ending.
++template <typename Entry, size_t N>
++static bool FindTypeForExtension(const Entry (&aEntries)[N],
++                                 const nsACString& aExtension,
++                                 nsACString& aMIMEType) {
++  nsDependentCString::const_iterator start, end, iter;
++  for (const Entry& entry : aEntries) {
++    nsDependentCString extList(entry.mFileExtensions);
++    extList.BeginReading(start);
++    extList.EndReading(end);
++    iter = start;
++    while (start != end) {
++      FindCharInReadable(',', iter, end);
++      if (Substring(start, iter)
++              .Equals(aExtension, nsCaseInsensitiveCStringComparator)) {
++        aMIMEType = entry.mMimeType;
++        return true;
++      }
++      if (iter != end) {
++        ++iter;
++      }
++      start = iter;
++    }
++  }
++  return false;
++}
++
++// AliasMode: the types of a claimed system. None for this computer's own.
++static bool GetTypeFromClaimedSystem(MaskConfig::SpoofedOS aOS,
++                                     const nsACString& aExtension,
++                                     nsACString& aMIMEType) {
++  switch (aOS) {
++    case MaskConfig::SpoofedOS::Windows:
++      return FindTypeForExtension(ClaimedFileTypes::kWindows, aExtension,
++                                  aMIMEType);
++    case MaskConfig::SpoofedOS::MacOS:
++      return FindTypeForExtension(ClaimedFileTypes::kMac, aExtension,
++                                  aMIMEType);
++    case MaskConfig::SpoofedOS::Linux:
++      return FindTypeForExtension(ClaimedFileTypes::kLinux, aExtension,
++                                  aMIMEType);
++    default:
++      return false;
++  }
++}
++
+ static StaticRefPtr<nsExternalHelperAppService> sExtHelperAppSvcSingleton;
+ 
+ /**
+@@ -3145,13 +3193,22 @@ nsExternalHelperAppService::GetTypeFromExtension(const nsACString& aFileExt,
+     return NS_ERROR_NOT_AVAILABLE;
+   }
+ 
++  // AliasMode: a page that is told another system gets that system's types in
++  // File.type and uploads. Its table stands before the default entries, of
++  // which some are in the Windows build only.
++  const auto claimed = MaskConfig::ClaimedOS();
++  if (GetTypeFromClaimedSystem(claimed, aFileExt, aContentType)) {
++    return NS_OK;
++  }
++
+   // First of all, check our default entries
+   if (GetMIMETypeFromDefaultForExtension(aFileExt, aContentType)) {
+     return NS_OK;
+   }
+ 
+-  // Ask OS.
+-  if (GetMIMETypeFromOSForExtension(aFileExt, aContentType)) {
++  // Ask OS. AliasMode: not for a claimed system, or this one would answer.
++  if (claimed == MaskConfig::SpoofedOS::None &&
++      GetMIMETypeFromOSForExtension(aFileExt, aContentType)) {
+     return NS_OK;
+   }
+ 
+@@ -3372,28 +3429,7 @@ bool nsExternalHelperAppService::GetTypeFromExtras(const nsACString& aExtension,
+   NS_ASSERTION(!aExtension.IsEmpty(), "Empty aExtension parameter!");
+ 
+   // Look for default entry with matching extension.
+-  nsDependentCString::const_iterator start, end, iter;
+-  int32_t numEntries = std::size(extraMimeEntries);
+-  for (int32_t index = 0; index < numEntries; index++) {
+-    nsDependentCString extList(extraMimeEntries[index].mFileExtensions);
+-    extList.BeginReading(start);
+-    extList.EndReading(end);
+-    iter = start;
+-    while (start != end) {
+-      FindCharInReadable(',', iter, end);
+-      if (Substring(start, iter)
+-              .Equals(aExtension, nsCaseInsensitiveCStringComparator)) {
+-        aMIMEType = extraMimeEntries[index].mMimeType;
+-        return true;
+-      }
+-      if (iter != end) {
+-        ++iter;
+-      }
+-      start = iter;
+-    }
+-  }
+-
+-  return false;
++  return FindTypeForExtension(extraMimeEntries, aExtension, aMIMEType);
+ }
+ 
+ bool nsExternalHelperAppService::GetMIMETypeFromOSForExtension(
