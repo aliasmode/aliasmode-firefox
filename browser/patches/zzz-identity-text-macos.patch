@@ -76,7 +76,7 @@ diff --git a/gfx/2d/ProfileRaster.h b/gfx/2d/ProfileRaster.h
 --- a/gfx/2d/ProfileRaster.h
 +++ b/gfx/2d/ProfileRaster.h
 @@ -41,6 +41,9 @@
- bool ClaimsNotMacOS();
+ bool ClaimsWindowsOrLinux();
  bool ClaimsWindows();
  
 +// Whether the page is told macOS on a computer that runs another OS.
