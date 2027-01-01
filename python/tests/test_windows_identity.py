@@ -132,10 +132,11 @@ def test_caller_behaviour_wins(launch):
     assert prefs["middlemouse.paste"] is True
 
 
-@pytest.mark.parametrize("ua, enabled", [(WIN_UA, True), (LIN_UA, True), (MAC_UA, False)])
-def test_wheel_override_follows_the_identity(launch, ua, enabled):
+@pytest.mark.parametrize("ua, enabled, with_shift", [(WIN_UA, True, 4), (LIN_UA, True, 4), (MAC_UA, False, 1)])
+def test_wheel_follows_the_identity(launch, ua, enabled, with_shift):
     _, prefs = launch(ua)
     assert prefs["mousewheel.system_scroll_override.enabled"] is enabled
+    assert prefs["mousewheel.with_shift.action"] == with_shift
 
 
 # Scrollbars are drawn by the host build's theme: GTK's are 12 px where stock

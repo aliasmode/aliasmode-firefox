@@ -328,6 +328,11 @@ turn is broken up, by sending one call per event it wants, at its own times.
   event is a single line-mode event of 1 to 13 lines, `wheelDeltaY` -48 a line;
   a turn starts at one line an event and climbs.
 
+With Shift, macOS gives Firefox a sideways notch, and elsewhere Firefox scrolls
+sideways by `deltaY`. `zzz-identity-wheel.patch` gives a page the claimed one; the
+launcher sets `mousewheel.with_shift.action` to fit, 1 for macOS and 4 elsewhere,
+or the page would not move.
+
 The page scrolls a whole number of notches or lines, not the exact pixels asked
 for, and `mouse.wheel(0, 0)` sends nothing. There is no recording of a notched
 mouse on Linux or Windows here; the Windows recordings (`win-i9-intel`,

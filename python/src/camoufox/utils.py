@@ -1597,8 +1597,10 @@ def launch_options(
         firefox_user_prefs.setdefault('ui.useOverlayScrollbars', 1)
 
     # Stock doubles a wheel's lines on Windows and Linux and never on macOS, and
-    # a page reads the result in deltaY (docs/input-dispatch.md).
+    # a page reads the result in deltaY (docs/input-dispatch.md). With Shift, macOS
+    # has turned the notch sideways already; the others leave that to Firefox.
     firefox_user_prefs.setdefault('mousewheel.system_scroll_override.enabled', target_os != 'mac')
+    firefox_user_prefs.setdefault('mousewheel.with_shift.action', 1 if target_os == 'mac' else 4)
 
     # A Windows identity on another host: answers that come from the host
     # build's platform code are set to what stock Windows Firefox gives. A

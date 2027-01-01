@@ -6,10 +6,12 @@ Linux: 3 lines of the system, doubled by mousewheel.system_scroll_override. macO
 has no such factor and no notches: the lines grow with the speed of the wheel, and
 wheelDelta is three times the pixels (driven-wheel-notches.py has the numbers).
 An identity of macOS elsewhere showed -120 there (zzz-identity-wheel.patch). The
-app sets the pref of the factor, as this guard does.
+launcher sets the pref of the factor.
 
 With Shift, macOS makes a notch a sideways one before Firefox gets it, and a page
-reads deltaX. The others leave it to Firefox, and a page reads deltaY.
+reads deltaX. The others leave it to Firefox, and a page reads deltaY. The page
+scrolls sideways on all of them, which needs the launcher's
+mousewheel.with_shift.action.
 
 The wheel is turned with XTest, so the guard needs xdotool and runs on Linux.
 
@@ -25,7 +27,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from helpers import hidden_display, resolve_binary  # noqa: E402
 
-PAGE = """<!doctype html><title>WHEEL</title><body style="margin:0;height:9000px"><p id="log"></p><p id="shift"></p><script>
+PAGE = """<!doctype html><title>WHEEL</title><body style="margin:0;height:9000px;width:9000px"><p id="log"></p><p id="shift"></p><script>
   const seen = [];
   const on = (e) => { if (e.shiftKey) { if (e.type === 'wheel') shift.textContent = JSON.stringify([e.deltaMode, e.deltaX, e.deltaY]); return; }
                       seen.push(e.type === 'wheel' ? [e.type, e.deltaMode, e.deltaY, e.wheelDeltaY] : [e.type, e.detail]);
@@ -37,9 +39,7 @@ PAGE = """<!doctype html><title>WHEEL</title><body style="margin:0;height:9000px
 def probe(binary, os_name):
     from camoufox.sync_api import Camoufox
 
-    mac = os_name == "macos"
-    with Camoufox(executable_path=str(binary), headless=False, os=os_name, i_know_what_im_doing=True,
-                  firefox_user_prefs={"mousewheel.system_scroll_override.enabled": not mac}) as browser:
+    with Camoufox(executable_path=str(binary), headless=False, os=os_name, i_know_what_im_doing=True) as browser:
         page = browser.new_page()
         page.set_content(PAGE)
         page.wait_for_timeout(500)
@@ -47,7 +47,7 @@ def probe(binary, os_name):
         page.wait_for_timeout(800)
         subprocess.run(["xdotool", "keydown", "shift", "click", "5", "keyup", "shift"], check=True)
         page.wait_for_timeout(800)
-        return page.evaluate("() => ['log', 'shift'].map((id) => JSON.parse(document.getElementById(id).textContent || '[]'))")
+        return page.evaluate("() => [...['log', 'shift'].map((id) => JSON.parse(document.getElementById(id).textContent || '[]')), [scrollX, scrollY]]")
 
 
 def main() -> int:
@@ -57,15 +57,17 @@ def main() -> int:
     with hidden_display() as display:
         os.environ["DISPLAY"] = display
         for os_name in ("windows", "macos", "linux"):
-            seen, shifted = probe(binary, os_name)
+            seen, shifted, scrolled = probe(binary, os_name)
             line = next((e[1] / 3 for e in seen if e[0] == "MozMousePixelScroll"), 0)
             lines, delta = (3, -9 * line) if os_name == "macos" else (6, -120)
             want = [["wheel", 1, lines, delta], ["DOMMouseScroll", 3], ["MozMousePixelScroll", 3 * line]]
-            print(f"  {os_name:8} {seen}, with Shift {shifted}")
+            print(f"  {os_name:8} {seen}, with Shift {shifted}, scrolled {scrolled}")
             if not line or seen != want:
                 failures.append(f"{os_name}: {seen}, stock has {want}")
             if shifted != ([1, 3, 0] if os_name == "macos" else [1, 0, 6]):
                 failures.append(f"{os_name}: {shifted} with Shift")
+            if not scrolled[0] or scrolled[0] != scrolled[1]:
+                failures.append(f"{os_name}: scrolled {scrolled} by a notch down and one with Shift")
     for failure in failures:
         print(f"FAIL {failure}")
     if not failures:

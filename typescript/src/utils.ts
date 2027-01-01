@@ -2005,11 +2005,17 @@ export async function launchOptions({
 	}
 
 	// Stock doubles a wheel's lines on Windows and Linux and never on macOS, and
-	// a page reads the result in deltaY (docs/input-dispatch.md).
+	// a page reads the result in deltaY (docs/input-dispatch.md). With Shift, macOS
+	// has turned the notch sideways already; the others leave that to Firefox.
 	setInto(
 		firefox_user_prefs,
 		"mousewheel.system_scroll_override.enabled",
 		targetOs !== "mac",
+	);
+	setInto(
+		firefox_user_prefs,
+		"mousewheel.with_shift.action",
+		targetOs === "mac" ? 1 : 4,
 	);
 
 	// A Windows identity on another host: answers that come from the host
