@@ -1,0 +1,49 @@
+AliasMode: on a Windows computer with an ARM64 processor a page has FFmpeg's transforms and encoders.
+
+Windows emulates this x64 build there. Mozilla's x64 build has the same fault: the
+sandbox of a content process keeps mozavutil.dll and mozavcodec.dll away from it, so an
+AnalyserNode answers -Infinity, a PeriodicWave is silent and VideoEncoder supports
+nothing. Firefox's users on such computers have the ARM64 build, where all of it works.
+
+diff --git a/security/sandbox/win/src/sandboxtarget/sandboxTarget.cpp b/security/sandbox/win/src/sandboxtarget/sandboxTarget.cpp
+--- a/security/sandbox/win/src/sandboxtarget/sandboxTarget.cpp
++++ b/security/sandbox/win/src/sandboxtarget/sandboxTarget.cpp
+@@ -32,6 +32,21 @@ void SandboxTarget::StartSandbox() {
+   }
+ }
+ 
++#if defined(_M_AMD64)
++static bool IsEmulatedOnArm64() {
++  USHORT process = IMAGE_FILE_MACHINE_UNKNOWN;
++  USHORT native = IMAGE_FILE_MACHINE_UNKNOWN;
++  // Windows 10 has it since version 1511.
++  const auto isWow64Process2 =
++      reinterpret_cast<BOOL(WINAPI*)(HANDLE, USHORT*, USHORT*)>(
++          ::GetProcAddress(::GetModuleHandleW(L"kernel32.dll"),
++                           "IsWow64Process2"));
++  return isWow64Process2 &&
++         isWow64Process2(::GetCurrentProcess(), &process, &native) &&
++         native == IMAGE_FILE_MACHINE_ARM64;
++}
++#endif
++
+ void SandboxTarget::LowerContentSandbox() {
+   if (GetEffectiveContentSandboxLevel() > 7) {
+     // Libraries required by Network Security Services (NSS).
+@@ -41,6 +56,16 @@ void SandboxTarget::LowerContentSandbox() {
+     (void)GetCpuFrequencyMHz();
+   }
+ 
++#if defined(_M_AMD64)
++  // AliasMode: on an ARM64 computer the loader of this x64 build is ARM64 code,
++  // which passes by the hooks of the sandbox: a library of the installation is
++  // out of reach from here on. The RDD process loads these two as early.
++  if (IsEmulatedOnArm64()) {
++    ::LoadLibraryW(L"mozavcodec.dll");
++    ::LoadLibraryW(L"mozavutil.dll");
++  }
++#endif
++
+   StartSandbox();
+ }
+ 

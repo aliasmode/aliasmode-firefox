@@ -17,7 +17,12 @@ guard launches as they do, without a seed, and checks that:
     recorded stock values for the processor of the identity: the host's, or the
     other one that the launcher asks for with general.cpu_identity;
   * in the default context, in a NewContext identity claiming another OS, in a
-    second launch, and for a macOS identity.
+    second launch, and for a macOS identity;
+  * a page of a macOS identity goes on where FFmpeg's transforms cannot be loaded.
+    An AnalyserNode is silent there, as in stock. Until
+    windows-arm64-media-libraries.patch this was every page on a Windows computer
+    with an ARM64 processor, and the first AudioContext of a macOS identity ended
+    its process.
 
 Provenance of EXPECTED: stock Firefox 163.0b7 on 2026-12-25, with the PROBE
 below. x86-64: an AMD EPYC and GitHub's Linux and Windows runners. arm64: an
@@ -30,12 +35,15 @@ its processor. With an audio:seed it fails.
     python browser/tests/playwright/patches/audio-matches-stock.py
 """
 
+import os
 import platform
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from helpers import launch_kwargs  # noqa: E402
+from helpers import launch_kwargs, resolve_binary  # noqa: E402
 
 EXPECTED = {
     "x86_64": {
@@ -58,6 +66,9 @@ EXPECTED = {
     },
 }
 ARCH = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "arm64", "arm64": "arm64"}
+# The Windows build is x86-64, also on a computer with an ARM64 processor.
+BUILD = "x86_64" if sys.platform == "win32" else ARCH.get(platform.machine().lower())
+TRANSFORMS = {"linux": "libmozavutil.so", "win32": "mozavutil.dll"}
 
 # Rendered offline, so no audio device is needed. Every buffer is copied into an
 # array of the probe's own (copyFromChannel, or the analyser filling it): this
@@ -150,9 +161,23 @@ def launch_without_seed(claimed: str) -> tuple:
     from camoufox.utils import launch_options
 
     options = launch_options(**launch_kwargs(os=claimed, i_know_what_im_doing=True))
-    host = ARCH.get(platform.machine().lower())
-    arch = {0: host, 3: "arm64"}.get(options["firefox_user_prefs"].get("general.cpu_identity", 0), "x86_64")
+    arch = {0: BUILD, 3: "arm64"}.get(options["firefox_user_prefs"].get("general.cpu_identity", 0), "x86_64")
     return options, arch
+
+
+def without_transforms(folder: Path) -> Path:
+    """The browser under test in `folder`, without FFmpeg's transforms."""
+    binary = resolve_binary()
+
+    def link(source: str, target: str) -> None:
+        try:
+            os.link(source, target)
+        except OSError:  # another file system
+            shutil.copy2(source, target)
+
+    shutil.copytree(binary.parent, folder, copy_function=link,
+                    ignore=shutil.ignore_patterns(TRANSFORMS[sys.platform]))
+    return folder / binary.name
 
 
 def render(context) -> dict:
@@ -175,6 +200,19 @@ def main() -> int:
             seen.append((name, arch, render(browser.new_context())))
 
     failures = []
+    if sys.platform in TRANSFORMS:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            options, _ = launch_without_seed("macos")
+            options["executable_path"] = str(without_transforms(Path(folder) / "browser"))
+            with Camoufox(from_options=options) as browser:
+                try:
+                    got = render(browser.new_context())
+                except Exception as error:  # the page's process is gone
+                    failures.append(f"without FFmpeg's transforms: {str(error).splitlines()[0]}")
+                else:
+                    print(f"  without FFmpeg's transforms: the page goes on, analyser {got['analyser_freq_sha'][:12]}")
+                    if got["analyser_freq_sha"] in [stock["analyser_freq_sha"] for stock in EXPECTED.values()]:
+                        failures.append("without FFmpeg's transforms: the analyser still has them")
     for name, arch, got in seen:
         if arch not in EXPECTED:
             failures.append(f"{name}: no stock audio values recorded for {platform.machine()}")

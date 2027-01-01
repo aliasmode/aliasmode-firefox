@@ -129,15 +129,16 @@ index 4d3eaf7529..e0382c7f63 100644
  #include "mozilla/ToString.h"
  #include "nsLocalFile.h"
  #include "nsXPCOMPrivate.h"
-@@ -175,6 +176,29 @@ void FFVPXRuntimeLinker::GetFFTFuncs(FFmpegFFTFuncs* aOutFuncs) {
+@@ -175,6 +176,30 @@ void FFVPXRuntimeLinker::GetFFTFuncs(FFmpegFFTFuncs* aOutFuncs) {
    MOZ_ASSERT(sFFVPXLib.av_tx_init && sFFVPXLib.av_tx_uninit);
    aOutFuncs->init = sFFVPXLib.av_tx_init;
    aOutFuncs->uninit = sFFVPXLib.av_tx_uninit;
 +#if defined(__x86_64__) || defined(_M_X64)
 +  // general.cpu_identity = ARM64: transforms run the NEON codelets, so Web
 +  // Audio's FFT (convolver, analyser, PeriodicWave, HRTF) has ARM's results.
-+  // libmozavutil always exports the switch, as it does av_tx_init.
-+  if (StaticPrefs::general_cpu_identity() == 3) {
++  // libmozavutil always exports the switch, as it does av_tx_init. Where it
++  // could not be loaded there are no transforms, in stock as well.
++  if (sFFVPXLib.mAVUtilLib && StaticPrefs::general_cpu_identity() == 3) {
 +    using SetFn = void (*)(int);
 +    auto set = reinterpret_cast<SetFn>(PR_FindFunctionSymbol(
 +        sFFVPXLib.mAVUtilLib, "av_tx_cfp_emulate_arm64"));
@@ -148,7 +149,7 @@ index 4d3eaf7529..e0382c7f63 100644
 +  // general.cpu_identity = Intel or AMD: transforms run the AVX2/FMA3
 +  // codelets, so the FFT has an x86 CPU's results.
 +  const int32_t identity = StaticPrefs::general_cpu_identity();
-+  if (identity == 1 || identity == 2) {
++  if (sFFVPXLib.mAVUtilLib && (identity == 1 || identity == 2)) {
 +    using SetFn = void (*)(int);
 +    auto set = reinterpret_cast<SetFn>(PR_FindFunctionSymbol(
 +        sFFVPXLib.mAVUtilLib, "av_tx_cfp_emulate_x86"));
