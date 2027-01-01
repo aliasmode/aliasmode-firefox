@@ -115,8 +115,9 @@ def pin_security_state(attachments):
             pem = checked(bundle.read(name.removesuffix('.meta.json')), json.loads(bundle.read(name)))
             der = base64.b64decode(pem.split(b'-----')[2])
             certificates.append([base64.b64encode(d).decode() for d in (der, subject(der))])
+    # Not *.json: the build takes each of those here for the records of a collection.
     with open(
-        os.path.join(SECURITY_STATE, 'intermediate-certificates.json'), 'w', encoding='utf-8'
+        os.path.join(SECURITY_STATE, 'intermediate-certificates.list'), 'w', encoding='utf-8'
     ) as fh:
         json.dump(certificates, fh, separators=(',', ':'))
     (full,) = [

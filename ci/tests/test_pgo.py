@@ -86,7 +86,7 @@ def test_the_shipped_remote_settings_are_for_this_firefox():
 
 def test_the_shipped_certificates_have_their_subjects():
     folder = BROWSER_ROOT / "additions" / "services" / "settings" / "dumps" / "security-state"
-    certificates = json.loads((folder / "intermediate-certificates.json").read_text())
+    certificates = json.loads((folder / "intermediate-certificates.list").read_text())
     assert len(certificates) > 1000 and (folder / "crlite.filter").stat().st_size > 1_000_000
     for certificate, subject in certificates:
         certificate, subject = base64.b64decode(certificate), base64.b64decode(subject)

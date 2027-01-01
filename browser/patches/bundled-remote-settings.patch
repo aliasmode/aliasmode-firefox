@@ -141,7 +141,7 @@ diff --git a/security/manager/ssl/RemoteSecuritySettings.sys.mjs b/security/mana
 +  );
 +  const read = name =>
 +    fetch(`resource://app/defaults/settings/security-state/${name}`);
-+  const certificates = await (await read("intermediate-certificates.json")).json();
++  const certificates = await (await read("intermediate-certificates.list")).json();
 +  const filter = await (await read("crlite.filter")).bytes();
 +  const results = await Promise.all([
 +    new Promise(resolve =>
@@ -180,5 +180,5 @@ diff --git a/services/settings/dumps/security-state/moz.build b/services/setting
      FINAL_TARGET_FILES.defaults.settings["security-state"] += [
 -        "intermediates.json",
 +        "crlite.filter",
-+        "intermediate-certificates.json",
++        "intermediate-certificates.list",
      ]
