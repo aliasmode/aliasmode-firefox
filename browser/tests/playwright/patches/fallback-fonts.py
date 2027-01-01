@@ -43,6 +43,9 @@ FACES = {
         ("Segoe UI", "Segoe UI", False, 61),
         ("Segoe UI", "Segoe UI", True, 0),
         ("Thousand", "Thousand", False, 0),
+        # The default font, as Helvetica above: without it the first font of the pack is the last resort. Fontconfig
+        # cuts the spaces.
+        ("Arial   ", "Arial", False, 0),
     ],
 }
 # Each case: OS, faces, texts, and the widths of their characters.

@@ -15,8 +15,9 @@ them too, for the claimed platform:
 The launchers add privacy.resistFingerprinting's three canvas targets to the
 baseline overrides for an identity on another OS (python/src/camoufox/
 host_rendering.py). Readback must then be random, as in LibreWolf; without
-them it must be what the machine renders, every time. Only the letters of a
-macOS identity are those of a Mac on every machine (mac-letters.py).
+them it must be what the machine renders, every time. No text is drawn here:
+the letters of an identity are those of its OS on every machine
+(letter-edges.py, mac-letters.py).
 
 WebGPU follows the claimed device (set_webgpu): no navigator.gpu where stock
 Firefox has none, and navigator.gpu without an adapter for a Windows identity
@@ -61,7 +62,7 @@ PAGE = r"""<!doctype html><script>
   const gradient = ctx.createLinearGradient(0, 0, 200, 0);
   gradient.addColorStop(0, '#c33'); gradient.addColorStop(1, '#33c');
   ctx.fillStyle = gradient; ctx.fillRect(0, 0, 200, 60);
-  ctx.fillStyle = '#fff'; ctx.font = '20px sans-serif'; ctx.fillText('Camoufox 1.2.3', 10, 38);
+  ctx.fillStyle = '#fff'; ctx.arc(40, 30, 20.3, 0, 5); ctx.fill();
   const hash = async () => Array.from(new Uint8Array(await crypto.subtle.digest(
       'SHA-256', ctx.getImageData(0, 0, 200, 60).data))).map(b => b.toString(16).padStart(2, '0')).join('');
   const worker = new Worker(URL.createObjectURL(new Blob(
@@ -134,9 +135,7 @@ async def main() -> int:
         check(failures, f"{platform} avail", got["avail"], want)
         check(failures, f"{platform} canvas reads the same twice", got["canvas"][0], got["canvas"][1])
         renders[platform] = got["canvas"][0]
-    # A Mac has a sans-serif of its own for each claimed system.
-    if sys.platform != "darwin":
-        check(failures, "the canvas is what the machine renders", renders["Win32"], renders["Linux x86_64"])
+    check(failures, "the canvas is what the machine renders", renders["Win32"], renders["Linux x86_64"])
 
     by_default = sys.platform == "win32" or sys.platform == "darwin" and machine() == "arm64"
     check(failures, "navigator.gpu by default as stock Firefox has it here", got["webgpu"][0], by_default)
