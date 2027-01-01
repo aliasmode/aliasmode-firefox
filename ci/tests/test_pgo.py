@@ -1,5 +1,6 @@
 """browser/scripts/pgo.py: every build gets stock's PGO profile for its Firefox."""
 
+import base64
 import hashlib
 import io
 import json
@@ -81,3 +82,12 @@ def test_a_pin_for_another_firefox_is_refused(served):
 def test_the_shipped_remote_settings_are_for_this_firefox():
     pin = json.loads((BROWSER_ROOT / "scripts" / "data" / "remote-settings.json").read_text())
     assert pin["firefox"] == read_upstream_sh()["version"]
+
+
+def test_the_shipped_certificates_have_their_subjects():
+    folder = BROWSER_ROOT / "additions" / "services" / "settings" / "dumps" / "security-state"
+    certificates = json.loads((folder / "intermediate-certificates.json").read_text())
+    assert len(certificates) > 1000 and (folder / "crlite.filter").stat().st_size > 1_000_000
+    for certificate, subject in certificates:
+        certificate, subject = base64.b64decode(certificate), base64.b64decode(subject)
+        assert subject[0] == 0x30 and subject in certificate

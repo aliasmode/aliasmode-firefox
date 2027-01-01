@@ -1,0 +1,69 @@
+AliasMode: Firefox's style sheet gives a page the rules of the OS it is told.
+
+Ruby text has font-variant-east-asian: ruby on every OS but Windows, and the
+list of a select with several rows has a thin scrollbar on macOS. A page reads
+both with getComputedStyle().
+
+diff --git a/layout/style/GeckoBindings.h b/layout/style/GeckoBindings.h
+--- a/layout/style/GeckoBindings.h
++++ b/layout/style/GeckoBindings.h
+@@ -576,7 +576,8 @@ mozilla::PointerCapabilities Gecko_MediaFeatures_AllPointerCapabilities(
+ 
+ bool Gecko_MediaFeatures_IsResourceDocument(const mozilla::dom::Document*);
+ bool Gecko_MediaFeatures_InAndroidPipMode(const mozilla::dom::Document*);
+-bool Gecko_MediaFeatures_MatchesPlatform(mozilla::StylePlatform);
++bool Gecko_MediaFeatures_MatchesPlatform(const mozilla::dom::Document*,
++                                         mozilla::StylePlatform);
+ mozilla::StyleGtkThemeFamily Gecko_MediaFeatures_GtkThemeFamily();
+ 
+ void Gecko_GetSafeAreaInsets(const nsPresContext*, float*, float*, float*,
+diff --git a/layout/style/nsMediaFeatures.cpp b/layout/style/nsMediaFeatures.cpp
+--- a/layout/style/nsMediaFeatures.cpp
++++ b/layout/style/nsMediaFeatures.cpp
+@@ -297,7 +297,24 @@ StyleDisplayMode Gecko_MediaFeatures_GetDisplayMode(const Document* aDocument) {
+   return static_cast<StyleDisplayMode>(browsingContext->DisplayMode());
+ }
+ 
+-bool Gecko_MediaFeatures_MatchesPlatform(StylePlatform aPlatform) {
++bool Gecko_MediaFeatures_MatchesPlatform(const Document* aDocument,
++                                         StylePlatform aPlatform) {
++  // AliasMode: html.css and forms.css ask this too, for ruby text and for the
++  // scrollbar of a list, and a page reads both. It gets those of the OS it is
++  // told. Firefox's own pages get this computer's.
++  if (!aDocument->ChromeRulesEnabled()) {
++    switch (dom::NavigatorManager::GetSpoofedOS(
++        dom::RoverfoxStorageManager::UserContextId(aDocument))) {
++      case MaskConfig::SpoofedOS::Windows:
++        return aPlatform == StylePlatform::Windows;
++      case MaskConfig::SpoofedOS::MacOS:
++        return aPlatform == StylePlatform::Macos;
++      case MaskConfig::SpoofedOS::Linux:
++        return aPlatform == StylePlatform::Linux;
++      default:
++        break;
++    }
++  }
+   switch (aPlatform) {
+ #if defined(XP_WIN)
+     case StylePlatform::Windows:
+diff --git a/servo/components/style/gecko/media_features.rs b/servo/components/style/gecko/media_features.rs
+--- a/servo/components/style/gecko/media_features.rs
++++ b/servo/components/style/gecko/media_features.rs
+@@ -559,13 +559,15 @@ pub enum Platform {
+     Windows,
+ }
+ 
+-fn eval_moz_platform(_: &Context, query_value: Option<Platform>) -> bool {
++fn eval_moz_platform(context: &Context, query_value: Option<Platform>) -> bool {
+     let query_value = match query_value {
+         Some(v) => v,
+         None => return false,
+     };
+ 
+-    unsafe { bindings::Gecko_MediaFeatures_MatchesPlatform(query_value) }
++    unsafe {
++        bindings::Gecko_MediaFeatures_MatchesPlatform(context.device().document(), query_value)
++    }
+ }
+ 
+ /// Allows front-end CSS to discern gtk theme via media queries.

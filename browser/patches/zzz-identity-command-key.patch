@@ -73,7 +73,7 @@ diff --git a/dom/events/KeyboardEvent.cpp b/dom/events/KeyboardEvent.cpp
  }
  
  bool KeyboardEvent::Repeat() { return mEvent->AsKeyboardEvent()->mIsRepeat; }
-@@ -92,11 +113,38 @@ bool KeyboardEvent::IsComposing() {
+@@ -92,11 +113,43 @@ bool KeyboardEvent::IsComposing() {
    return mEvent->AsKeyboardEvent()->mIsComposing;
  }
  
@@ -88,6 +88,11 @@ diff --git a/dom/events/KeyboardEvent.cpp b/dom/events/KeyboardEvent.cpp
 +    }
 +    if (keyEvent->mCodeNameIndex == CODE_NAME_INDEX_NumLock) {
 +      aKeyName = kOtherNumLockKey;
++      return;
++    }
++    // A Mac has a second Option key there.
++    if (keyEvent->mKeyNameIndex == KEY_NAME_INDEX_AltGraph) {
++      aKeyName = u"Alt"_ns;
 +      return;
 +    }
 +#ifndef XP_MACOSX
@@ -114,7 +119,7 @@ diff --git a/dom/events/KeyboardEvent.cpp b/dom/events/KeyboardEvent.cpp
    if (!ShouldResistFingerprinting(aCallerType)) {
      mEvent->AsKeyboardEvent()->GetDOMCodeName(aCodeName);
      return;
-@@ -286,6 +334,17 @@ uint32_t KeyboardEvent::KeyCode(CallerType aCallerType) {
+@@ -286,6 +339,21 @@ uint32_t KeyboardEvent::KeyCode(CallerType aCallerType) {
                 : 0;
    }
  
@@ -127,6 +132,10 @@ diff --git a/dom/events/KeyboardEvent.cpp b/dom/events/KeyboardEvent.cpp
 +  if (widgetKeyboardEvent->mCodeNameIndex == CODE_NAME_INDEX_NumLock &&
 +      ReadsOtherCommandKey(aCallerType)) {
 +    return kOtherNumLockKeyCode;
++  }
++  if (widgetKeyboardEvent->mKeyNameIndex == KEY_NAME_INDEX_AltGraph &&
++      ReadsOtherCommandKey(aCallerType)) {
++    return NS_VK_ALT;
 +  }
 +
    // If the key is not a function key, i.e., the key may be a printable key
@@ -330,8 +339,8 @@ diff --git a/dom/events/UIEvent.cpp b/dom/events/UIEvent.cpp
 +#else
 +  numLock |= key && key->mKeyCode >= NS_VK_LEFT && key->mKeyCode <= NS_VK_DOWN;
 +  modifiers &= ~MODIFIER_NUMLOCK;
-+  if (modifiers & MODIFIER_ALT) {
-+    modifiers |= MODIFIER_ALTGRAPH;
++  if (modifiers & (MODIFIER_ALT | MODIFIER_ALTGRAPH)) {
++    modifiers |= MODIFIER_ALT | MODIFIER_ALTGRAPH;
 +  }
 +  constexpr Modifiers kOtherKey = MODIFIER_META;
 +#endif

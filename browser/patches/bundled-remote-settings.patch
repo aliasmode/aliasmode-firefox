@@ -106,3 +106,79 @@ index d38a7141b5..fcf11500ed 100644
          let bytes = new Uint8Array(buffer);
          let strData = "";
          for (let i = 0; i < bytes.length; i++) {
+diff --git a/security/manager/ssl/RemoteSecuritySettings.sys.mjs b/security/manager/ssl/RemoteSecuritySettings.sys.mjs
+--- a/security/manager/ssl/RemoteSecuritySettings.sys.mjs
++++ b/security/manager/ssl/RemoteSecuritySettings.sys.mjs
+@@ -22,6 +22,8 @@ const CRLITE_FILTERS_ENABLED_PREF =
+ 
+ const CRLITE_FILTER_CHANNEL_PREF = "security.pki.crlite_channel";
+ 
++const BUNDLED_STATE_PREF = "security.remote_settings.bundled_state";
++
+ const lazy = {};
+ 
+ ChromeUtils.defineLazyGetter(lazy, "securityStateDir", () =>
+@@ -235,6 +237,41 @@ const updateCertBlocklist = async function ({
+   }
+ };
+ 
++/**
++ * Camoufox: a stock profile downloads the intermediate certificates, without
++ * which a site that does not send its own stays closed, and the filter of the
++ * revoked ones in its first minutes. Here both come with the build
++ * (browser/scripts/remote_settings.py), and a profile takes them once.
++ */
++async function loadBundledState() {
++  const build = Services.appinfo.platformBuildID;
++  if (
++    Services.prefs.getStringPref(BUNDLED_STATE_PREF, "") == build &&
++    (await hasPriorData(Ci.nsICertStorage.DATA_TYPE_CERTIFICATE))
++  ) {
++    return;
++  }
++  const certStorage = Cc["@mozilla.org/security/certstorage;1"].getService(
++    Ci.nsICertStorage
++  );
++  const read = name =>
++    fetch(`resource://app/defaults/settings/security-state/${name}`);
++  const certificates = await (await read("intermediate-certificates.json")).json();
++  const filter = await (await read("crlite.filter")).bytes();
++  const results = await Promise.all([
++    new Promise(resolve =>
++      certStorage.addCerts(
++        certificates.map(([cert, subject]) => new CertInfo(cert, subject)),
++        resolve
++      )
++    ),
++    new Promise(resolve => certStorage.setFullCRLiteFilter(filter, resolve)),
++  ]);
++  if (results.every(rv => rv == Cr.NS_OK)) {
++    Services.prefs.setStringPref(BUNDLED_STATE_PREF, build);
++  }
++}
++
+ export var RemoteSecuritySettings = {
+   _initialized: false,
+   OneCRLBlocklistClient: null,
+@@ -282,6 +319,8 @@ export var RemoteSecuritySettings = {
+         );
+       });
+ 
++    loadBundledState().catch(e => lazy.log.error(e));
++
+     this.IntermediatePreloadsClient = new IntermediatePreloads();
+ 
+     this.CRLiteFiltersClient = new CRLiteFilters();
+diff --git a/services/settings/dumps/security-state/moz.build b/services/settings/dumps/security-state/moz.build
+--- a/services/settings/dumps/security-state/moz.build
++++ b/services/settings/dumps/security-state/moz.build
+@@ -9,6 +9,8 @@ FINAL_TARGET_FILES.defaults.settings["security-state"] += [
+ 
+ # Not packaged on android/ios currently - not crucial data for first load.
+ if not CONFIG["MOZ_BUILD_APP"].startswith("mobile/"):
++    # Camoufox: both from browser/scripts/remote_settings.py.
+     FINAL_TARGET_FILES.defaults.settings["security-state"] += [
+-        "intermediates.json",
++        "crlite.filter",
++        "intermediate-certificates.json",
+     ]

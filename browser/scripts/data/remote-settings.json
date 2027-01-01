@@ -7,6 +7,8 @@
     "partitioning-exempt-urls": 8,
     "query-stripping": 3,
     "tracking-protection-lists": 36,
-    "url-classifier-exceptions": 1344
+    "url-classifier-exceptions": 1344,
+    "intermediates": 1881,
+    "cert-revocations": 1
   }
 }

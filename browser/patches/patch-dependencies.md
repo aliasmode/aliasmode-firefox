@@ -110,6 +110,12 @@ upstream patches because their context is the fully patched tree.
 | `zzz-identity-access-key.patch` | `navigator.platform` (`accessKeyLabel`) |
 | `zzz-identity-key-systems.patch` | `navigator.platform` (PlayReady is known as on the claimed OS) |
 | `zzz-identity-command-key.patch` | `navigator.platform` (the user's command key is the one of the claimed OS in key, mouse and touch events, and Num Lock and AltGraph are) |
+| `zzz-identity-wheel.patch` | `navigator.platform` (`wheelDelta` of a notch of the wheel, its lines on a Mac, and `deltaX` or `deltaY` with Shift) |
+| `zzz-identity-style-sheets.patch` | `navigator.platform` (`-moz-platform` in a page's document: the rules for one OS in Firefox's own style sheets) |
+| `zzz-identity-files-and-clipboard.patch` | `navigator.platform` (the type of a chosen file, and the form of pasted HTML) |
+| `zzz-identity-mac-emoji.patch` | `navigator.platform` (pictures and widths of Apple's emoji in a macOS identity) |
+| `zzz-identity-processor.patch` | the claimed processor and `navigator.hardwareConcurrency` (the sign of a NaN in WebAssembly, and whether a call encodes its video smoothly; needs `cpu-vendor-estimates.patch`) |
+| `zzz-identity-shader-text.patch` | `navigator.platform` (the language of `getTranslatedShaderSource()`) |
 | `zzz-identity-right-click.patch` | `navigator.platform` (when the menu of a right click comes, and `detail` of its event and of a move) |
 
 ### Includes another patch provides
@@ -129,7 +135,8 @@ already set up, and do not add the include or `LOCAL_INCLUDES` themselves:
 | `webauthn-uvpaa-macos.patch` | `webauthn-client-capabilities.patch` for `/camoucfg` in `dom/webauthn/moz.build` |
 | `per-context-http-user-agent.patch` | `navigator-spoofing.patch` for `NavigatorManager::GetUserAgent()` (exported as `mozilla/dom/NavigatorManager.h`); `cross-process-storage.patch` for reading the context's value in the parent and worker processes |
 | `virtual-display-claimed-screen.patch`, `input-timestamp-tick.patch` | `windows-keyboard.patch` for `/camoucfg` in `widget/gtk/moz.build` |
-| `zzz-identity-wheel.patch` | `input-timestamp-tick.patch` for `/camoucfg` in `widget/cocoa/moz.build` |
+| `zzz-identity-wheel.patch` | `input-timestamp-tick.patch` for `/camoucfg` in `widget/cocoa/moz.build`; `zzz-identity-command-key.patch` for `UIEvent::HasOtherCommandKey()` |
+| `zzz-identity-style-sheets.patch` | `screen-spoofing.patch` and `force-default-pointer.patch` for the includes in `layout/style/nsMediaFeatures.cpp` |
 | `zzz-identity-right-click.patch` | `zzz-identity-access-key.patch` and `input-timestamp-tick.patch` for `MaskConfig.hpp` in `dom/events/EventStateManager.cpp` and `widget/windows/nsWindow.cpp` |
 | `zzz-identity-names-and-addresses.patch` | `webgl-stated-limits.patch` for `MaskConfig.hpp` in `dom/canvas/WebGLProgram.cpp` |
 | `windows-keyboard.patch` | `touchscreen-fingerprint-spoofing.patch` for `/camoucfg` in `dom/events/moz.build` |

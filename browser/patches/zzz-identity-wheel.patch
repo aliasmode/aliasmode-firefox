@@ -5,7 +5,9 @@ wheelDelta is 120 for each. On macOS the lines grow with the speed of the wheel
 and wheelDelta is three times the pixels. A page could read there which of them
 the computer is. For an identity of another OS wheelDelta is now counted the
 claimed way, and on a Mac a notch is 3 lines. The app sets the factor of the lines
-(mousewheel.* prefs). Touchpads give the same numbers on every OS.
+(mousewheel.* prefs). Touchpads give the same numbers on every OS. With Shift,
+macOS itself turns a notch sideways, so a page reads deltaX there and deltaY on
+the other two: that follows the claimed OS too.
 
 diff --git a/dom/events/WheelEvent.cpp b/dom/events/WheelEvent.cpp
 --- a/dom/events/WheelEvent.cpp
@@ -69,7 +71,7 @@ diff --git a/widget/cocoa/nsCocoaWindow.mm b/widget/cocoa/nsCocoaWindow.mm
  #include "mozilla/dom/WheelEventBinding.h"
  #include "mozilla/dom/XULPopupElement.h"
  #include "mozilla/gfx/GPUProcessManager.h"
-@@ -3151,6 +3153,18 @@ static gfx::IntPoint GetIntegerDeltaForEvent(NSEvent* aEvent) {
+@@ -3151,6 +3153,23 @@ static gfx::IntPoint GetIntegerDeltaForEvent(NSEvent* aEvent) {
    bool hasPhaseInformation = nsCocoaUtils::EventHasPhaseInformation(theEvent);
  
    gfx::IntPoint lineOrPageDelta = -GetIntegerDeltaForEvent(theEvent);
@@ -84,11 +86,16 @@ diff --git a/widget/cocoa/nsCocoaWindow.mm b/widget/cocoa/nsCocoaWindow.mm
 +    };
 +    lineOrPageDelta = gfx::IntPoint(notches(lineOrPageDelta.x),
 +                                    notches(lineOrPageDelta.y));
++    // macOS turns a notch with Shift sideways, the other systems do not.
++    if (([theEvent modifierFlags] & NSEventModifierFlagShift) &&
++        !lineOrPageDelta.y) {
++      lineOrPageDelta = gfx::IntPoint(0, lineOrPageDelta.x);
++    }
 +  }
  
    Modifiers modifiers = nsCocoaUtils::ModifiersForEvent(theEvent);
  
-@@ -3198,9 +3212,12 @@ static gfx::IntPoint GetIntegerDeltaForEvent(NSEvent* aEvent) {
+@@ -3198,9 +3217,12 @@ static gfx::IntPoint GetIntegerDeltaForEvent(NSEvent* aEvent) {
          StaticPrefs::general_smoothScroll_mouseWheel()) {
        scrollMode = ScrollWheelInput::SCROLLMODE_SMOOTH;
      }
@@ -103,3 +110,36 @@ diff --git a/widget/cocoa/nsCocoaWindow.mm b/widget/cocoa/nsCocoaWindow.mm
                                  // This parameter is used for wheel delta
                                  // adjustment, such as auto-dir scrolling,
                                  // but we do't need to do anything special here
+diff --git a/widget/nsIWidget.cpp b/widget/nsIWidget.cpp
+--- a/widget/nsIWidget.cpp
++++ b/widget/nsIWidget.cpp
+@@ -37,7 +37,9 @@
+ #include "mozilla/dom/ContentChild.h"
+ #include "mozilla/dom/Document.h"
+ #include "mozilla/dom/SimpleGestureEventBinding.h"
++#include "mozilla/dom/UIEvent.h"
+ #include "mozilla/dom/ViewTransition.h"
++#include "mozilla/dom/WheelEventBinding.h"
+ #include "mozilla/gfx/2D.h"
+ #include "mozilla/gfx/GPUProcessManager.h"
+ #include "mozilla/gfx/gfxVars.h"
+@@ -1717,6 +1719,19 @@ nsIWidget::ContentAndAPZEventStatus nsIWidget::DispatchInputEvent(
+   nsIWidget::ContentAndAPZEventStatus status;
+   MOZ_ASSERT(NS_IsMainThread());
+ 
++#ifndef XP_MACOSX
++  // AliasMode: with Shift, macOS turns a notch of the wheel sideways itself and
++  // a page reads deltaX. Here Firefox scrolls sideways and a page reads deltaY.
++  if (WidgetWheelEvent* wheel = aEvent->AsWheelEvent();
++      wheel && wheel->IsShift() && !wheel->mDeltaX &&
++      wheel->mDeltaMode == dom::WheelEvent_Binding::DOM_DELTA_LINE &&
++      dom::UIEvent::HasOtherCommandKey(nullptr)) {
++    std::swap(wheel->mDeltaX, wheel->mDeltaY);
++    std::swap(wheel->mWheelTicksX, wheel->mWheelTicksY);
++    std::swap(wheel->mLineOrPageDeltaX, wheel->mLineOrPageDeltaY);
++  }
++#endif
++
+   if (mAPZC) {
+     if (APZThreadUtils::IsControllerThread()) {
+       APZEventResult result = mAPZC->Bridge()->ReceiveInputEvent(*aEvent);
