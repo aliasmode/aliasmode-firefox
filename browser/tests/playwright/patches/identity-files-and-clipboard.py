@@ -67,6 +67,10 @@ def main() -> int:
         for file in files:
             file.write_bytes(b"x")
         for name in TYPES:
+            # Its own registry gives a Windows computer the types, as in stock, and
+            # stock's headless clipboard gives HTML without the frame.
+            if name == "windows" and sys.platform == "win32":
+                continue
             with Camoufox(**launch_kwargs(os=name, i_know_what_im_doing=True)) as browser:
                 page = browser.new_page()
                 page.goto(f"http://localhost:{server.server_port}/")

@@ -224,8 +224,11 @@ function moveInsideClaimedScreen(win) {
     return;
   }
   const real = realScreenRect(win, true);
+  // A headless Mac has no menu bar, but a page is told of one (stock's 25px), and
+  // no window stands above it.
+  const top = Math.max(real.y, realScreenRect(win, false).y + (claimedSystem() === "Darwin" ? 25 : 0));
   const x = Math.max(real.x, Math.min(win.screenX, real.x + avail.width - win.outerWidth));
-  const y = Math.max(real.y, Math.min(win.screenY, real.y + avail.height - win.outerHeight));
+  const y = Math.max(top, Math.min(win.screenY, top + avail.height - win.outerHeight));
   if (x !== win.screenX || y !== win.screenY) {
     win.moveTo(x, y);
   }
