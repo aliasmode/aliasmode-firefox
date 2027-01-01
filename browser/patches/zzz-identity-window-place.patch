@@ -29,8 +29,8 @@ chromeutil.patch.
 diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
 --- a/dom/base/nsGlobalWindowOuter.cpp
 +++ b/dom/base/nsGlobalWindowOuter.cpp
-@@ -3644,10 +3644,41 @@ static LayoutDeviceIntMargin MissingFrame(MaskConfig::SpoofedOS aOS,
-   return LayoutDeviceIntMargin(top, border, border, border) - aReal;
+@@ -3660,10 +3660,41 @@ bool nsGlobalWindowOuter::ReadsOtherOS() {
+   return mReadsOtherOS;
  }
  
 +#ifdef MOZ_WIDGET_GTK
@@ -73,7 +73,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
      // A picture-in-picture window of a page has the title bar as well, but on
      // Linux the page does not read it.
      RefPtr<nsScreen> screen = GetScreen();
-@@ -3699,6 +3730,8 @@ LayoutDeviceIntMargin nsGlobalWindowOuter::ClaimedFrame() {
+@@ -3718,6 +3749,8 @@ LayoutDeviceIntMargin nsGlobalWindowOuter::ClaimedFrame() {
    if (widget->SizeMode() == nsSizeMode_Fullscreen ||
        (window.IsEqualEdges(full) && !avail.IsEqualEdges(full))) {
      place.mFrame.emplace();
@@ -82,7 +82,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
      return {};
    }
    const double scale = treeOwnerAsWin->UnscaledDevicePixelsPerCSSPixel().scale;
-@@ -3713,8 +3746,26 @@ LayoutDeviceIntMargin nsGlobalWindowOuter::ClaimedFrame() {
+@@ -3732,8 +3765,26 @@ LayoutDeviceIntMargin nsGlobalWindowOuter::ClaimedFrame() {
        window.Contains(avail) ||
        (window.width >= NSToIntRound((claimed.width - 2) * scale) &&
         window.height >= NSToIntRound((claimed.height - 2) * scale));
@@ -111,7 +111,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
    return *place.mFrame;
  }
  
-@@ -3725,12 +3776,7 @@ DesktopIntMargin nsGlobalWindowOuter::ClaimedPopupFrame(nsIBaseWindow* aPopup) {
+@@ -3744,12 +3795,7 @@ DesktopIntMargin nsGlobalWindowOuter::ClaimedPopupFrame(nsIBaseWindow* aPopup) {
    if (os == MaskConfig::SpoofedOS::None || !widget) {
      return {};
    }
@@ -125,7 +125,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
    const LayoutDeviceIntMargin real =
        widget->GetScreenBounds() - widget->GetClientBounds();
    // As in GetClaimedPlace(). nsAppShellService has marked the new window.
-@@ -3742,23 +3788,54 @@ DesktopIntMargin nsGlobalWindowOuter::ClaimedPopupFrame(nsIBaseWindow* aPopup) {
+@@ -3761,23 +3807,54 @@ DesktopIntMargin nsGlobalWindowOuter::ClaimedPopupFrame(nsIBaseWindow* aPopup) {
    const bool titleBar = os != MaskConfig::SpoofedOS::Linux || !docShell ||
                          !docShell->GetBrowsingContext()->GetIsDocumentPiP();
    LayoutDeviceIntMargin frame =
@@ -191,7 +191,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
  }
  
  CSSIntRect nsGlobalWindowOuter::ClaimedAvailRect() {
-@@ -3841,7 +3918,11 @@ CSSIntPoint nsGlobalWindowOuter::GetScreenXY(CallerType aCallerType,
+@@ -3860,7 +3937,11 @@ CSSIntPoint nsGlobalWindowOuter::GetScreenXY(CallerType aCallerType,
  
  int32_t nsGlobalWindowOuter::GetScreenXOuter(CallerType aCallerType,
                                               ErrorResult& aError) {
@@ -204,7 +204,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
  }
  
  nsRect nsGlobalWindowOuter::GetInnerScreenRect() {
-@@ -3913,7 +3994,11 @@ float nsGlobalWindowOuter::GetMozInnerScreenXOuter(CallerType aCallerType) {
+@@ -3932,7 +4013,11 @@ float nsGlobalWindowOuter::GetMozInnerScreenXOuter(CallerType aCallerType) {
    }
  
    nsRect r = GetInnerScreenRect();
@@ -217,7 +217,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
  }
  
  float nsGlobalWindowOuter::GetMozInnerScreenYOuter(CallerType aCallerType) {
-@@ -3926,7 +4011,7 @@ float nsGlobalWindowOuter::GetMozInnerScreenYOuter(CallerType aCallerType) {
+@@ -3945,7 +4030,7 @@ float nsGlobalWindowOuter::GetMozInnerScreenYOuter(CallerType aCallerType) {
    nsRect r = GetInnerScreenRect();
    float y = nsPresContext::AppUnitsToFloatCSSPixels(r.y);
    if (aCallerType != CallerType::System) {
@@ -226,7 +226,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
    }
    return y;
  }
-@@ -3935,7 +4020,7 @@ int32_t nsGlobalWindowOuter::GetScreenYOuter(CallerType aCallerType,
+@@ -3954,7 +4039,7 @@ int32_t nsGlobalWindowOuter::GetScreenYOuter(CallerType aCallerType,
                                               ErrorResult& aError) {
    int32_t y = GetScreenXY(aCallerType, aError).y;
    if (aCallerType != CallerType::System) {
@@ -235,7 +235,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
    }
    return y;
  }
-@@ -3961,6 +4046,11 @@ int32_t nsGlobalWindowOuter::MenuBarOffset() {
+@@ -3983,6 +4068,11 @@ int32_t nsGlobalWindowOuter::MenuBarOffset() {
    if (!windows && !mac) {
      return 0;
    }
@@ -247,7 +247,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
    nsDeviceContext* context = nsLayoutUtils::GetDeviceContextForScreenInfo(this);
    if (!context) {
      return 0;
-@@ -3982,6 +4072,52 @@ int32_t nsGlobalWindowOuter::MenuBarOffset() {
+@@ -4004,6 +4094,55 @@ int32_t nsGlobalWindowOuter::MenuBarOffset() {
    return offset;
  }
  
@@ -262,6 +262,9 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
 +// AliasMode: the way from the real window to where it was asked to be, the
 +// claimed frame inside the available area of the claimed screen.
 +CSSIntPoint nsGlobalWindowOuter::PlaceOffset() {
++  if (!ReadsOtherOS()) {
++    return {};
++  }
 +  const CSSIntPoint menuBar(0, MenuBarOffset());
 +  const LayoutDeviceIntMargin missing = ClaimedFrame();
 +  if (!mClaimedPlace.mAsked) {
@@ -300,7 +303,7 @@ diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
  // NOTE: Arguments to this function should have values scaled to
  // CSS pixels, not device pixels.
  void nsGlobalWindowOuter::CheckSecurityWidthAndHeight(int32_t* aWidth,
-@@ -5655,8 +5791,8 @@ void nsGlobalWindowOuter::MoveByOuter(int32_t aXDif, int32_t aYDif,
+@@ -5677,8 +5816,8 @@ void nsGlobalWindowOuter::MoveByOuter(int32_t aXDif, int32_t aYDif,
    cssPos.y += aYDif;
    if (aCallerType != CallerType::System) {
      // AliasMode: CheckSecurityLeftAndTop takes a position on the screen a
