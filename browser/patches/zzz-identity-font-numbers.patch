@@ -1,17 +1,17 @@
 AliasMode: text measures as on the OS a page is told.
 
-The width of simulated bold, the ascent and the descent of a font, the width of
-a text field and the box of a glyph differ between Windows, macOS and Linux for
-the same font file: each platform picks other numbers of the font and rounds
-them in its own way. For an identity of Windows or macOS on another OS these
-numbers now come from the tables of the font by the rules of the claimed OS
+The width of simulated bold, the ascent and the descent of a font, the width of a
+text field and the box of a glyph differ between Windows, macOS and Linux for the
+same font file: each platform picks other numbers of the font and rounds them in its
+own way. For an identity of another OS than the computer's these numbers now come
+from the tables of the font by the rules of the claimed OS
 (gfxFont::InitClaimedMetrics: DirectWrite's numbers for Windows, HarfBuzz's for
-macOS), checked against stock Firefox for 98 families on Windows 11 and 22 on
-macOS. At the sizes that a font of East Asia has bitmaps for, Windows has whole
-pixels, as GDI. Only on macOS is a font of one width marked as such, which makes
-a text field narrower. And only there are the characters beyond U+FFFF read that a
-font lists for the Unicode platform alone, as PingFang and Songti do. How the glyphs
-are drawn does not change.
+macOS, FreeType's for Linux), checked against stock Firefox for 98 families on
+Windows 11, 22 on macOS and 9 at 39 sizes on Linux. At the sizes that a font of East
+Asia has bitmaps for, Windows has whole pixels, as GDI. Only on macOS is a font of
+one width marked as such, which makes a text field narrower. And only there are the
+characters beyond U+FFFF read that a font lists for the Unicode platform alone, as
+PingFang and Songti do. How the glyphs are drawn does not change.
 
 diff --git a/gfx/thebes/gfxDWriteFonts.cpp b/gfx/thebes/gfxDWriteFonts.cpp
 --- a/gfx/thebes/gfxDWriteFonts.cpp
@@ -184,7 +184,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
      // Some Quartz fonts are fixed pitch, but there's some glyph with a bigger
      // advance than the average character width... this forces
      // those fonts to be recognized like fixed pitch fonts by layout.
-@@ -4723,6 +4746,271 @@ void gfxFont::CalculateDerivedMetrics() {
+@@ -4723,6 +4746,364 @@ void gfxFont::CalculateDerivedMetrics() {
    }
  }
  
@@ -204,11 +204,21 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 +      case MaskConfig::SpoofedOS::MacOS:
 +        return ClaimedOS::MacOS;
 +#endif
++#ifndef XP_LINUX
++      case MaskConfig::SpoofedOS::Linux:
++        return ClaimedOS::Linux;
++#endif
 +      default:
 +        return ClaimedOS::Host;
 +    }
 +  }();
 +  return os;
++}
++
++// FT_MulFix, which makes 1/64 of a pixel of font units.
++static int64_t ScaleAsFreeType(int64_t aUnits, int64_t aScale) {
++  const int64_t value = aUnits * aScale;
++  return (value + 0x8000 - (value < 0)) >> 16;
 +}
 +
 +void gfxFont::InitClaimedMetrics() {
@@ -266,6 +276,15 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 +    mClaimedBoldTracking = false;
 +    mClaimedBoldUnits = NS_lround(upem / 50.0);
 +  }
++  if (os == ClaimedOS::Linux) {
++    // FreeType has sizes of 1/64 of a pixel, from 1 px on (FindClosestSize),
++    // and the widths have the strength of its bold (GetEmboldenStrength).
++    const int64_t size = int64_t(std::max(mAdjustedSize, 1.0) * 64.0 + 0.5);
++    mClaimedFTScale = ((size << 16) + upem / 2) / upem;
++    mFUnitsConvFactor = float(mClaimedFTScale / 65536.0 / 64.0);
++    mClaimedBoldUnits = mClaimedBoldTracking ? NS_lround(upem / 48.0) : 0;
++    mClaimedBoldTracking = false;
++  }
 +  mClaimedFontWidths = mClaimedBoldUnits || mFontEntry->HasVariations();
 +
 +  mMetrics = Metrics();
@@ -275,33 +294,20 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 +    return;
 +  }
 +
-+  // gfxDWriteFont::InitMetricsFromPlatform. DirectWrite has whole font units,
-+  // and the factor is a float there.
-+  const auto px = [factor = mFUnitsConvFactor](int32_t aUnits) -> gfxFloat {
-+    return float(aUnits) * factor;
-+  };
 +  const auto number = [this](hb_ot_metrics_tag_t aTag) {
 +    hb_position_t value = 0;
 +    return hb_ot_metrics_get_position(mDesignFont, aTag, &value)
 +               ? int32_t(value)
 +               : 0;
 +  };
-+
 +  int32_t ascent = number(HB_OT_METRICS_TAG_HORIZONTAL_ASCENDER);
 +  int32_t descent = -number(HB_OT_METRICS_TAG_HORIZONTAL_DESCENDER);
 +  int32_t gap = number(HB_OT_METRICS_TAG_HORIZONTAL_LINE_GAP);
 +  constexpr uint16_t kUseTypoMetricsMask = 1 << 7;
-+  if (os2 && !(uint16_t(os2->fsSelection) & kUseTypoMetricsMask)) {
-+    const int32_t line = ascent + descent + gap;
-+    ascent = number(HB_OT_METRICS_TAG_HORIZONTAL_CLIPPING_ASCENT);
-+    descent = number(HB_OT_METRICS_TAG_HORIZONTAL_CLIPPING_DESCENT);
-+    gap = std::max(0, line - ascent - descent);
-+  }
-+  mMetrics.maxAscent = round(px(ascent));
-+  mMetrics.maxDescent = round(px(descent));
-+  mMetrics.externalLeading = ceil(px(gap));
++  const bool useTypo =
++      os2 && (uint16_t(os2->fsSelection) & kUseTypoMetricsMask);
 +
-+  // Without these numbers DirectWrite measures a letter, but it looks for none
++  // Without these numbers a letter is measured, but DirectWrite looks for none
 +  // in the symbol fonts of old.
 +  uint32_t cmapLength = 0;
 +  const auto* cmap = reinterpret_cast<const uint8_t*>(
@@ -327,6 +333,84 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 +               ? int32_t(box.y_bearing)
 +               : aDefault;
 +  };
++
++  if (os == ClaimedOS::Linux) {
++    // gfxFT2FontBase::InitMetricsFromPlatform and InitExtraMetrics.
++    const gfxFloat scale = mClaimedFTScale / 65536.0 / 64.0;
++    const auto px64 = [this](int64_t aUnits) {
++      return ScaleAsFreeType(aUnits, mClaimedFTScale);
++    };
++    // Up to whole pixels (FT_Request_Metrics).
++    mMetrics.maxAscent = (px64(ascent) + 63) >> 6;
++    mMetrics.maxDescent = (px64(descent) + 63) >> 6;
++    gfxFloat line = (px64(ascent + descent + gap) + 32) >> 6;
++    if (os2 && int16_t(os2->sTypoAscender)) {
++      const int32_t typoAscent = int16_t(os2->sTypoAscender);
++      const int32_t typoDescent = -int16_t(os2->sTypoDescender);
++      line = (typoAscent + typoDescent + int16_t(os2->sTypoLineGap)) * scale;
++      if (useTypo || (!ascent && !descent)) {
++        mMetrics.maxAscent = round(typoAscent * scale);
++        mMetrics.maxDescent = round(typoDescent * scale);
++      }
++    }
++    const gfxFloat maxHeight = mMetrics.maxAscent + mMetrics.maxDescent;
++    mMetrics.externalLeading =
++        floor(std::max(line, maxHeight) + 0.5) - maxHeight;
++
++    mMetrics.xHeight =
++        height(HB_OT_METRICS_TAG_X_HEIGHT, 'x', upem / 2) * scale;
++    // CalculateDerivedMetrics takes the ascent for none, as Linux does.
++    mMetrics.capHeight = height(HB_OT_METRICS_TAG_CAP_HEIGHT, 'H', 0) * scale;
++
++    mMetrics.maxAdvance = (px64(uint16_t(hhea->advanceWidthMax)) + 32) >> 6;
++    mMetrics.spaceWidth = mSpaceGlyph
++                              ? GetClaimedGlyphAdvance(mSpaceGlyph) / 65536.0
++                              : mMetrics.maxAdvance;
++    mMetrics.zeroWidth = GetCharAdvance('0');
++    mMetrics.ideographicWidth = GetCharAdvance(kWaterIdeograph);
++    if (os2) {
++      mMetrics.aveCharWidth = (px64(int16_t(os2->xAvgCharWidth)) + 32) >> 6;
++    }
++    mMetrics.aveCharWidth = std::max(mMetrics.aveCharWidth, mMetrics.zeroWidth);
++    if (mMetrics.aveCharWidth == 0.0) {
++      mMetrics.aveCharWidth = mMetrics.spaceWidth;
++    }
++    mMetrics.maxAdvance = std::max(mMetrics.maxAdvance, mMetrics.aveCharWidth);
++
++    mMetrics.underlineOffset =
++        number(HB_OT_METRICS_TAG_UNDERLINE_OFFSET) * scale;
++    mMetrics.underlineSize = number(HB_OT_METRICS_TAG_UNDERLINE_SIZE) * scale;
++    if (!mMetrics.underlineOffset || !mMetrics.underlineSize) {
++      mMetrics.underlineSize = upem * scale / 14.0;
++      mMetrics.underlineOffset = -mMetrics.underlineSize;
++    }
++    gfxFloat offset = number(HB_OT_METRICS_TAG_STRIKEOUT_OFFSET) * scale;
++    gfxFloat size = number(HB_OT_METRICS_TAG_STRIKEOUT_SIZE) * scale;
++    if (!offset || !size) {
++      size = mMetrics.underlineSize;
++      offset = upem * scale * 409.0 / 2048.0 + 0.5 * size;
++    }
++    // SnapLineToPixels.
++    mMetrics.strikeoutSize = std::max(floor(size + 0.5), 1.0);
++    mMetrics.strikeoutOffset =
++        floor(offset - 0.5 * (size - mMetrics.strikeoutSize) + 0.5);
++    return;
++  }
++
++  // gfxDWriteFont::InitMetricsFromPlatform. DirectWrite has whole font units,
++  // and the factor is a float there.
++  const auto px = [factor = mFUnitsConvFactor](int32_t aUnits) -> gfxFloat {
++    return float(aUnits) * factor;
++  };
++  if (os2 && !useTypo) {
++    const int32_t line = ascent + descent + gap;
++    ascent = number(HB_OT_METRICS_TAG_HORIZONTAL_CLIPPING_ASCENT);
++    descent = number(HB_OT_METRICS_TAG_HORIZONTAL_CLIPPING_DESCENT);
++    gap = std::max(0, line - ascent - descent);
++  }
++  mMetrics.maxAscent = round(px(ascent));
++  mMetrics.maxDescent = round(px(descent));
++  mMetrics.externalLeading = ceil(px(gap));
 +  mMetrics.xHeight = px(height(HB_OT_METRICS_TAG_X_HEIGHT, 'x', upem / 2));
 +  mMetrics.capHeight =
 +      px(height(HB_OT_METRICS_TAG_CAP_HEIGHT, 'H', upem * 7 / 10));
@@ -417,6 +501,15 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 +    units = NS_lround(width * upem / mClaimedBitmapSize);
 +    return NS_lround(units * mFUnitsConvFactor) * 65536;
 +  }
++  if (mClaimedFTScale) {
++    // gfxFT2FontBase::GetFTGlyphExtents, with FreeType's linearHoriAdvance.
++    int64_t advance = (units * mClaimedFTScale + 32) / 64;
++    if (advance && mClaimedBoldUnits) {
++      advance += ScaleAsFreeType(mFontEntry->UnitsPerEm(), mClaimedFTScale) /
++                 48 * 1024;
++    }
++    return NS_lround(advance * std::min(mAdjustedSize, 1.0));
++  }
 +  hb_glyph_extents_t box;
 +  if (mClaimedBoldUnits && units > 0 &&
 +      hb_font_get_glyph_extents(mDesignFont, aGID, &box) && box.width) {
@@ -463,12 +556,12 @@ diff --git a/gfx/thebes/gfxFont.h b/gfx/thebes/gfxFont.h
    // point format.
    virtual int32_t GetGlyphWidth(uint16_t aGID) { return -1; }
  
-+  // AliasMode: the OS that the pages of this process see, when it is Windows or
-+  // macOS and the host's is another one. Every platform reads the numbers of a
-+  // font by rules of its own (which ascent it takes, how it rounds, how much
-+  // simulated bold adds), so text showed the host's OS to a page that measured
-+  // it. For the claimed OS they come from the tables of the font by its rules.
-+  enum class ClaimedOS : uint8_t { Host, Windows, MacOS };
++  // AliasMode: the OS that the pages of this process see, when the host's is
++  // another one. Every platform reads the numbers of a font by rules of its own
++  // (which ascent it takes, how it rounds, how much simulated bold adds), so
++  // text showed the host's OS to a page that measured it. For the claimed OS
++  // they come from the tables of the font by its rules.
++  enum class ClaimedOS : uint8_t { Host, Windows, MacOS, Linux };
 +  static ClaimedOS GetClaimedOS();
 +  bool HasClaimedMetrics() const { return !!mDesignFont; }
 +  bool SyntheticBoldAddsWidth() const {
@@ -481,7 +574,7 @@ diff --git a/gfx/thebes/gfxFont.h b/gfx/thebes/gfxFont.h
    virtual bool GetGlyphBounds(uint16_t aGID, gfxRect* aBounds,
                                bool aTight = false) {
      return false;
-@@ -2453,6 +2468,29 @@ class gfxFont {
+@@ -2453,6 +2468,32 @@ class gfxFont {
    // InitMetricsFromSfntTables or equivalent platform code
    void CalculateDerivedMetrics();
  
@@ -494,8 +587,11 @@ diff --git a/gfx/thebes/gfxFont.h b/gfx/thebes/gfxFont.h
 +  // The font at a size of one unit per font unit, while the metrics are those
 +  // of the claimed OS. Set in the constructor.
 +  hb_font_t* mDesignFont = nullptr;
-+  // What the bold of DirectWrite adds to a glyph with ink, in font units.
++  // What the bold of DirectWrite adds to a glyph with ink, and that of FreeType
++  // to every glyph, in font units.
 +  int32_t mClaimedBoldUnits = 0;
++  // FreeType's factor (16.16) from font units to 1/64 of a pixel, for Linux.
++  int64_t mClaimedFTScale = 0;
 +  // The whole size, if Windows measures the font as its bitmaps of that size.
 +  int32_t mClaimedBitmapSize = 0;
 +  // The width of a letter in font units, if the font has one for all.

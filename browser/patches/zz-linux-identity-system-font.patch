@@ -2,11 +2,10 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
 index 428b76f..0a19ea9 100644
 --- a/gfx/thebes/gfxPlatformFontList.cpp
 +++ b/gfx/thebes/gfxPlatformFontList.cpp
-@@ -2372,6 +2372,38 @@ bool gfxPlatformFontList::IsLinuxIdentity(
-          MaskConfig::SpoofedOS::Linux;
+@@ -2391,6 +2391,39 @@ bool gfxPlatformFontList::IsLinuxIdentity(
+ #endif
  }
  
-+#ifdef MOZ_WIDGET_GTK
 +// AliasMode: the keywords named "Ubuntu" on every host, a family most hosts do
 +// not have (Ubuntu 24.04's own is "Ubuntu Sans") and no font list named: a page
 +// read a desktop font it could not draw, and buttons and text fields took the
@@ -14,11 +13,13 @@ index 428b76f..0a19ea9 100644
 +// are for the generics (IsLinuxIdentity). One outside the identity's list is
 +// the user's own choice, rare enough to tie the profiles of one computer
 +// together, and the page could not draw it: those show what GTK names where no
-+// desktop sets a font ("Sans 10": stock Firefox reads "Sans", 13.3333px).
++// desktop sets a font ("Sans 10": stock Firefox reads "Sans", 13.3333px), and
++// so does every identity on another OS, which has no desktop of Linux.
 +/* static */
 +void gfxPlatformFontList::GetLinuxIdentitySystemFont(StyleSystemFont aFontID,
 +                                                     nsAString& aName,
 +                                                     gfxFontStyle& aStyle) {
++#ifdef MOZ_WIDGET_GTK
 +  gfxFontStyle hostStyle;
 +  nsAutoString hostName;
 +  if (LookAndFeel::GetFont(aFontID, hostName, hostStyle)) {
@@ -32,32 +33,29 @@ index 428b76f..0a19ea9 100644
 +      return;
 +    }
 +  }
++#endif
 +  aName = u"Sans"_ns;
 +  aStyle.size = 13.3333f;
 +  aStyle.systemFont = true;
 +}
-+#endif
 +
  static void GetSystemUIFontFamilies(
      FontVisibilityProvider* aFontVisibilityProvider,
      [[maybe_unused]] nsAtom* aLangGroup, nsTArray<nsCString>& aFamilies) {
-@@ -2382,11 +2414,20 @@ static void GetSystemUIFontFamilies(
+@@ -2401,11 +2434,14 @@ static void GetSystemUIFontFamilies(
      case MaskConfig::SpoofedOS::Windows:
        *aFamilies.AppendElement() = "Segoe UI"_ns;
        return;
 -    case MaskConfig::SpoofedOS::Linux:
+-      // The GTK interface font of a stock Ubuntu desktop; see
+-      // font-system-fonts-css2.patch for the CSS2 keywords.
+-      *aFamilies.AppendElement() = "Ubuntu"_ns;
 +    case MaskConfig::SpoofedOS::Linux: {
-+#ifdef MOZ_WIDGET_GTK
 +      nsAutoString name;
 +      gfxFontStyle style;
 +      gfxPlatformFontList::GetLinuxIdentitySystemFont(StyleSystemFont::Menu,
 +                                                      name, style);
 +      CopyUTF16toUTF8(name, *aFamilies.AppendElement());
-+#else
-       // The GTK interface font of a stock Ubuntu desktop; see
-       // font-system-fonts-css2.patch for the CSS2 keywords.
-       *aFamilies.AppendElement() = "Ubuntu"_ns;
-+#endif
        return;
 +    }
      default:
@@ -75,18 +73,16 @@ index ae52bcd..b1c7111 100644
  namespace fontlist {
  struct AliasData;
  }
-@@ -683,6 +684,15 @@ class gfxPlatformFontList : public gfxFontInfoLoader {
-   // context presents Linux.
+@@ -684,6 +685,13 @@ class gfxPlatformFontList : public gfxFontInfoLoader {
+   // context presents Linux on a Linux host: the host's own choices stand.
    static bool IsLinuxIdentity(FontVisibilityProvider* aFontVisibilityProvider);
  
-+#ifdef MOZ_WIDGET_GTK
-+  // AliasMode: the desktop font a Linux identity shows on a Linux host, for a
-+  // CSS2 system-font keyword or a form control: the host's own when the
-+  // identity's font list has its family, else GTK's without desktop settings.
++  // AliasMode: the desktop font a Linux identity shows for a CSS2 system-font
++  // keyword or a form control: that of a Linux host when the identity's font
++  // list has its family, else GTK's without desktop settings.
 +  static void GetLinuxIdentitySystemFont(mozilla::StyleSystemFont aFontID,
 +                                         nsAString& aName,
 +                                         gfxFontStyle& aStyle);
-+#endif
 +
    // Whether a page names a dot-prefixed family (.SF NS, .Lucida Grande UI).
    // macOS keeps those system faces out of its font list, so stock Firefox
@@ -103,20 +99,18 @@ index e55bb9e..e88cd7f 100644
  #include "gfxRect.h"
  #include "gfxTypes.h"
  #include "gfxUtils.h"
-@@ -9943,12 +9944,16 @@ static void GetSpoofedSystemFontForRFP(MaskConfig::SpoofedOS aOS,
+@@ -9936,12 +9937,9 @@ static void GetSpoofedSystemFontForRFP(MaskConfig::SpoofedOS aOS,
      return;
    }
    if (aOS == MaskConfig::SpoofedOS::Linux) {
-+#ifdef MOZ_WIDGET_GTK
-+    gfxPlatformFontList::GetLinuxIdentitySystemFont(aFontID, aName, aStyle);
-+#else
-     // A stock Ubuntu desktop: GTK interface font "Ubuntu 11" (11pt = 14.6667
-     // CSS px). Upstream's RFP value for Linux ("sans-serif" 15px) is what a
+-    // A stock Ubuntu desktop: GTK interface font "Ubuntu 11" (11pt = 14.6667
+-    // CSS px). Upstream's RFP value for Linux ("sans-serif" 15px) is what a
++    // Upstream's RFP value for Linux ("sans-serif" 15px) is what a
      // resistFingerprinting user shows, not a regular desktop.
-     aName = u"Ubuntu"_ns;
-     aStyle.size = 14.6667f;
-     aStyle.systemFont = true;
-+#endif
+-    aName = u"Ubuntu"_ns;
+-    aStyle.size = 14.6667f;
+-    aStyle.systemFont = true;
++    gfxPlatformFontList::GetLinuxIdentitySystemFont(aFontID, aName, aStyle);
      return;
    }
    // iPhone / unspoofed: fall through to upstream behavior.
