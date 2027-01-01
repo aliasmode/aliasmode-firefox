@@ -22,7 +22,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from helpers import UPEM, font_folder, launch_kwargs, table_font  # noqa: E402
+from helpers import font_folder, launch_kwargs, table_font  # noqa: E402
 
 LETTERS = Path(__file__).resolve().parent / "assets" / "letters" / "letters.ttf"
 # For each size: the height of a line, the ascent, the descent, and the widths of a word, of a
@@ -35,7 +35,7 @@ NUMBERS = {
     "22.5": [27, 21, 6, 47.63, 311.33, 1431.67],
     "31": [37, 29, 8, 65.65, 429.67, 1971.67],
 }
-# The width of a letter, by which the page knows the family.
+# The width of a letter in units of 256 to the em, by which the page knows the family.
 FAMILIES = {"Arimo": 100, "Tinos": 110, "Cousine": 120}
 # The fonts that fontconfig gives for three of Windows, and its two names of generics, which a
 # page finds without quotes alone.
@@ -69,8 +69,9 @@ PROBE = """async ([letters, sizes, names, local, keywords]) => {
   }
   for (const name of local)
     out.local[name] = await new FontFace("probe", `local("${name}")`).load().then(() => true, () => false);
-  // Each question has a size of its own, because Firefox keeps the fonts it found for a text style.
-  names.forEach((name, i) => { x.font = `${i + 1}00px ${name}`; out.names[name] = x.measureText("x").width / (i + 1); });
+  // Each question has a size of its own, because Firefox keeps the fonts it found for a text style,
+  // and the sizes are ones that the canvas does not round.
+  names.forEach((name, i) => { x.font = `${64 * (i + 1)}px ${name}`; out.names[name] = x.measureText("x").width * 4 / (i + 1); });
   const style = getComputedStyle(line);
   out.system = [...new Set(keywords.map((keyword) => { line.style.font = keyword; return `${style.fontFamily} ${style.fontSize}`; }))];
   out.button = getComputedStyle(button).fontFamily;
@@ -87,13 +88,13 @@ def main() -> int:
             names = {1: family, 2: "Regular", 4: family, 6: family}
             (Path(folder) / f"{family}.ttf").write_bytes(table_font(names, [128, 128, width, 256], False))
         options = font_folder(Path(folder).resolve())
-        # At 1.25 or 1.5 Firefox itself rounds the text size of a canvas (QuantizeFontSize).
+        # A canvas rounds its text size to 7 bits (QuantizeFontSize), at 1.25 or 1.5 to another one.
         options["config"]["window.devicePixelRatio"] = 1
         for generic, family in (("sans-serif", "Arimo"), ("serif", "Tinos"), ("monospace", "Cousine")):
             options["firefox_user_prefs"][f"font.name-list.{generic}.x-western"] = family
         with Camoufox(**launch_kwargs(os="linux", fonts=list(FAMILIES), i_know_what_im_doing=True, **options)) as browser:
             got = browser.new_page().evaluate(PROBE, [letters, list(NUMBERS), list(NAMES), list(LOCAL), KEYWORDS])
-    got["names"] = {name: next((family for family, units in FAMILIES.items() if abs(width - units * 100 / UPEM) < 0.1), width)
+    got["names"] = {name: next((family for family, units in FAMILIES.items() if abs(width - units) < 0.1), width)
                     for name, width in got["names"].items()}
     wanted = {"numbers": NUMBERS}
     if not sys.platform.startswith("linux"):
