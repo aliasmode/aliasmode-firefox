@@ -25,15 +25,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from helpers import font_folder, launch_kwargs, table_font  # noqa: E402
 
 LETTERS = Path(__file__).resolve().parent / "assets" / "letters" / "letters.ttf"
-# For each size: the height of a line, the ascent, the descent, and the widths of a word, of a
-# text field and of 100ch.
+# For each size: the height of a line, the ascent, the descent, the widths of a word, of a text
+# field and of 100ch, and how far the ink of four letters goes to the left, up, to the right and
+# down, for which FreeType's light hinting moves each letter to whole pixels.
 NUMBERS = {
-    "9": [12, 9, 3, 19.07, 121.67, 573.33],
-    "13.3333": [17, 13, 4, 28.35, 182.67, 848.33],
-    "15": [18, 14, 4, 31.78, 206, 955],
-    "17": [21, 16, 5, 36, 234.33, 1081.67],
-    "22.5": [27, 21, 6, 47.63, 311.33, 1431.67],
-    "31": [37, 29, 8, 65.65, 429.67, 1971.67],
+    "9": [12, 9, 3, 19.07, 121.67, 573.33, 1, 9, 24.22, 2],
+    "13.3333": [17, 13, 4, 28.35, 182.67, 848.33, 1, 13, 35.6, 3],
+    "15": [18, 14, 4, 31.78, 206, 955, 1, 15, 39.68, 4],
+    "17": [21, 16, 5, 36, 234.33, 1081.67, 1, 17, 44.5, 4],
+    "22.5": [27, 21, 6, 47.63, 311.33, 1431.67, 1, 22, 59.03, 5],
+    "31": [37, 29, 8, 65.65, 429.67, 1971.67, 1, 28, 80.3, 6],
 }
 # The width of a letter in units of 256 to the em, by which the page knows the family.
 FAMILIES = {"Arimo": 100, "Tinos": 110, "Cousine": 120}
@@ -67,8 +68,10 @@ PROBE = """async ([letters, sizes, names, local, keywords]) => {
   for (const size of sizes) {
     box.style.font = x.font = `${size}px Letters`;
     const text = x.measureText("stav");
+    const ink = x.measureText("jg@Å");
     out.numbers[size] = [line.getBoundingClientRect().height, text.fontBoundingBoxAscent, text.fontBoundingBoxDescent,
-      round(text.width), width(field), width(ch)];
+      round(text.width), width(field), width(ch),
+      ...["Left", "Ascent", "Right", "Descent"].map((side) => round(ink[`actualBoundingBox${side}`]))];
   }
   for (const name of local)
     out.local[name] = await new FontFace("probe", `local("${name}")`).load().then(() => true, () => false);

@@ -881,7 +881,7 @@ diff --git a/gfx/skia/skia/src/core/SkScalerContext.h b/gfx/skia/skia/src/core/S
 diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 --- a/gfx/thebes/gfxFont.cpp
 +++ b/gfx/thebes/gfxFont.cpp
-@@ -2749,8 +2749,10 @@
+@@ -2770,8 +2770,10 @@ void gfxFont::Draw(const gfxTextRun* aTextRun, uint32_t aStart, uint32_t aEnd,
    // (these values are only needed if ApplySyntheticBold() is true).
    // If drawing via webrender, it will do multistrike internally so we don't
    // need to handle it here.
@@ -893,7 +893,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
        !textDrawer;
    if (doMultistrikeBold) {
      // For screen display, we want to try and repeat strikes with an offset of
-@@ -2827,6 +2829,13 @@
+@@ -2848,6 +2850,13 @@ void gfxFont::Draw(const gfxTextRun* aTextRun, uint32_t aStart, uint32_t aEnd,
    Matrix oldMat = aRunParams.dt->GetTransform();
  
    fontParams.drawOptions.mAntialiasMode = Get2DAAMode(mAntialiasOption);

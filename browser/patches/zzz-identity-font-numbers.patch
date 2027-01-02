@@ -11,7 +11,9 @@ Windows 11, 22 on macOS and 9 at 39 sizes on Linux. At the sizes that a font of 
 Asia has bitmaps for, Windows has whole pixels, as GDI. Only on macOS is a font of
 one width marked as such, which makes a text field narrower. And only there are the
 characters beyond U+FFFF read that a font lists for the Unicode platform alone, as
-PingFang and Songti do. How the glyphs are drawn does not change.
+PingFang and Songti do. Linux has the box of a glyph in whole pixels, as FreeType's
+light hinting leaves it: skrifa, which is in Firefox's tree, hints the outline for it
+(gfx/harfbuzz_glue/src/light_scaler.rs). How the glyphs are drawn does not change.
 
 diff --git a/gfx/thebes/gfxDWriteFonts.cpp b/gfx/thebes/gfxDWriteFonts.cpp
 --- a/gfx/thebes/gfxDWriteFonts.cpp
@@ -102,15 +104,33 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
  #ifdef XP_WIN
  #  include "cairo-win32.h"
  #  include "gfxWindowsPlatform.h"
-@@ -1049,6 +1052,7 @@ gfxFont::~gfxFont() {
+@@ -63,6 +66,16 @@ using namespace mozilla::gfx;
+ using namespace mozilla::unicode;
+ using mozilla::services::GetObserverService;
+ 
++// gfx/harfbuzz_glue/src/light_scaler.rs
++extern "C" {
++LightScaler* harfbuzz_glue_light_scaler_new(hb_face_t* aFace, float aSize,
++                                            const int* aCoords,
++                                            unsigned int aNumCoords);
++bool harfbuzz_glue_light_scaler_get_box(const LightScaler* aScaler,
++                                        uint32_t aGlyph, int32_t* aBox);
++void harfbuzz_glue_light_scaler_delete(LightScaler* aScaler);
++}
++
+ StaticMutex gfxFontCache::gMutex;
+ gfxFontCache* gfxFontCache::gGlobalCache = nullptr;
+ 
+@@ -1049,6 +1062,8 @@ gfxFont::~gfxFont() {
    delete mGraphiteShaper.exchange(nullptr);
    delete mMathTable.exchange(nullptr);
    delete mNonAAFont.exchange(nullptr);
++  harfbuzz_glue_light_scaler_delete(mClaimedScaler);
 +  hb_font_destroy(mDesignFont);
  
    if (auto* scaledFont = mAzureScaledFont.exchange(nullptr)) {
      scaledFont->Release();
-@@ -1066,6 +1070,12 @@ void gfxFont::InitMetrics() {
+@@ -1066,6 +1081,12 @@ void gfxFont::InitMetrics() {
      return;
    }
  
@@ -123,7 +143,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
    // Apply any size-adjust from the font enty to the given size; this may be
    // re-adjusted below if font-size-adjust is in effect.
    mAdjustedSize = GetAdjustedSize();
-@@ -1097,6 +1107,7 @@ void gfxFont::InitMetrics() {
+@@ -1097,6 +1118,7 @@ void gfxFont::InitMetrics() {
  #endif
  
    if (!mIsValid && InitMetricsFromPlatform()) {
@@ -131,7 +151,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
      mIsValid = true;
    }
  
-@@ -1147,6 +1158,7 @@ void gfxFont::InitMetrics() {
+@@ -1147,6 +1169,7 @@ void gfxFont::InitMetrics() {
        }
  #endif
        if (!mIsValid && InitMetricsFromPlatform()) {
@@ -139,7 +159,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
          mIsValid = true;
        }
        if (!mIsValid) {
-@@ -1166,7 +1178,7 @@ void gfxFont::InitMetrics() {
+@@ -1166,7 +1189,7 @@ void gfxFont::InitMetrics() {
    CalculateDerivedMetrics();
    SanitizeMetrics(mFontEntry->mIsBadUnderlineFont);
  
@@ -148,7 +168,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
      auto delta = GetSyntheticBoldOffset();
      mMetrics.spaceWidth += delta;
      mMetrics.aveCharWidth += delta;
-@@ -3518,6 +3530,15 @@ gfxFont::RunMetrics gfxFont::Measure(const gfxTextRun* aTextRun,
+@@ -3518,6 +3541,15 @@ gfxFont::RunMetrics gfxFont::Measure(const gfxTextRun* aTextRun,
      metrics.mBoundingBox.MoveByX(-extendLeftEdge);
    }
  
@@ -164,7 +184,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
    if (baselineOffset != 0) {
      metrics.mAscent -= baselineOffset;
      metrics.mDescent += baselineOffset;
-@@ -3791,7 +3812,7 @@ bool gfxFont::ShapeText(const void* aText,
+@@ -3791,7 +3823,7 @@ bool gfxFont::ShapeText(const void* aText,
  
  void gfxFont::PostShapingFixup(uint32_t aOffset, uint32_t aLength,
                                 bool aVertical, gfxShapedText* aShapedText) {
@@ -173,7 +193,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
      const Metrics& metrics = GetMetrics(aVertical ? nsFontMetrics::eVertical
                                                    : nsFontMetrics::eHorizontal);
      if (metrics.maxAdvance > metrics.aveCharWidth) {
-@@ -4708,7 +4729,9 @@ void gfxFont::CalculateDerivedMetrics() {
+@@ -4708,7 +4740,9 @@ void gfxFont::CalculateDerivedMetrics() {
        mMetrics.maxAscent * mMetrics.emHeight / mMetrics.maxHeight;
    mMetrics.emDescent = mMetrics.emHeight - mMetrics.emAscent;
  
@@ -184,7 +204,7 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
      // Some Quartz fonts are fixed pitch, but there's some glyph with a bigger
      // advance than the average character width... this forces
      // those fonts to be recognized like fixed pitch fonts by layout.
-@@ -4723,6 +4746,364 @@ void gfxFont::CalculateDerivedMetrics() {
+@@ -4723,6 +4757,399 @@ void gfxFont::CalculateDerivedMetrics() {
    }
  }
  
@@ -213,6 +233,11 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 +    }
 +  }();
 +  return os;
++}
++
++// FreeType has sizes of 1/64 of a pixel, from 1 px on (FindClosestSize).
++static int64_t FreeTypeSize(gfxFloat aSize) {
++  return int64_t(std::max(aSize, 1.0) * 64.0 + 0.5);
 +}
 +
 +// FT_MulFix, which makes 1/64 of a pixel of font units.
@@ -277,12 +302,11 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 +    mClaimedBoldUnits = NS_lround(upem / 50.0);
 +  }
 +  if (os == ClaimedOS::Linux) {
-+    // FreeType has sizes of 1/64 of a pixel, from 1 px on (FindClosestSize),
-+    // and the widths have the strength of its bold (GetEmboldenStrength).
-+    const int64_t size = int64_t(std::max(mAdjustedSize, 1.0) * 64.0 + 0.5);
-+    mClaimedFTScale = ((size << 16) + upem / 2) / upem;
++    mClaimedFTScale = ((FreeTypeSize(mAdjustedSize) << 16) + upem / 2) / upem;
 +    mFUnitsConvFactor = float(mClaimedFTScale / 65536.0 / 64.0);
-+    mClaimedBoldUnits = mClaimedBoldTracking ? NS_lround(upem / 48.0) : 0;
++    // gfxFT2FontBase::GetEmboldenStrength.
++    mClaimedBoldUnits =
++        mClaimedBoldTracking ? ScaleAsFreeType(upem, mClaimedFTScale) / 48 : 0;
 +    mClaimedBoldTracking = false;
 +  }
 +  mClaimedFontWidths = mClaimedBoldUnits || mFontEntry->HasVariations();
@@ -504,9 +528,8 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 +  if (mClaimedFTScale) {
 +    // gfxFT2FontBase::GetFTGlyphExtents, with FreeType's linearHoriAdvance.
 +    int64_t advance = (units * mClaimedFTScale + 32) / 64;
-+    if (advance && mClaimedBoldUnits) {
-+      advance += ScaleAsFreeType(mFontEntry->UnitsPerEm(), mClaimedFTScale) /
-+                 48 * 1024;
++    if (advance) {
++      advance += mClaimedBoldUnits * 1024;
 +    }
 +    return NS_lround(advance * std::min(mAdjustedSize, 1.0));
 +  }
@@ -525,6 +548,38 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 +}
 +
 +bool gfxFont::GetClaimedGlyphBounds(uint16_t aGID, gfxRect* aBounds) const {
++  if (mClaimedFTScale) {
++    LightScaler* scaler = mClaimedScaler;
++    if (!scaler) {
++      unsigned int count = 0;
++      const int* coords =
++          hb_font_get_var_coords_normalized(mDesignFont, &count);
++      scaler = harfbuzz_glue_light_scaler_new(
++          hb_font_get_face(mDesignFont), FreeTypeSize(mAdjustedSize) / 64.0f,
++          coords, count);
++      if (!mClaimedScaler.compareExchange(nullptr, scaler)) {
++        harfbuzz_glue_light_scaler_delete(scaler);
++        scaler = mClaimedScaler;
++      }
++    }
++    int32_t box[4];
++    if (scaler && harfbuzz_glue_light_scaler_get_box(scaler, aGID, box)) {
++      // gfxFT2FontBase::GetFTGlyphExtents. Bold moves the top and the right
++      // edge, those of a space too, and a color glyph without an outline of its
++      // own is as large as the line.
++      const gfxFloat bold = mClaimedBoldUnits / 64.0;
++      gfxRect bounds(box[0], box[1] - bold, box[2] - box[0] + bold,
++                     box[3] - box[1] + bold);
++      if (bounds.IsEmpty() &&
++          mFontEntry->HasFontTable(TRUETYPE_TAG('C', 'O', 'L', 'R'))) {
++        bounds = gfxRect(0.0, -mMetrics.maxAscent, mMetrics.maxAdvance,
++                         mMetrics.maxAscent + mMetrics.maxDescent);
++      }
++      bounds.Scale(std::min(mAdjustedSize, 1.0));
++      *aBounds = bounds;
++      return true;
++    }
++  }
 +  hb_glyph_extents_t box;
 +  if (!hb_font_get_glyph_extents(mDesignFont, aGID, &box)) {
 +    return false;
@@ -552,7 +607,15 @@ diff --git a/gfx/thebes/gfxFont.cpp b/gfx/thebes/gfxFont.cpp
 diff --git a/gfx/thebes/gfxFont.h b/gfx/thebes/gfxFont.h
 --- a/gfx/thebes/gfxFont.h
 +++ b/gfx/thebes/gfxFont.h
-@@ -2182,6 +2182,21 @@ class gfxFont {
+@@ -65,6 +65,7 @@ class gfxTextRun;
+ class nsIEventTarget;
+ class nsITimer;
+ struct gfxTextRunDrawCallbacks;
++struct LightScaler;
+ 
+ namespace mozilla {
+ class SVGContextPaint;
+@@ -2182,6 +2183,21 @@ class gfxFont {
    // point format.
    virtual int32_t GetGlyphWidth(uint16_t aGID) { return -1; }
  
@@ -574,7 +637,7 @@ diff --git a/gfx/thebes/gfxFont.h b/gfx/thebes/gfxFont.h
    virtual bool GetGlyphBounds(uint16_t aGID, gfxRect* aBounds,
                                bool aTight = false) {
      return false;
-@@ -2453,6 +2468,32 @@ class gfxFont {
+@@ -2453,6 +2469,34 @@ class gfxFont {
    // InitMetricsFromSfntTables or equivalent platform code
    void CalculateDerivedMetrics();
  
@@ -587,11 +650,13 @@ diff --git a/gfx/thebes/gfxFont.h b/gfx/thebes/gfxFont.h
 +  // The font at a size of one unit per font unit, while the metrics are those
 +  // of the claimed OS. Set in the constructor.
 +  hb_font_t* mDesignFont = nullptr;
-+  // What the bold of DirectWrite adds to a glyph with ink, and that of FreeType
-+  // to every glyph, in font units.
++  // What the bold of DirectWrite adds to a glyph with ink, in font units, and
++  // that of FreeType to every glyph, in 1/64 of a pixel.
 +  int32_t mClaimedBoldUnits = 0;
 +  // FreeType's factor (16.16) from font units to 1/64 of a pixel, for Linux.
 +  int64_t mClaimedFTScale = 0;
++  // Draws the glyphs as FreeType does, for their boxes; made for the first one.
++  mutable mozilla::Atomic<LightScaler*> mClaimedScaler{nullptr};
 +  // The whole size, if Windows measures the font as its bitmaps of that size.
 +  int32_t mClaimedBitmapSize = 0;
 +  // The width of a letter in font units, if the font has one for all.
@@ -731,3 +796,34 @@ diff --git a/gfx/thebes/gfxFontUtils.cpp b/gfx/thebes/gfxFontUtils.cpp
  
    const uint8_t* table = aBuf + SizeOfHeader;
    for (uint16_t i = 0; i < numTables; ++i, table += SizeOfTable) {
+diff --git a/Cargo.lock b/Cargo.lock
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -3403,6 +3403,7 @@ dependencies = [
+  "harfbuzz-traits",
+  "icu_normalizer",
+  "icu_properties",
++ "skrifa",
+ ]
+ 
+ [[package]]
+diff --git a/gfx/harfbuzz_glue/Cargo.toml b/gfx/harfbuzz_glue/Cargo.toml
+--- a/gfx/harfbuzz_glue/Cargo.toml
++++ b/gfx/harfbuzz_glue/Cargo.toml
+@@ -10,3 +10,4 @@ harfbuzz = { version = "0.6.0", default-features = false }
+ harfbuzz-traits = { version = "0.6.0" }
+ icu_normalizer = { version = "2.1.1", default-features = false, features = ["compiled_data", "harfbuzz_traits"] }
+ icu_properties = { version = "2.1.2", default-features = false, features = ["compiled_data", "harfbuzz_traits"] }
++skrifa = { version = "0.50.0" }
+diff --git a/gfx/harfbuzz_glue/src/lib.rs b/gfx/harfbuzz_glue/src/lib.rs
+--- a/gfx/harfbuzz_glue/src/lib.rs
++++ b/gfx/harfbuzz_glue/src/lib.rs
+@@ -5,6 +5,8 @@
+ // Adapted from https://github.com/unicode-org/icu4x/blob/main/examples/cargo/harfbuzz/src/main.rs , which had
+ // the above license header.
+ 
++mod light_scaler;
++
+ use harfbuzz::{sys::hb_unicode_funcs_t, UnicodeFuncs, UnicodeFuncsBuilder};
+ use icu_normalizer::properties::*;
+ use icu_properties::{
