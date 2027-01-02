@@ -127,8 +127,10 @@ def main() -> int:
     problems = []
     port = free_port()
     with session_manager() as (env, came):
+        # Without canvas_noise the launcher may start the bare program first, to read the host's GPU.
         with Camoufox(**launch_kwargs(headless=not WINDOWS, args=marionette_args(), env={**marionette_env(), **env},
-                                      i_know_what_im_doing=True, firefox_user_prefs={"marionette.port": port})) as browser:
+                                      canvas_noise=True, i_know_what_im_doing=True,
+                                      firefox_user_prefs={"marionette.port": port})) as browser:
             browser.new_page()
             marionette = Marionette(port)
             try:
