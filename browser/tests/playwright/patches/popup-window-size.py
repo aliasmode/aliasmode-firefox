@@ -64,6 +64,9 @@ has the frame of a popup, at most 80 % of the screen's size, and opens again
 where it was. A video's is at most a quarter as high as the available area. Both
 took the real screen, which every profile of a computer shares.
 
+A video's window opens several times: each one damaged the memory of a headless
+browser on Windows, which stopped after a few (headless-window-icon.patch).
+
     python browser/tests/playwright/patches/popup-window-size.py
 """
 
@@ -155,7 +158,9 @@ HIGH_VIDEO = """async () => {
   video.srcObject = canvas.captureStream(25);
   await video.play();
   const small = await video.requestPictureInPicture();
-  return [small.width, small.height];
+  const size = [small.width, small.height];
+  await document.exitPictureInPicture();
+  return size;
 }"""
 FRAME_SIZE = f"""() => new Promise(resolve => {{
   const frame = document.createElement('iframe');
@@ -230,8 +235,9 @@ async def probe(binary, os_name):
                                       ("grown", "resizeTo", 9999, 9999)):
             await page.mouse.click(200, 200)  # Each needs a click of its own.
             small[name] = await page.evaluate(SMALL, [action, values])
-        await page.mouse.click(200, 200)
-        small["video"] = await page.evaluate(HIGH_VIDEO)
+        for _ in range(4):
+            await page.mouse.click(200, 200)
+            small["video"] = await page.evaluate(HIGH_VIDEO)
         return main_size, main_pos, frame_size, readings, positions, around, corner, beside, huge, sized, high, small
 
 

@@ -1,0 +1,48 @@
+AliasMode: setting the icon of a headless window on Windows no longer damages the browser's memory.
+
+Firefox takes the widget of every window for an nsWindow here and writes the icon into
+it; a headless window has a HeadlessWidget, a smaller object of another class. Firefox
+163 does so for the picture-in-picture window of a video: a few of them opened by a page
+stop a headless browser. Mozilla's build has the same fault.
+
+diff --git a/widget/windows/WindowsUIUtils.cpp b/widget/windows/WindowsUIUtils.cpp
+--- a/widget/windows/WindowsUIUtils.cpp
++++ b/widget/windows/WindowsUIUtils.cpp
+@@ -15,6 +15,7 @@
+ #include "Units.h"
+ #include "WinRegistry.h"
+ #include "WinUtils.h"
++#include "gfxPlatform.h"
+ #include "mozilla/ClearOnShutdown.h"
+ #include "mozilla/LookAndFeel.h"
+ #include "mozilla/ResultVariant.h"
+@@ -98,7 +99,8 @@ WindowsUIUtils::SetWindowIcon(mozIDOMWindowProxy* aWindow,
+   nsCOMPtr<nsIWidget> widget =
+       nsGlobalWindowOuter::Cast(aWindow)->GetMainWidget();
+   nsWindow* window = static_cast<nsWindow*>(widget.get());
+-  if (!window) {
++  // A headless window is a HeadlessWidget, no nsWindow.
++  if (!window || gfxPlatform::IsHeadless()) {
+     NS_WARNING("SetWindowIcon failed - missing widget");
+     return NS_OK;
+   }
+@@ -136,7 +138,8 @@ WindowsUIUtils::SetWindowIconFromExe(mozIDOMWindowProxy* aWindow,
+   nsCOMPtr<nsIWidget> widget =
+       nsGlobalWindowOuter::Cast(aWindow)->GetMainWidget();
+   nsWindow* window = static_cast<nsWindow*>(widget.get());
+-  if (!window) {
++  // A headless window is a HeadlessWidget, no nsWindow.
++  if (!window || gfxPlatform::IsHeadless()) {
+     NS_WARNING("SetWindowIconFromExe failed - missing widget");
+     return NS_OK;
+   }
+@@ -156,7 +159,8 @@ WindowsUIUtils::SetWindowIconNoData(mozIDOMWindowProxy* aWindow) {
+   nsCOMPtr<nsIWidget> widget =
+       nsGlobalWindowOuter::Cast(aWindow)->GetMainWidget();
+   nsWindow* window = static_cast<nsWindow*>(widget.get());
+-  if (!window) {
++  // A headless window is a HeadlessWidget, no nsWindow.
++  if (!window || gfxPlatform::IsHeadless()) {
+     NS_WARNING("SetWindowIconNoData failed - missing widget");
+     return NS_OK;
+   }
