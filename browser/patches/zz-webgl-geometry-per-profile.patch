@@ -110,10 +110,10 @@ diff --git a/dom/canvas/WebGLShader.cpp b/dom/canvas/WebGLShader.cpp
  #include "GLContext.h"
  #include "GLSLANG/ShaderLang.h"
 +#include "HostWebGLContext.h"
+ #include "MaskConfig.hpp"
  #include "WebGLContext.h"
  #include "WebGLObjectModel.h"
- #include "WebGLProgram.h"
-@@ -13,6 +14,7 @@
+@@ -14,6 +15,7 @@
  #include "WebGLValidateStrings.h"
  #include "mozilla/MemoryReporting.h"
  #include "mozilla/dom/WebGLRenderingContextBinding.h"
@@ -121,7 +121,7 @@ diff --git a/dom/canvas/WebGLShader.cpp b/dom/canvas/WebGLShader.cpp
  #include "nsPrintfCString.h"
  #include "nsString.h"
  #include "prenv.h"
-@@ -56,6 +58,93 @@ static void GetCompilationStatusAndLog(gl::GLContext* gl, GLuint shader,
+@@ -57,6 +59,93 @@ static void GetCompilationStatusAndLog(gl::GLContext* gl, GLuint shader,
    *out_success = (compileStatus == LOCAL_GL_TRUE);
  }
  
@@ -215,7 +215,7 @@ diff --git a/dom/canvas/WebGLShader.cpp b/dom/canvas/WebGLShader.cpp
  ////////////////////////////////////////////////////////////////////////////////
  
  WebGLShader::WebGLShader(WebGLContext* webgl, GLenum type)
-@@ -109,8 +198,13 @@ void WebGLShader::CompileShader() {
+@@ -110,8 +199,13 @@ void WebGLShader::CompileShader() {
  
    if (!success) return;
  

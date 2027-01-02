@@ -581,7 +581,8 @@ rules:
       range, the point size range...), which is right for core profiles and
       GLES drivers alike. Live state (the stencil masks, the bits of a
       renderbuffer, the read format) is answered by the real context, which
-      gives the claimed OS's on another OS (webgl-stated-limits.patch).
+      starts with the masks of the stated card's driver and gives the claimed
+      OS's bits and format on another OS (webgl-stated-limits.patch).
       stock-gpu-parity finds the next drift: it fails where stock Firefox of
       the recorded release and of the shipped one differ on the same machine
       and Camoufox does not follow the shipped one.

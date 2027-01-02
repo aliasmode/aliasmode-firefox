@@ -8,23 +8,23 @@ the names of the host's OS do not work any more, those of the claimed one do: th
 other names of fonts in Windows 11 and a family for every optical size of its
 variable fonts, as Firefox has them there once it has read the names in the files,
 "-apple-system", and the default font (Arial, Helvetica). For Linux they are what
-fontconfig answers: "Sans", "Sans Serif" and "Mono" without quotes are generics, and
-Arimo, Cousine and Tinos stand for Arial, Courier New and Times New Roman. The faces
-of a family are those of the claimed OS too: one for every style of a variable font,
-which keeps its optical size, the weights that the names of the files say, and the
-line height of families with a high underline. For macOS the families, the weight,
-the width and the slant of a font, whether all its glyphs have one width, and its
-names for local() are in the mac-names.tsv of the font pack, because Core Text has
-its own for many fonts. On Windows DirectWrite gets all of it from this table and
-opens no file for it, which took each process 8 s for the 695 fonts of the font pack,
-and local() has the names of the table from the start; Firefox reads those of files
-after a minute. On a Mac a page finds a family by a name with a style, "Segoe UI
-Light", the first time it asks, by the lookup Firefox has for Windows. Families with
-a leading dot, and the system font by its name, are hidden from pages. A Mac also
-registers Apple's fonts for more languages at Firefox's start; for such an identity
-it does not, because Core Text then opened Apple's Arial Bold, and 32 others, in
-place of the font pack's.
-Identities of the host's own OS, and the browser's own windows, are as before.
+fontconfig answers: the names of four generics are families there, in quotes too, with
+"Sans", "Sans Serif" and "Mono" for two of them, and Arimo, Cousine and Tinos stand
+for Arial, Courier New and Times New Roman. The faces of a family are those of the
+claimed OS too: one for every style of a variable font, which keeps its optical size,
+the weights that the names of the files say, and the line height of families with a
+high underline. For macOS the families, the weight, the width and the slant of a font,
+whether all its glyphs have one width, and its names for local() are in the
+mac-names.tsv of the font pack, because Core Text has its own for many fonts. On
+Windows DirectWrite gets all of it from this table and opens no file for it, which
+took each process 8 s for the 695 fonts of the font pack, and local() has the names of
+the table from the start; Firefox reads those of files after a minute. On a Mac a page
+finds a family by a name with a style, "Segoe UI Light", the first time it asks, by
+the lookup Firefox has for Windows. Families with a leading dot, and the system font
+by its name, are hidden from pages. A Mac also registers Apple's fonts for more
+languages at Firefox's start; for such an identity it does not, because Core Text then
+opened Apple's Arial Bold, and 32 others, in place of the font pack's. Identities of
+the host's own OS, and the browser's own windows, are as before.
 
 diff --git a/gfx/thebes/CoreTextFontList.cpp b/gfx/thebes/CoreTextFontList.cpp
 --- a/gfx/thebes/CoreTextFontList.cpp
@@ -1099,7 +1099,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
  bool gfxPlatformFontList::FindAndAddFamiliesLocked(
      FontVisibilityProvider* aFontVisibilityProvider,
      StyleGenericFontFamily aGeneric, const nsACString& aFamily,
-@@ -1840,8 +1901,69 @@ bool gfxPlatformFontList::FindAndAddFamiliesLocked(
+@@ -1840,8 +1901,80 @@ bool gfxPlatformFontList::FindAndAddFamiliesLocked(
    nsAutoCString key;
    GenerateFontListKey(aFamily, key);
  
@@ -1137,19 +1137,30 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
 +      }
 +      break;
 +    case MaskConfig::SpoofedOS::Linux: {
-+      // fontconfig's own names of two generics, and the fonts that it gives for
-+      // three of Windows, which have the same widths. On a Linux host
-+      // gfxFcPlatformFontList asks fontconfig itself.
-+      const bool isMono = key.EqualsLiteral("mono");
-+      if (!(aFlags & FindFamiliesFlags::eQuotedFamilyName) &&
-+          (isMono || key.EqualsLiteral("sans") ||
-+           key.EqualsLiteral("sans serif"))) {
-+        const size_t length = aOutput->Length();
-+        AddGenericFonts(aFontVisibilityProvider,
-+                        isMono ? StyleGenericFontFamily::Monospace
-+                               : StyleGenericFontFamily::SansSerif,
-+                        aLanguage, *aOutput);
-+        return aOutput->Length() != length;
++      // The generics that fontconfig knows as families, which a page finds in
++      // quotes too, and the fonts that it gives for three of Windows, which
++      // have the same widths. On a Linux host gfxFcPlatformFontList asks
++      // fontconfig itself.
++      static constexpr struct {
++        const char* mName;
++        StyleGenericFontFamily mGeneric;
++      } kGenerics[] = {
++          {"math", StyleGenericFontFamily::Math},
++          {"mono", StyleGenericFontFamily::Monospace},
++          {"monospace", StyleGenericFontFamily::Monospace},
++          {"sans", StyleGenericFontFamily::SansSerif},
++          {"sans serif", StyleGenericFontFamily::SansSerif},
++          {"sans-serif", StyleGenericFontFamily::SansSerif},
++          {"serif", StyleGenericFontFamily::Serif},
++      };
++      for (const auto& generic : kGenerics) {
++        if (aGeneric == StyleGenericFontFamily::None &&
++            key.EqualsASCII(generic.mName)) {
++          const size_t length = aOutput->Length();
++          AddGenericFonts(aFontVisibilityProvider, generic.mGeneric, aLanguage,
++                          *aOutput);
++          return aOutput->Length() != length;
++        }
 +      }
 +      if (key.EqualsLiteral("arial")) {
 +        key.AssignLiteral("arimo");
@@ -1170,7 +1181,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
      uint32_t ctx = mozilla::dom::FontListManager::GetCurrentContext();
      if (ctx != 0 && mozilla::dom::FontListManager::HasFontList(ctx)) {
        if (!mozilla::dom::FontListManager::IsFontAllowed(ctx, key)) {
-@@ -1850,13 +1972,14 @@ bool gfxPlatformFontList::FindAndAddFamiliesLocked(
+@@ -1850,13 +1983,14 @@ bool gfxPlatformFontList::FindAndAddFamiliesLocked(
      }
    }
  
@@ -1187,7 +1198,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
         MaskedFontListBlocks(aFontVisibilityProvider, key)) ||
        HidesDotFamilyName(aFontVisibilityProvider, key)) {
      return false;
-@@ -2111,7 +2234,9 @@ bool gfxPlatformFontList::InitializeFamily(fontlist::Family* aFamily,
+@@ -2111,7 +2245,9 @@ bool gfxPlatformFontList::InitializeFamily(fontlist::Family* aFamily,
      AutoTArray<fontlist::Face::InitData, 16> faceList;
      GetFacesInitDataForFamily(aFamily, faceList, aLoadCmaps);
      aFamily->AddFaces(list, faceList);
@@ -1198,7 +1209,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
      // The family's face list was already initialized, but if aLoadCmaps is
      // true we also want to eagerly load character maps. This is used when a
      // child process is doing SearchAllFontsForChar, to have the parent load
-@@ -2354,9 +2479,9 @@ void gfxPlatformFontList::MaybeRemoveCmap(gfxCharacterMap* aCharMap,
+@@ -2354,9 +2490,9 @@ void gfxPlatformFontList::MaybeRemoveCmap(gfxCharacterMap* aCharMap,
  // document's context presents, or None to resolve it as the host does. Chrome
  // documents are not reachable by the page and keep the host's: pointing the
  // browser's own UI at a family from another OS leaves it falling back to the
@@ -1211,7 +1222,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
  static MaskConfig::SpoofedOS SystemUISpoofedOS(
      FontVisibilityProvider* aFontVisibilityProvider) {
    using MaskConfig::SpoofedOS;
-@@ -2391,6 +2516,103 @@ bool gfxPlatformFontList::IsLinuxIdentity(
+@@ -2391,6 +2527,103 @@ bool gfxPlatformFontList::IsLinuxIdentity(
  #endif
  }
  
@@ -1315,7 +1326,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
  // AliasMode: the keywords named "Ubuntu" on every host, a family most hosts do
  // not have (Ubuntu 24.04's own is "Ubuntu Sans") and no font list named: a page
  // read a desktop font it could not draw, and buttons and text fields took the
-@@ -2428,9 +2650,16 @@ static void GetSystemUIFontFamilies(
+@@ -2428,9 +2661,16 @@ static void GetSystemUIFontFamilies(
      FontVisibilityProvider* aFontVisibilityProvider,
      [[maybe_unused]] nsAtom* aLangGroup, nsTArray<nsCString>& aFamilies) {
    switch (SystemUISpoofedOS(aFontVisibilityProvider)) {
@@ -1334,7 +1345,7 @@ diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList
      case MaskConfig::SpoofedOS::Windows:
        *aFamilies.AppendElement() = "Segoe UI"_ns;
        return;
-@@ -2884,8 +3113,22 @@ FontFamily gfxPlatformFontList::GetDefaultFont(
+@@ -2884,8 +3124,22 @@ FontFamily gfxPlatformFontList::GetDefaultFont(
  FontFamily gfxPlatformFontList::GetDefaultFontLocked(
      FontVisibilityProvider* aFontVisibilityProvider,
      const gfxFontStyle* aStyle) {

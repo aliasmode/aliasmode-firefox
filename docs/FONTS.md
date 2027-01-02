@@ -325,9 +325,10 @@ alias block above. macOS: Helvetica / Times / Menlo / Apple Chancery / Zapfino.
 three — `verify-fonts.py` fails if it is missing.
 
 Firefox asks fontconfig on Linux alone. On Windows and macOS the engine gives a Linux
-identity what fontconfig answers with the fonts of the pack: `Sans`, `Sans Serif` and
-`Mono` without quotes are generics, and Arimo, Cousine and Tinos stand for Arial,
-Courier New and Times New Roman (`zzz-identity-font-names.patch`).
+identity what fontconfig answers with the fonts of the pack: `serif`, `sans-serif`,
+`monospace` and `math` are families, which a page also finds in quotes, so are `Sans`,
+`Sans Serif` and `Mono`, and Arimo, Cousine and Tinos stand for Arial, Courier New and
+Times New Roman (`zzz-identity-font-names.patch`).
 
 ## Verifying
 

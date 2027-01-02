@@ -21,9 +21,12 @@ gl_MaxVertexUniformVectors was 1024.
 Values that only the driver of the host decided follow the claimed OS too: a new
 context has 32-bit stencil masks with ANGLE (Mesa: 8 bits), Direct3D has four
 views, Microsoft's software renderer keeps antialiasing for a card of another
-OS, and ANGLE states 5, 6 and 5 bits for RGB565 and reads RGB8 as RGBA (desktop
-OpenGL: 8 bits each, and RGB). Too many uniform blocks fail when the shader is
-compiled, on every OS and also the ones that the shader does not use.
+OS, and ANGLE states 5, 6 and 5 bits for RGB565 and reads RGB8 and a canvas
+without alpha as RGBA (desktop OpenGL: 8 bits each, and RGB). Only desktop OpenGL
+lists sample counts for DEPTH_STENCIL, which has no size, and Direct3D refuses
+the question. Only Direct3D has remarks on a good shader and a good program. Too
+many uniform blocks fail when the shader is compiled, on every OS and also the
+ones that the shader does not use.
 
 Checks (headless), on launches that state a GeForce GTX 980 on Linux (32
 samples, sizes of 32768), an Apple M1 on macOS (4 samples, sizes of 8192) and a
@@ -37,8 +40,12 @@ each constant of a shader is the limit that the page reads; and on the Windows
 launch, whose limits every host reaches, a program links and
 a buffer binds at a limit and not beyond. On Linux a Linux launch keeps the log
 of the driver.
-A Windows or macOS launch on another OS starts with that OS's stencil masks,
-reads back the masks a page sets, and has ANGLE's colour bits and read format.
+Every launch starts with the stencil masks of its card's driver (the Linux one
+states NVIDIA's: 32 bits, also where Mesa draws) and reads back the masks a page
+sets; a Windows or macOS launch on another OS has ANGLE's colour bits. Every
+launch reads three colours into memory and into a buffer, or is refused, as its
+OS does, and has that OS's answer for DEPTH_STENCIL; away from its OS a launch
+has no remarks of this computer's driver.
 
     python browser/tests/playwright/patches/webgl-stated-limits.py
 """
@@ -68,7 +75,10 @@ PROGRAMS = {
     "MAX_UNIFORM_BLOCK_SIZE": (MAX_UNIFORM_BLOCK_SIZE, 16384, "Size of uniform block webgl_e37538215d83cd1f in VERTEX shader exceeds "
                                               "GL_MAX_UNIFORM_BLOCK_SIZE (16384)\n"),
 }
-INVALID_VALUE, INVALID_OPERATION, RGBA = 0x0501, 0x0502, 0x1908
+INVALID_ENUM, INVALID_VALUE, INVALID_OPERATION, STENCIL_WRITEMASK = 0x0500, 0x0501, 0x0502, 0x0B98
+RGB, RGBA = 0x1907, 0x1908
+# Two rows of two pixels of three colours, at the alignment of four bytes that a context starts with.
+THREE = [51, 102, 153, 51, 102, 153, 0, 0] * 2
 HOST = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
 
 PROBE = """() => {
@@ -88,14 +98,39 @@ PROBE = """() => {
   gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
   gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGB8, 4, 4);
   gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, gl.getParameter(gl.RENDERBUFFER_BINDING));
-  start.read = gl.getParameter(gl.IMPLEMENTATION_COLOR_READ_FORMAT);
+  const three = (gl) => {
+    gl.clearColor(0.2, 0.4, 0.6, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+    const memory = new Uint8Array(16), buffer = new Uint8Array(16);
+    while (gl.getError());
+    gl.readPixels(0, 0, 2, 2, gl.RGB, gl.UNSIGNED_BYTE, memory);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, 16, gl.STREAM_READ);
+    gl.readPixels(0, 0, 2, 2, gl.RGB, gl.UNSIGNED_BYTE, 0);
+    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, buffer);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    return [gl.getParameter(gl.IMPLEMENTATION_COLOR_READ_FORMAT), gl.getError(), Array.from(memory), Array.from(buffer)];
+  };
+  start.read = [three(gl), three(document.createElement('canvas').getContext('webgl2', { alpha: false }))];
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  while (gl.getError());
+  start.unsized = [Array.from(gl.getInternalformatParameter(gl.RENDERBUFFER, gl.DEPTH_STENCIL, gl.SAMPLES)), gl.getError()];
   const p = gl.createProgram();
   gl.attachShader(p, make(gl.VERTEX_SHADER, `#version 300 es
     void main() { gl_Position = vec4(vec2[3](vec2(-0.9, -0.8), vec2(0.8, -0.7), vec2(0.1, 0.9))[gl_VertexID], 0.0, 1.0); }`));
   gl.attachShader(p, make(gl.FRAGMENT_SHADER, `#version 300 es
     precision mediump float; out vec4 c; void main() { c = vec4(1.0); }`));
   gl.linkProgram(p); gl.useProgram(p); gl.viewport(0, 0, 32, 32);
+
+  const remarked = make(gl.FRAGMENT_SHADER, `#version 300 es
+    precision highp float; uniform int n; out vec4 c;
+    void main() { float z = 0.0; c = vec4(1.0 / z, gl_FragCoord.x / z, 0.0, 1.0);
+      switch (n) { case 0: c.x = 2.0; case 1: c.y = 3.0; default: c.z = 1.0; } }`);
+  const good = gl.createProgram();
+  gl.attachShader(good, make(gl.VERTEX_SHADER, `#version 300 es
+    void main() { gl_Position = vec4(0.0, 0.0, 0.0, 1.0); }`));
+  gl.attachShader(good, remarked); gl.linkProgram(good);
+  start.links = gl.getProgramParameter(good, gl.LINK_STATUS);
+  start.remarks = [gl.getShaderInfoLog(remarked), gl.getProgramInfoLog(good)];
 
   const samples = (n) => error(() => gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n, gl.RGBA8, 32, 32));
   const drawn = (n) => {
@@ -193,7 +228,8 @@ def stated(samples, size, viewport, vectors):
 # whether every host has the stated sizes (each desktop GPU has 8192).
 LAUNCHES = (
     ("GeForce GTX 980 (Linux)", "linux", stated(32, 32768, 32768, 4096)
-     | {MAX_FRAGMENT_UNIFORM_VECTORS: 4096, MAX_FRAGMENT_UNIFORM_COMPONENTS: 16384, MAX_UNIFORM_BLOCK_SIZE: 65536}, 2, False),
+     | {MAX_FRAGMENT_UNIFORM_VECTORS: 4096, MAX_FRAGMENT_UNIFORM_COMPONENTS: 16384, MAX_UNIFORM_BLOCK_SIZE: 65536,
+        STENCIL_WRITEMASK: 0xFFFFFFFF}, 2, False),
     ("Apple M1", "macos", stated(4, 8192, 16384, 1024) | {UNIFORM_BUFFER_OFFSET_ALIGNMENT: 16}, 2, True),
     ("GeForce GTX 980 (Windows)", "windows", stated(8, 16384, 32767, 4095) | {MAX_UNIFORM_BUFFER_BINDINGS: 24}
      | {MIN_PROGRAM_TEXEL_OFFSET: -8, MAX_PROGRAM_TEXEL_OFFSET: 7, UNIFORM_BUFFER_OFFSET_ALIGNMENT: 256}
@@ -211,13 +247,22 @@ def check(label, os_name, limits, smallest, every_host, got):
     print(f"  {label} new context: {start}")
     if start["set"] != [15, 15, 60, 60]:
         errors.append(f"{label}: stencil masks set to 15 and 60 read {start['set']}")
+    if start["masks"] != [0xFFFFFFFF] * 4:
+        errors.append(f"{label}: a new context has the stencil masks {start['masks']}")
+    read = [RGB, 0, THREE, THREE] if os_name == "linux" else [RGBA, INVALID_OPERATION, [0] * 16, [0] * 16]
+    if start["read"] != [read, read]:
+        errors.append(f"{label}: three colours of a renderbuffer and of a canvas without alpha read {start['read']}")
+    unsized = {"linux": [got["counts"], 0], "macos": [[], 0], "windows": [[], INVALID_ENUM]}[os_name]
+    if start["unsized"] != unsized:
+        errors.append(f"{label}: DEPTH_STENCIL lists {start['unsized']}, expected {unsized}")
+    # On Windows the Windows launch shows that the shader and the program get remarks at all.
+    if not start["links"] or [bool(text) for text in start["remarks"]] != [os_name == HOST == "windows"] * 2:
+        errors.append(f"{label}: a good shader and a good program have the remarks {start['remarks']}")
     if os_name != HOST:
         if not start["antialias"]:
             errors.append(f"{label}: a canvas is not antialiased")
-        if os_name != "linux" and start["masks"] != [0xFFFFFFFF] * 4:
-            errors.append(f"{label}: a new context has the stencil masks {start['masks']}")
-        if os_name != "linux" and [*start["bits"], start["read"]] != [5, 6, 5, 0, RGBA]:
-            errors.append(f"{label}: RGB565 has {start['bits']} bits and RGB8 reads as {start['read']:#x}")
+        if os_name != "linux" and start["bits"] != [5, 6, 5, 0]:
+            errors.append(f"{label}: RGB565 has {start['bits']} bits")
         if os_name == "windows" and start["views"] != 4:
             errors.append(f"{label} MAX_VIEWS_OVR: {start['views']}, Direct3D has 4")
     for name, pname in PNAMES.items():

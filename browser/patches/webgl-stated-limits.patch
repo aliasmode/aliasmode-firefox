@@ -136,7 +136,31 @@ diff --git a/dom/canvas/WebGL2ContextRenderbuffers.cpp b/dom/canvas/WebGL2Contex
  Maybe<std::vector<int32_t>> WebGL2Context::GetInternalformatParameter(
      GLenum target, GLenum internalformat, GLenum pname) const {
    const FuncScope funcScope(*this, "getInternalformatParameter");
-@@ -63,6 +77,13 @@ Maybe<std::vector<int32_t>> WebGL2Context::GetInternalformatParameter(
+@@ -54,6 +68,23 @@ Maybe<std::vector<int32_t>> WebGL2Context::GetInternalformatParameter(
+     return Nothing();
+   }
+ 
++  // ANGLE has counts for sized formats only, and refuses this one on Windows.
++  // Desktop OpenGL takes it.
++  if (internalformat == LOCAL_GL_DEPTH_STENCIL) {
++    switch (MaskConfig::ClaimedOS()) {
++      case MaskConfig::SpoofedOS::Windows:
++        ErrorInvalidEnum("DEPTH_STENCIL has no size.");
++        return Some(std::vector<int32_t>());
++      case MaskConfig::SpoofedOS::MacOS:
++        return Some(std::vector<int32_t>());
++      case MaskConfig::SpoofedOS::Linux:
++        internalformat = LOCAL_GL_DEPTH24_STENCIL8;
++        break;
++      default:
++        break;
++    }
++  }
++
+   std::vector<int32_t> ret;
+   GLint sampleCount = 0;
+   gl->fGetInternalformativ(LOCAL_GL_RENDERBUFFER, internalformat,
+@@ -63,6 +94,13 @@ Maybe<std::vector<int32_t>> WebGL2Context::GetInternalformatParameter(
      gl->fGetInternalformativ(LOCAL_GL_RENDERBUFFER, internalformat,
                               LOCAL_GL_SAMPLES, ret.size(), ret.data());
    }
@@ -221,7 +245,7 @@ diff --git a/dom/canvas/WebGLContextValidate.cpp b/dom/canvas/WebGLContextValida
  #include "WebGLBuffer.h"
  #include "WebGLContext.h"
  #include "WebGLFormats.h"
-@@ -474,6 +475,111 @@ bool WebGLContext::InitAndValidateGL(FailureReason* const out_failReason) {
+@@ -474,6 +475,108 @@ bool WebGLContext::InitAndValidateGL(FailureReason* const out_failReason) {
      }
    }
  
@@ -317,16 +341,13 @@ diff --git a/dom/canvas/WebGLContextValidate.cpp b/dom/canvas/WebGLContextValida
 +      }
 +    }
 +    // Every driver starts with stencil masks of its own: all 32 bits with ANGLE
-+    // and NVIDIA's OpenGL, 8 with Mesa.
-+    if (const auto claimed = MaskConfig::ClaimedOS();
-+        claimed != MaskConfig::SpoofedOS::None) {
-+      const auto mask = claimed == MaskConfig::SpoofedOS::Linux
-+                            ? stated(LOCAL_GL_STENCIL_WRITEMASK)
-+                            : int64_t(UINT32_MAX);
-+      if (mask > 0) {
-+        mStencilValueMaskFront = mStencilValueMaskBack = GLuint(mask);
-+        mStencilWriteMaskFront = mStencilWriteMaskBack = GLuint(mask);
-+      }
++    // and NVIDIA's OpenGL, 8 with Mesa. On Linux the stated card decides.
++    const auto mask = MaskConfig::PageOS() == MaskConfig::SpoofedOS::Linux
++                          ? stated(LOCAL_GL_STENCIL_WRITEMASK)
++                          : int64_t(UINT32_MAX);
++    if (mask > 0) {
++      mStencilValueMaskFront = mStencilValueMaskBack = GLuint(mask);
++      mStencilWriteMaskFront = mStencilWriteMaskBack = GLuint(mask);
 +    }
 +  }
 +
@@ -613,6 +634,16 @@ diff --git a/dom/canvas/WebGLProgram.cpp b/dom/canvas/WebGLProgram.cpp
      if (mMostRecentLinkInfo) {
        std::string postLinkLog;
        if (ValidateAfterTentativeLink(&postLinkLog)) return;
+@@ -1222,6 +1310,9 @@ void WebGLProgram::LinkAndUpdate() {
+   gl->fGetProgramiv(mGLName, LOCAL_GL_LINK_STATUS, &ok);
+   if (!ok) return;
+ 
++  // AliasMode: as for a good shader (WebGLShader::CompileShader).
++  if (MaskConfig::ClaimedOS() != MaskConfig::SpoofedOS::None) mLinkLog.clear();
++
+   mMostRecentLinkInfo =
+       QueryProgramInfo(this, gl);  // Fallible after context loss.
+ }
 diff --git a/dom/canvas/WebGLContextGL.cpp b/dom/canvas/WebGLContextGL.cpp
 --- a/dom/canvas/WebGLContextGL.cpp
 +++ b/dom/canvas/WebGLContextGL.cpp
@@ -624,19 +655,21 @@ diff --git a/dom/canvas/WebGLContextGL.cpp b/dom/canvas/WebGLContextGL.cpp
  #include "MozFramebuffer.h"
  #include "WebGL2Context.h"
  #include "WebGLBuffer.h"
-@@ -1047,6 +1048,16 @@ webgl::PackingInfo WebGLContext::ValidImplementationColorReadPI(
+@@ -1047,6 +1048,18 @@ webgl::PackingInfo WebGLContext::ValidImplementationColorReadPI(
      if (implPI.type == LOCAL_GL_HALF_FLOAT_OES) {
        implPI.type = LOCAL_GL_HALF_FLOAT;
      }
-+    // ANGLE reads 8-bit colours without alpha, and sRGB ones, as RGBA. Desktop
-+    // OpenGL reads them in their own format.
-+    if (const auto claimed = MaskConfig::ClaimedOS();
-+        (claimed == MaskConfig::SpoofedOS::Windows ||
-+         claimed == MaskConfig::SpoofedOS::MacOS) &&
-+        implPI.type == LOCAL_GL_UNSIGNED_BYTE &&
-+        (implPI.format == LOCAL_GL_RGB ||
-+         implPI.format == LOCAL_GL_SRGB_ALPHA)) {
-+      implPI.format = LOCAL_GL_RGBA;
++    // ANGLE reads 8-bit colours without alpha, and the sRGB ones of WebGL 1, as
++    // RGBA. Desktop OpenGL reads them in their own format.
++    const auto claimed = MaskConfig::ClaimedOS();
++    const auto format = usage->format->effectiveFormat;
++    const bool isRGB = format == webgl::EffectiveFormat::RGB8;
++    const bool isSRGB =
++        format == webgl::EffectiveFormat::SRGB8_ALPHA8 && !IsWebGL2();
++    if (claimed != MaskConfig::SpoofedOS::None && (isRGB || isSRGB)) {
++      const GLenum own = isRGB ? LOCAL_GL_RGB : LOCAL_GL_SRGB_ALPHA;
++      implPI.format =
++          claimed == MaskConfig::SpoofedOS::Linux ? own : LOCAL_GL_RGBA;
 +    }
      if (!ArePossiblePackEnums(implPI)) return defaultPI;
      return implPI;
@@ -693,3 +726,40 @@ diff --git a/dom/canvas/moz.build b/dom/canvas/moz.build
  ]
  
  if CONFIG["MOZ_WIDGET_TOOLKIT"] == "gtk":
+diff --git a/third_party/angle/src/libANGLE/validationES.cpp b/third_party/angle/src/libANGLE/validationES.cpp
+--- a/third_party/angle/src/libANGLE/validationES.cpp
++++ b/third_party/angle/src/libANGLE/validationES.cpp
+@@ -154,6 +154,10 @@ bool ValidReadPixelsFormatType(const Context *context,
+                     return type == GL_UNSIGNED_BYTE ||
+                            (context->getExtensions().textureNorm16EXT &&
+                             type == GL_UNSIGNED_SHORT && info->type == GL_UNSIGNED_SHORT);
++                // AliasMode: Firefox lets only a Linux identity come here with it
++                // (WebGLContext::ValidImplementationColorReadPI).
++                case GL_RGB:
++                    return type == GL_UNSIGNED_BYTE;
+                 case GL_BGRA_EXT:
+                     return context->getExtensions().readFormatBgraEXT && (type == GL_UNSIGNED_BYTE);
+                 case GL_STENCIL_INDEX_OES:
+diff --git a/dom/canvas/WebGLShader.cpp b/dom/canvas/WebGLShader.cpp
+--- a/dom/canvas/WebGLShader.cpp
++++ b/dom/canvas/WebGLShader.cpp
+@@ -6,6 +6,7 @@
+ 
+ #include "GLContext.h"
+ #include "GLSLANG/ShaderLang.h"
++#include "MaskConfig.hpp"
+ #include "WebGLContext.h"
+ #include "WebGLObjectModel.h"
+ #include "WebGLProgram.h"
+@@ -117,6 +118,11 @@ void WebGLShader::CompileShader() {
+ 
+   GetCompilationStatusAndLog(gl, mGLName, &mCompilationSuccessful,
+                              &mCompilationLog);
++  // AliasMode: a driver of another OS has nothing to say of a good shader.
++  if (mCompilationSuccessful &&
++      MaskConfig::ClaimedOS() != MaskConfig::SpoofedOS::None) {
++    mCompilationLog.clear();
++  }
+ }
+ 
+ ////////////////////////////////////////////////////////////////////////////////

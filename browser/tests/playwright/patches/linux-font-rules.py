@@ -37,8 +37,8 @@ NUMBERS = {
 }
 # The width of a letter in units of 256 to the em, by which the page knows the family.
 FAMILIES = {"Arimo": 100, "Tinos": 110, "Cousine": 120}
-# The fonts that fontconfig gives for three of Windows, and its two names of generics, which a
-# page finds without quotes alone.
+# The fonts that fontconfig gives for three of Windows, and its names of generics, which a page
+# finds in quotes too.
 NAMES = {
     "Arial, monospace": "Arimo",
     '"Courier New", serif': "Cousine",
@@ -46,8 +46,11 @@ NAMES = {
     "Sans, monospace": "Arimo",
     "Sans Serif, monospace": "Arimo",
     "Mono, serif": "Cousine",
-    '"Sans", monospace': "Cousine",
-    '"Mono", serif': "Tinos",
+    '"Sans", monospace': "Arimo",
+    '"Mono", serif': "Cousine",
+    '"serif", monospace': "Tinos",
+    '"sans-serif", monospace': "Arimo",
+    '"monospace", serif': "Cousine",
     "Helvetica, monospace": "Cousine",
     "system-ui, monospace": "Arimo",
 }
