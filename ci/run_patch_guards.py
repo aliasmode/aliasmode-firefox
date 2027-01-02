@@ -102,6 +102,7 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
         "webrtc-turn-tcp-gathering",
         "windows-font-rules",
         "worker-config-reads",
+        "worker-first-random",
     ),
     "automation": (
         "about-pages-load",

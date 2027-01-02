@@ -1,0 +1,23 @@
+AliasMode: a page's process starts NSS before its page.
+
+Firefox prelaunches page processes and starts NSS in them (ContentChild::PreallocInit).
+AliasMode prelaunches none, to save memory, so the first thread that needed a random
+number started NSS inside the page. A worker does that by a synchronous call to the main
+thread. When the main thread asked for the random generator before it took the call, each
+waited for the other and the page never answered again.
+
+diff --git a/dom/ipc/ContentChild.cpp b/dom/ipc/ContentChild.cpp
+--- a/dom/ipc/ContentChild.cpp
++++ b/dom/ipc/ContentChild.cpp
+@@ -2736,7 +2736,10 @@ mozilla::ipc::IPCResult ContentChild::RecvSetRemoteType(
+             ("Setting remoteType of process %d to %s", getpid(),
+              aRemoteType.Stringify().get()));
+ 
+-    if (aRemoteType.IsPrealloc()) {
++    // AliasMode: nothing is prelaunched, so a page's own process does this.
++    // NSS that a worker starts needs the main thread, which waits for the
++    // worker when it asks for the same service.
++    if (aRemoteType.IsPrealloc() || aRemoteType.IsWeb()) {
+       PreallocInit();
+     }
+   }

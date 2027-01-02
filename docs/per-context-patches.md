@@ -155,7 +155,7 @@ real value.
 |---|---|
 | `fission.autostart = true` | Disabled Fission is detectable; cross-process storage makes per-context values work with it |
 
-`fission.webContentIsolationStrategy` keeps Firefox's value: a cross-site iframe has a process of its own ([frames-and-processes.md](frames-and-processes.md)), and init scripts set its context's values there. `dom.ipc.processCount` and `dom.ipc.processPrelaunch.enabled` are not overridden: a prelaunched process takes its context's values like any other (measured 2026-10-26, 3 contexts x 3 rounds).
+`fission.webContentIsolationStrategy` keeps Firefox's value: a cross-site iframe has a process of its own ([frames-and-processes.md](frames-and-processes.md)), and init scripts set its context's values there. `dom.ipc.processCount` is not overridden. `dom.ipc.processPrelaunch.enabled` is off to save memory, although a prelaunched process takes its context's values like any other (measured 2026-10-26, 3 contexts x 3 rounds); `page-process-init.patch` starts NSS in a page's process before its page, as Firefox does in a prelaunched one.
 
 ## Patch details
 
